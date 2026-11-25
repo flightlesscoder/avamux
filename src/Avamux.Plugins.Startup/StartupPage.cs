@@ -20,7 +20,7 @@ internal sealed class StartupPage : UserControl, IPageVisibility
     private List<StartupItem> _items = [];
     private bool _loading;
 
-    public StartupPage(Look look, StartupCatalog catalog)
+    public StartupPage(Look look, StartupCatalog catalog, SnapshotStore snapshots)
     {
         _look = look;
         _catalog = catalog;
@@ -37,7 +37,23 @@ internal sealed class StartupPage : UserControl, IPageVisibility
         DockPanel.SetDock(tools, Avalonia.Controls.Dock.Top);
         _status.Margin = new Thickness(20, 0, 20, 6);
         DockPanel.SetDock(_status, Avalonia.Controls.Dock.Top);
-        Content = new DockPanel { Children = { header, tools, _status, new ScrollViewer { Content = _list } } };
+        var entries = new DockPanel { Children = { tools, _status, new ScrollViewer { Content = _list } } };
+        Content = new DockPanel
+        {
+            Children =
+            {
+                header,
+                new TabControl
+                {
+                    Margin = new Thickness(12, 0, 12, 0),
+                    Items =
+                    {
+                        new TabItem { Header = "Entries", Content = entries },
+                        new TabItem { Header = "Snapshots", Content = new SnapshotsView(look, catalog, snapshots) },
+                    },
+                },
+            },
+        };
         _everything.IsCheckedChanged += (_, _) => _ = LoadAsync();
         _filter.TextChanged += (_, _) => Build();
         _ = LoadAsync();

@@ -71,7 +71,7 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | `plugin` | Plugins. | [Plugins](plugins.md#installing-and-managing) |
 | `dock` | The dock or taskbar: show, apps, pin, unpin, move, space, set, backups, backup, restore, launchers. (The Dock plugin.) | [Dock](dock.md) |
 | `data` | Databases: connections, tables, query. Only when allowed under Settings → Plugins → Data. (The Data plugin, installed with `avamux plugin install data`.) | [Data](data.md) |
-| `startup` | What runs at login: list, enable, disable, add, remove, start, stop, and `startup avamux on`. (The Startup plugin.) | [Startup](startup.md) |
+| `startup` | What runs at login: list, enable, disable, add, remove, start, stop, snapshots and diff, and `startup avamux on`. (The Startup plugin.) | [Startup](startup.md) |
 | `theme` | Themes and theme files. | [Themes](themes.md) |
 | `settings` | Every setting, and which file it comes from. | [Configuration](configuration.md) |
 

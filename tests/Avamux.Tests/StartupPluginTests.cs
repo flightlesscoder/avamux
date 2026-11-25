@@ -200,4 +200,59 @@ public sealed class StartupPluginTests : IDisposable
         Assert.True(mac.IsOn);
         Assert.Contains("<string>/Applications/avamux.app/Contents/MacOS/avamux</string>", File.ReadAllText(Path.Combine(_env.Home, "Library", "LaunchAgents", "local.avamux.app.plist")));
     }
+
+    [Fact]
+    public async Task Snapshots_record_everything_and_show_what_was_added_removed_or_changed()
+    {
+        SystemAutostart("tracker.desktop", "[Desktop Entry]\nType=Application\nName=Tracker\nExec=tracker daemon\n");
+        var catalog = new StartupCatalog(_env);
+        var autostart = (XdgAutostartSource)catalog.Sources[0];
+        autostart.Add(new StartupSpec("Sync", "rsync -a ~/a ~/b"));
+        var store = new SnapshotStore(Path.Combine(_box.Root, "snapshots"));
+        var first = await store.TakeAsync(catalog, "clean install");
+        Assert.Equal(2, first.Items.Count);
+        Assert.Equal("clean install", first.Note);
+
+        // Since then: something new starts at login, Sync runs something else, Tracker was switched off.
+        autostart.Add(new StartupSpec("Miner", "/tmp/.x/miner --quiet"));
+        var sync = (await autostart.ListAsync(true)).Single(i => i.Name == "Sync");
+        await autostart.UpdateAsync(sync, new StartupSpec("Sync", "rsync -a ~/a ~/c"));
+        await autostart.SetEnabledAsync((await autostart.ListAsync(true)).Single(i => i.Name == "Tracker"), false);
+
+        var now = await Snapshot.NowAsync(catalog);
+        var changes = SnapshotStore.Compare(first, now, out var skipped);
+        Assert.Empty(skipped);
+        var added = Assert.Single(changes, c => c.Kind == ChangeKind.Added);
+        Assert.Equal("Miner", added.Item.Name);
+        Assert.Contains(changes, c => c.Kind == ChangeKind.Changed && c.Item.Name == "Sync" && c.What.Any(w => w.Contains("~/c") && w.Contains("~/b")));
+        Assert.Contains(changes, c => c.Kind == ChangeKind.Changed && c.Item.Name == "Tracker" && c.What.Contains("switched off"));
+
+        var second = await store.TakeAsync(catalog);
+        await autostart.RemoveAsync((await autostart.ListAsync(true)).Single(i => i.Name == "Miner"));
+        Assert.Equal(ChangeKind.Removed, Assert.Single(SnapshotStore.Compare(second, await Snapshot.NowAsync(catalog), out _)).Kind);
+        Assert.Empty(SnapshotStore.Compare(first, first, out _));
+
+        // Picking them again: by id, newest first, latest and previous.
+        Assert.Equal([second.Id, first.Id], store.List().Select(s => s.Id));
+        Assert.Equal(second.Id, store.Get("latest").Id);
+        Assert.Equal(first.Id, store.Get("previous").Id);
+        Assert.Equal(first.Id, store.Get("2").Id);
+        Assert.Equal(3, store.Get(second.Id).Items.Count);                 // read back from its file
+        var report = first.Report(k => k == "autostart" ? "Autostart" : k);
+        Assert.Contains("clean install", report);
+        Assert.Contains("[on ] Sync — rsync -a ~/a ~/b", report);
+        Assert.Contains("[on ] Tracker (system) — tracker daemon", report);
+        store.Delete(first.Id);
+        Assert.Throws<KeyNotFoundException>(() => store.Get(first.Id));
+    }
+
+    [Fact]
+    public void A_source_that_could_not_be_read_is_not_taken_for_emptied()
+    {
+        var item = new SnapshotItem("systemd:x.service", "systemd", "x.service", "", true, "user", null, "");
+        var before = new Snapshot { Id = "a", Items = [item, item with { Id = "autostart:a.desktop", Source = "autostart", Name = "A" }] };
+        var after = new Snapshot { Id = "b", Failed = ["systemd"], Items = [item with { Id = "autostart:a.desktop", Source = "autostart", Name = "A" }] };
+        Assert.Empty(SnapshotStore.Compare(before, after, out var skipped));
+        Assert.Equal(["systemd"], skipped);
+    }
 }

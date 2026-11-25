@@ -35,6 +35,20 @@ choice, after a wait if it needs the desktop or the network to be ready first. O
 **Start avamux when I log in** (off unless you switch it on) adds an autostart entry, or a launch agent, that starts
 avamux.
 
+## Snapshots
+
+The **Snapshots** tab keeps a record of everything set to start at login (switched on or not, the system's entries
+included), so you can tell later what changed: something new that starts at login, something switched on, an entry
+changed to run something else, one that went away.
+
+- **Take Snapshot…** records it now, with a note if you like ("after installing X"). Each has the time it was taken.
+- **Compare** any snapshot with another, or with now. It lists what was **added**, **removed** and **changed**
+  (switched on or off, runs something else, renamed, kept in another place). The latest against now is shown first.
+- A source that could not be read when one of the two was taken (systemctl failing, say) is left out of the comparison
+  and named, instead of all its entries showing as removed.
+- **Report** shows a snapshot as text to read, copy or keep; snapshots are JSON files in the plugin's data folder
+  (`plugin-data/startup/snapshots`).
+
 ## From the command line
 
 ```sh
@@ -46,4 +60,10 @@ avamux startup enable "Sync notes"
 avamux startup stop syncthing.service && avamux startup start syncthing.service
 avamux startup remove "Sync notes"
 avamux startup avamux on
+avamux startup snapshot "after installing the printer driver"
+avamux startup snapshots                # newest first, numbered
+avamux startup diff                     # the latest snapshot against now
+avamux startup diff previous latest     # two snapshots (ids, numbers, latest, previous)
+avamux startup snapshot show 2          # a snapshot as a report (--entries for a list)
+avamux startup snapshot delete 3
 ```

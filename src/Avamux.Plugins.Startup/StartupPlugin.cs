@@ -8,6 +8,7 @@ public sealed class StartupPlugin : IAvamuxPlugin
 {
     private IPluginContext? _context;
     internal StartupCatalog Catalog { get; set; } = new(StartupEnv.Current());
+    internal SnapshotStore? Snapshots { get; set; }
 
     public string Id => "startup";
     public string Name => "Startup";
@@ -16,11 +17,13 @@ public sealed class StartupPlugin : IAvamuxPlugin
     public void Activate(IPluginContext context)
     {
         _context = context;
+        Snapshots ??= new SnapshotStore(Path.Combine(context.DataDirectory, "snapshots"));
+        var snapshots = Snapshots;
         var look = new Look(context);
         context.AddPage(new PluginPage
         {
             Id = "startup", Name = "Startup", Icon = PathIcons.Rocket, Tip = "What runs when you log in",
-            CreateView = () => new StartupPage(look, Catalog),
+            CreateView = () => new StartupPage(look, Catalog, snapshots),
         });
         foreach (var c in Commands()) context.AddCommand(c);
     }
@@ -33,8 +36,75 @@ public sealed class StartupPlugin : IAvamuxPlugin
         ["running"] = i.Running, ["command"] = i.Command, ["note"] = i.Note, ["file"] = i.Location,
     };
 
+    private SnapshotStore Store => Snapshots ?? throw new InvalidOperationException("The Startup plugin is off.");
+
+    private string Title(string kind) => Catalog.Sources.FirstOrDefault(s => s.Kind == kind)?.Title ?? kind;
+
+    private static JsonObject Json(SnapshotItem i) => new()
+    {
+        ["id"] = i.Id, ["name"] = i.Name, ["enabled"] = i.Enabled, ["source"] = i.Source, ["scope"] = i.Scope, ["command"] = i.Command, ["file"] = i.Location,
+    };
+
+    private static JsonObject Header(Snapshot s) => new()
+    {
+        ["id"] = s.Id, ["taken"] = s.Taken, ["note"] = s.Note, ["entries"] = s.Items.Count, ["on"] = s.Items.Count(i => i.Enabled),
+        ["unread"] = s.Failed.Count > 0 ? string.Join(", ", s.Failed) : null,
+    };
+
+    private IEnumerable<PluginCommand> SnapshotCommands()
+    {
+        yield return new PluginCommand
+        {
+            Name = "startup snapshot", Help = "Take a snapshot of everything set to start at login (on or off, the system's too), to compare with later.",
+            Params = [PluginCommandParam.RestOf("note", "A note to remember it by.")],
+            Run = async a => Header(await Store.TakeAsync(Catalog, a.Str("note") ?? "")),
+        };
+        yield return new PluginCommand
+        {
+            Name = "startup snapshots", Help = "The snapshots taken, newest first.",
+            Run = _ => Task.FromResult<JsonNode?>(new JsonArray(Store.List().Select((s, i) => (JsonNode)Header(s).With(o => o["number"] = i + 1)).ToArray())),
+        };
+        yield return new PluginCommand
+        {
+            Name = "startup snapshot show", Help = "What a snapshot holds, as a report (or as a list of entries, with --entries).",
+            Params = [PluginCommandParam.Arg("id", "Its id, its number in startup snapshots, latest or previous.", true), PluginCommandParam.Switch("entries", "The entries as a list (with --json, for scripts).")],
+            Run = a =>
+            {
+                var s = Store.Get(a.Require("id"));
+                return Task.FromResult<JsonNode?>(a.Flag("entries")
+                    ? Header(s).With(o => o["items"] = new JsonArray(s.Items.Select(i => (JsonNode)Json(i)).ToArray()))
+                    : JsonValue.Create(s.Report(Title)));
+            },
+        };
+        yield return new PluginCommand
+        {
+            Name = "startup snapshot delete", Help = "Delete a snapshot.",
+            Params = [PluginCommandParam.Arg("id", "Its id, its number, latest or previous.", true)],
+            Run = a => { var s = Store.Get(a.Require("id")); Store.Delete(s.Id); return Task.FromResult<JsonNode?>("deleted " + s.Id); },
+        };
+        yield return new PluginCommand
+        {
+            Name = "startup diff", Help = "What was added, removed or changed between two snapshots, or between one and now (default: the latest and now).",
+            Params = [PluginCommandParam.Arg("from", "The older side: an id, a number, latest (default) or previous."), PluginCommandParam.Arg("to", "The newer side: an id, a number, or now (default).")],
+            Run = async a =>
+            {
+                var from = Store.Get(a.Str("from") ?? "latest");
+                var to = (a.Str("to") ?? "now") is "now" ? await Snapshot.NowAsync(Catalog) : Store.Get(a.Str("to")!);
+                var changes = SnapshotStore.Compare(from, to, out var skipped);
+                foreach (var k in skipped) _context?.Log($"Startup diff: {Title(k)} could not be read on one side, so it was not compared.");
+                if (changes.Count == 0 && skipped.Count == 0) return $"No differences between {from.Id} and {to.Id}.";
+                return new JsonArray(changes.Select(c => (JsonNode)new JsonObject
+                {
+                    ["change"] = c.Kind.ToString().ToLowerInvariant(), ["name"] = c.Item.Name, ["source"] = c.Item.Source,
+                    ["details"] = c.What.Count > 0 ? string.Join("; ", c.What) : c.Item.Command, ["id"] = c.Item.Id,
+                }).Concat(skipped.Select(k => (JsonNode)new JsonObject { ["change"] = "not compared", ["name"] = Title(k), ["source"] = k, ["details"] = "could not be read on one side" })).ToArray());
+            },
+        };
+    }
+
     private IEnumerable<PluginCommand> Commands()
     {
+        foreach (var c in SnapshotCommands()) yield return c;
         yield return new PluginCommand
         {
             Name = "startup list", Help = "What starts when you log in: autostart entries, services, scripts (and with --all, services not switched on and the system's).",
@@ -108,4 +178,9 @@ public sealed class StartupPlugin : IAvamuxPlugin
             },
         };
     }
+}
+
+internal static class JsonObjectExtensions
+{
+    public static JsonObject With(this JsonObject o, Action<JsonObject> change) { change(o); return o; }
 }

@@ -83,8 +83,16 @@ internal sealed class StartupCatalog
     /// <summary>Every entry of every source that applies; a source that fails adds a line saying so instead.</summary>
     public async Task<(List<StartupItem> Items, List<string> Problems)> ListAsync(bool everything)
     {
+        var (items, problems, _) = await ReadAsync(everything);
+        return (items, problems);
+    }
+
+    /// <summary>Every entry, the lines about sources that failed, and those sources' kinds.</summary>
+    public async Task<(List<StartupItem> Items, List<string> Problems, List<string> Failed)> ReadAsync(bool everything)
+    {
         var items = new List<StartupItem>();
         var problems = new List<string>();
+        var failed = new List<string>();
         var lists = Sources.Where(s => s.Available).Select(async s =>
         {
             try { return (s, list: await s.ListAsync(everything), error: (string?)null); }
@@ -93,9 +101,11 @@ internal sealed class StartupCatalog
         foreach (var (source, list, error) in await Task.WhenAll(lists))
         {
             items.AddRange(list);
-            if (error is not null) problems.Add($"{source.Title}: {error}");
+            if (error is null) continue;
+            problems.Add($"{source.Title}: {error}");
+            failed.Add(source.Kind);
         }
-        return (items, problems);
+        return (items, problems, failed);
     }
 
     public IStartupSource SourceOf(StartupItem item) => Sources.First(s => s.Kind == item.Source);
