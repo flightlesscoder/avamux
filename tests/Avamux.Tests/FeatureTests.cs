@@ -300,6 +300,29 @@ public class WikiFeatureTests
         store.Save();
         Assert.Equal(2, new UiStateStore(box.Paths).Data.WikiPositions.Count);
     }
+
+    [Fact]
+    public void Wiki_folders_stay_open_or_closed_across_runs_renames_and_deletes()
+    {
+        using var box = new Sandbox();
+        var store = new UiStateStore(box.Paths);
+        store.WikiFolderOpen("Notes", open: false);
+        store.WikiFolderOpen("Photos", open: true);
+        store.WikiFolderOpen("Notes/Old", open: false);
+        store.Save();
+        var next = new UiStateStore(box.Paths);                          // the next run
+        Assert.True(next.WikiFolderMarked("Notes", big: false));
+        Assert.True(next.WikiFolderMarked("Photos", big: true));
+        Assert.False(next.WikiFolderMarked("Photos", big: false));
+        next.WikiFolderOpen("Notes", open: true);                        // opened again: no longer marked closed
+        Assert.False(next.WikiFolderMarked("Notes", big: false));
+        next.RenameWiki("Notes", "Archive");                             // folders inside move with it
+        Assert.True(next.WikiFolderMarked("Archive/Old", big: false));
+        Assert.False(next.WikiFolderMarked("Notes/Old", big: false));
+        next.ForgetWiki("Archive");
+        Assert.False(next.WikiFolderMarked("Archive/Old", big: false));
+        Assert.True(next.WikiFolderMarked("Photos", big: true));
+    }
 }
 
 public class EventFeatureTests

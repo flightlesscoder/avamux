@@ -62,8 +62,6 @@ public sealed class WikiPage : UserControl, IPage
     private readonly DockPanel _explorer;
     private readonly Button _explorerTab, _tagsTab;
     private readonly Action _renderSoon;
-    private readonly HashSet<string> _collapsed = [];
-    private readonly HashSet<string> _opened = [];   // big folders the user opened (they start closed)
     private readonly bool _standalone;
     private readonly Button[] _modeButtons;
     private readonly WikiGitMenu _git;
@@ -112,6 +110,7 @@ public sealed class WikiPage : UserControl, IPage
                 var w = App.Services.Config.Settings.Wiki;
                 return new EditorPictureOptions(w.EditorPictures, Math.Clamp(w.EditorPictureHeight, 40, 2000), (long)(Math.Max(0, w.ClickToPreviewMegabytes) * 1024 * 1024));
             });
+        EditorEnds.Attach(_editor);
         _editorHost = new Border { Child = _editor, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
         _previewHost = new Border { Child = _preview };
         _split.Children.Add(_editorHost);
@@ -418,13 +417,13 @@ public sealed class WikiPage : UserControl, IPage
     private const int TreeBatch = 500;
 
     /// <summary>
-    /// Whether a folder is open in the tree: as the user last left it; a big folder starts closed, unless it holds
-    /// the open page.
+    /// Whether a folder is open in the tree: as the user last left it (kept in ui-state.json, so across runs); a big
+    /// folder starts closed, unless it holds the open page.
     /// </summary>
     private bool IsOpen(WikiNode node) =>
         node.Children.Count > BigFolder
-            ? _opened.Contains(node.Path) || _path is not null && _path.StartsWith(node.Path + "/", StringComparison.Ordinal)
-            : !_collapsed.Contains(node.Path);
+            ? State.WikiFolderMarked(node.Path, big: true) || _path is not null && _path.StartsWith(node.Path + "/", StringComparison.Ordinal)
+            : !State.WikiFolderMarked(node.Path, big: false);
 
     /// <remarks>
     /// The tree holds a control for every entry it lists, so a wiki of tens of thousands of files must not list them
@@ -465,8 +464,7 @@ public sealed class WikiPage : UserControl, IPage
                 if (e.Property != TreeViewItem.IsExpandedProperty) return;
                 if (item.IsExpanded) List();
                 if (_buildingTree) return;
-                if (item.IsExpanded) { _collapsed.Remove(node.Path); _opened.Add(node.Path); }
-                else { _collapsed.Add(node.Path); _opened.Remove(node.Path); }
+                State.WikiFolderOpen(node.Path, item.IsExpanded);
             };
         }
         return item;

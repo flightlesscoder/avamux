@@ -355,7 +355,7 @@ public sealed class EditorPictures
     }
 
     /// <summary>A command made of two functions.</summary>
-    private sealed class Act(Func<bool> can, Action run) : System.Windows.Input.ICommand
+    internal sealed class Act(Func<bool> can, Action run) : System.Windows.Input.ICommand
     {
         public event EventHandler? CanExecuteChanged { add { } remove { } }
         public bool CanExecute(object? parameter) => can();

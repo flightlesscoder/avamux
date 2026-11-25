@@ -67,8 +67,11 @@ public sealed class WikiTagsPane : UserControl
             if (e.Key == Key.Down) { var list = _tag is null ? _tags : _pages; if (list.ItemCount > 0) { list.SelectedIndex = Math.Max(0, list.SelectedIndex); list.Focus(); e.Handled = true; } }
             else if (e.Key == Key.Escape && _tag is not null) { e.Handled = true; Back(); }
         };
-        _nested.IsCheckedChanged += (_, _) => Refresh();
-        _sort = Ui.TextButton("Name", () => { _byModified = !_byModified; Refresh(); }, "Sort the pages by name or by when they last changed");
+        // Both choices are kept between runs.
+        _nested.IsChecked = App.Services.Ui.Data.WikiTagsNested;
+        _byModified = App.Services.Ui.Data.WikiTagsByModified;
+        _nested.IsCheckedChanged += (_, _) => { App.Services.Ui.Data.WikiTagsNested = _nested.IsChecked == true; App.Services.Ui.SaveSoon(); Refresh(); };
+        _sort = Ui.TextButton("Name", () => { _byModified = !_byModified; App.Services.Ui.Data.WikiTagsByModified = _byModified; App.Services.Ui.SaveSoon(); Refresh(); }, "Sort the pages by name or by when they last changed");
         _sort.Padding = new Thickness(8, 3);
         _sort.FontSize = 11.5;
         _pageHeader = new DockPanel

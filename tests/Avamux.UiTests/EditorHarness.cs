@@ -54,6 +54,7 @@ public sealed class EditorHarness : IDisposable
         Editor.TextArea.TextView.LineTransformers.Add(new MarkdownColorizer());
         Editor.Text = text;
         Pictures = new EditorPictures(Editor, () => "", p => Path.Combine(Dir, p), () => new EditorPictureOptions(On, MaxHeight, BigBytes));
+        EditorEnds.Attach(Editor);
         Window = new Window { Width = width, Height = height, Content = Editor };
         Window.Show();
         Editor.TextArea.Focus();
