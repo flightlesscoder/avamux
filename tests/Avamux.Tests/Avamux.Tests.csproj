@@ -7,6 +7,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.9.0" />
     <ProjectReference Include="..\..\src\Avamux.Core\Avamux.Core.csproj" />
+    <!-- Each desktop plugin compiles the shared helpers in, so their internal types have the same names: an alias each. -->
+    <ProjectReference Include="..\..\src\Avamux.Plugins.Startup\Avamux.Plugins.Startup.csproj" Aliases="startup" />
     <Using Include="Xunit" />
     <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
   </ItemGroup>

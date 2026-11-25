@@ -2,7 +2,8 @@
 
 A plugin is a .NET class library that adds to avamux without necessarily adding a page: right-click menu items (with
 submenus) in the wiki editor, the wiki preview, the wiki's folder tree and terminals; watch kinds; AI chat providers;
-AI workload sources and leases; a settings panel of its own. [AI Actions](ai-actions.md) is one, and ships with avamux.
+AI workload sources and leases; a settings panel of its own; pages in the navigation and commands of its own.
+[AI Actions](ai-actions.md) and [Startup](startup.md) are plugins, and ship with avamux.
 
 There are three interfaces, all in `src/Avamux.Plugin.Abstractions`:
 
@@ -61,6 +62,8 @@ adds there:
 | `AddWorkloadSource(IWorkloadSource)` | Workloads from somewhere else (another machine's queue, its models and jobs). See [AI Workloads](ai-workloads.md#for-plugins). |
 | `AddLeaseProvider(IWorkloadLeaseProvider)` | Leases a profile must get before it starts. |
 | `AddSettingsView(Func<object>)` | A panel under Settings → Plugins. |
+| `AddPage(PluginPage)` | A page in the navigation, after avamux's own. [More below](#pages-and-commands). |
+| `AddCommand(PluginCommand)` | A command for the command line, the dashboard and other plugins: `avamux <group> …`. |
 
 `Deactivate()` is called when the plugin is switched off, reloaded, or avamux quits. avamux takes every registration
 back itself, so `Deactivate` only has to stop what the plugin started on its own: timers, processes.
@@ -92,6 +95,27 @@ A `PluginMenuItem` is a command (`PluginMenuItem.Command(header, onClick, icon)`
 (`PluginMenuItem.Submenu(header, children, icon)`) or a separator. Icons are named as in Settings → Custom pages
 (`robot`, `tag`, `sparkles`…). `OnClick` runs on the UI thread; an exception it throws is shown to the user and
 logged.
+
+### Pages and commands
+
+A plugin's page is listed in the navigation while the plugin is on; `avamux app nav <id>` and the command palette reach
+it too. Its control is made the first time the page is shown, and disposed (when it is `IDisposable`) once the plugin
+is switched off. A control that implements `IPageVisibility` hears when it comes into view and leaves it.
+
+```csharp
+context.AddPage(new PluginPage { Id = "startup", Name = "Startup", Icon = "apps", CreateView = () => new StartupView() });
+context.AddCommand(new PluginCommand
+{
+    Name = "startup list", Help = "What starts when you log in.",
+    Params = [PluginCommandParam.Switch("all", "Everything, not only what is on.")],
+    Run = async args => JsonValue.Create((await ListAsync(args.Flag("all"))).Count),
+});
+```
+
+A command's first word is its group, and a plugin cannot use one of avamux's own groups (`terminal`, `wiki`…). The
+command line learns a plugin's commands from the running app, so `avamux startup /?` explains them like any other.
+`Run` is called on a thread pool thread; an `ArgumentException`, `InvalidOperationException` or `KeyNotFoundException`
+it throws is shown to the user as the command's error.
 
 ### What the context offers
 

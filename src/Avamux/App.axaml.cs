@@ -39,6 +39,7 @@ public partial class App : Application
             };
             Services.Plugins.Ui = new Views.AppPluginUi();
             Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.AiActions.AiActionsPlugin());
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Startup.StartupPlugin());
             // The web server must be listening before any web view navigates to it.
             Services.StartAsync().GetAwaiter().GetResult();
             Timeline.Note("services started");

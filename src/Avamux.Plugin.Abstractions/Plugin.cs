@@ -52,6 +52,10 @@ public interface IPluginContext
     void AddWorkloadSource(IWorkloadSource source);
     /// <summary>Adds something workload profiles can take a lease from before they start (see <see cref="IWorkloadLeaseProvider"/>).</summary>
     void AddLeaseProvider(IWorkloadLeaseProvider provider);
+    /// <summary>Adds a page to the navigation (see <see cref="PluginPage"/>).</summary>
+    void AddPage(PluginPage page);
+    /// <summary>Adds a command to the command line, the dashboard and other plugins (see <see cref="PluginCommand"/>).</summary>
+    void AddCommand(PluginCommand command);
     /// <summary>Adds a panel of the plugin's own settings, shown under the plugin in Settings → Plugins. The factory runs on the UI thread and returns an Avalonia Control.</summary>
     void AddSettingsView(Func<object> createView);
 

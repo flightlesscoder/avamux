@@ -17,6 +17,21 @@ internal static class Cli
             return 0;
         }
         var parsed = CliParser.Parse(registry, args);
+        // A command or group avamux does not have may be a plugin's, which only the running app knows: ask it, then
+        // parse again. Help over everything asks too, so it lists plugin commands.
+        if (parsed.Error is not null || parsed.Help && parsed.Command is null && (parsed.HelpTopic is null || !registry.Groups.Contains(parsed.HelpTopic, StringComparer.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                if (await IpcClient.SendAsync(new AppPaths().SocketPath, "app commands", new JsonObject(), TimeSpan.FromSeconds(3)) is { } known
+                    && known["ok"]?.GetValue<bool>() == true && known["result"] is JsonArray described)
+                {
+                    registry.AddDescribed(described);
+                    parsed = CliParser.Parse(registry, args);
+                }
+            }
+            catch { /* not running: say what the local commands say */ }
+        }
         if (parsed.Error is not null)
         {
             Console.Error.WriteLine(parsed.Error);

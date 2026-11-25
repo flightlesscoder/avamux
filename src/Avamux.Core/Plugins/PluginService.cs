@@ -458,6 +458,21 @@ public sealed class PluginService
     /// <summary>Lease providers added by switched-on plugins.</summary>
     public List<IWorkloadLeaseProvider> LeaseProviders() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.LeaseProviders).ToList();
 
+    /// <summary>The pages switched-on plugins add to the navigation, in the order the plugins were found.</summary>
+    public List<(PluginEntry Plugin, PluginPage Page)> Pages() =>
+        Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Pages.Select(p => (e, p))).ToList();
+
+    /// <summary>The key the window knows a plugin page by.</summary>
+    public const string PageKeyPrefix = "plugin:";
+
+    /// <summary>A plugin page by its key, id or name (case ignored).</summary>
+    public PluginPage? FindPage(string keyIdOrName)
+    {
+        var id = keyIdOrName.StartsWith(PageKeyPrefix, StringComparison.Ordinal) ? keyIdOrName[PageKeyPrefix.Length..] : keyIdOrName;
+        var pages = Pages();
+        return pages.FirstOrDefault(p => p.Page.Id == id).Page ?? pages.FirstOrDefault(p => string.Equals(p.Page.Name, keyIdOrName, StringComparison.OrdinalIgnoreCase)).Page;
+    }
+
     internal void ContributionsChanged() => Changed?.Invoke();
 
     private void Save()
@@ -497,9 +512,13 @@ internal sealed class PluginContext : IPluginContext
     public List<IWorkloadLeaseProvider> LeaseProviders { get; } = [];
     public List<IWatchProvider> WatchProviders { get; } = [];
     public List<Func<object>> SettingsViews { get; } = [];
+    public List<PluginPage> Pages { get; } = [];
+    public List<PluginCommand> Commands { get; } = [];
 
     public IEnumerable<string> Describe()
     {
+        if (Pages.Count > 0) yield return (Pages.Count == 1 ? "a page: " : "pages: ") + string.Join(", ", Pages.Select(p => p.Name));
+        if (Commands.Count > 0) yield return "commands: " + string.Join(", ", Commands.Select(c => c.Name.Split(' ')[0]).Distinct().Select(g => "avamux " + g));
         if (MenuContributors.Count > 0) yield return "menu items";
         if (WatchProviders.Count > 0) yield return "watch kinds: " + string.Join(", ", WatchProviders.Select(w => w.Kind));
         if (AiProviders.Count > 0) yield return "AI providers: " + string.Join(", ", AiProviders.Select(p => p.DisplayName));
@@ -511,6 +530,8 @@ internal sealed class PluginContext : IPluginContext
     public void RemoveAll()
     {
         foreach (var w in WatchProviders) _app.Watches.RemoveProvider(w);
+        foreach (var c in Commands) _app.Commands.RemovePlugin(c.Name);
+        Commands.Clear(); Pages.Clear();
         MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear();
         _app.Config.Changed -= _settingsChanged;
         _owner.Ui.ThemeChanged -= _themeChanged;
@@ -531,6 +552,27 @@ internal sealed class PluginContext : IPluginContext
     public void AddWorkloadSource(IWorkloadSource source) { WorkloadSources.Add(source); _owner.ContributionsChanged(); }
     public void AddLeaseProvider(IWorkloadLeaseProvider provider) { LeaseProviders.Add(provider); _owner.ContributionsChanged(); }
     public void AddSettingsView(Func<object> createView) => SettingsViews.Add(createView);
+
+    public void AddPage(PluginPage page)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        var id = page.Id.Trim().ToLowerInvariant();
+        if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))) throw new ArgumentException($"A page id is lower case letters, digits and dashes, not '{page.Id}'.");
+        if (_owner.Pages().Any(p => p.Page.Id == id)) throw new InvalidOperationException($"Another plugin already has a page '{id}'.");
+        Pages.Add(new PluginPage { Id = id, Name = page.Name, Icon = page.Icon, Tip = page.Tip, CreateView = page.CreateView });
+        _owner.ContributionsChanged();
+    }
+
+    public void AddCommand(PluginCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var run = command.Run;
+        var def = new CommandDef(command.Name, command.Help,
+            command.Params.Select(p => new CommandParam(p.Name, p.Help, p.Required, p.Positional, p.Rest, p.Flag, p.Multi)).ToArray(),
+            a => Task.Run(() => run(new PluginArgs(a.Raw))));
+        _app.Commands.AddPlugin(def);
+        Commands.Add(command);
+    }
 
     public async Task<JsonNode?> CommandAsync(string name, JsonObject? args = null)
     {

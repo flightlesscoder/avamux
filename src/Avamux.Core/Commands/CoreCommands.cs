@@ -136,13 +136,16 @@ public sealed partial class CommandRegistry
         {
             // A custom page (see `avamux page list`) is found by its exact name or key; built-in pages by a prefix.
             if (s.Nav.Find(a.Require("page")) is { Enabled: true } custom) { s.Host.Navigate(custom.Key); return custom.Name; }
+            // A page a plugin adds, by its id or name.
+            if (s.Plugins.FindPage(a.Require("page")) is { } pluginPage) { s.Host.Navigate(Plugins.PluginService.PageKeyPrefix + pluginPage.Id); return pluginPage.Name; }
             // "page:part" opens a part of a page that has them (workloads:models, workloads:running:<workload id>).
             var parts = a.Require("page").Split(':', 2);
             var page = Pages.FirstOrDefault(p => p.StartsWith(parts[0], StringComparison.OrdinalIgnoreCase))
-                ?? throw new ArgumentException($"Unknown page '{a.Str("page")}'. Pages: {string.Join(", ", Pages.Concat(s.Nav.Pages.Where(p => p.Enabled).Select(p => p.Name)))}.");
+                ?? throw new ArgumentException($"Unknown page '{a.Str("page")}'. Pages: {string.Join(", ", Pages.Concat(s.Plugins.Pages().Select(p => p.Page.Id)).Concat(s.Nav.Pages.Where(p => p.Enabled).Select(p => p.Name)))}.");
             s.Host.Navigate(parts.Length > 1 ? page + ":" + parts[1] : page);
             return page;
         });
+        Add("app commands", "Every command the running app has, its plugins' included, with their parameters (what the command line uses to know plugin commands).", [], _ => s.Commands.Describe());
         Add("app boss", "Show the boss screen (or hide it again).", [F("off", "Hide it."), F("on", "Show it.")], a =>
         {
             s.Host.BossScreen(a.Flag("off") ? false : a.Flag("on") ? true : null);

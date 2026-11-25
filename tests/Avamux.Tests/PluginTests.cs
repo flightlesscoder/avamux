@@ -1,3 +1,4 @@
+using Avamux.Core.Commands;
 using Avamux.Core;
 using Avamux.Core.Plugins;
 using Avamux.Plugins;
@@ -87,6 +88,70 @@ public class PluginTests
         Assert.Empty(again.Plugins.MenuItems(Editor()));
         again.Plugins.SetEnabled("Test menu", true); // by name too
         Assert.Single(again.Plugins.MenuItems(Editor()));
+    }
+
+    private sealed class PagePlugin : IAvamuxPlugin
+    {
+        public string Id => "pager";
+        public string Name => "Pager";
+        public string Description => "A page and a command.";
+        public void Activate(IPluginContext context)
+        {
+            context.AddPage(new PluginPage { Id = "pager", Name = "Pager", Icon = "apps", CreateView = () => new object() });
+            context.AddCommand(new PluginCommand
+            {
+                Name = "pager echo", Help = "Says it back.",
+                Params = [PluginCommandParam.Arg("text", "What to say.", true), PluginCommandParam.Switch("loud", "Shout.")],
+                Run = a => Task.FromResult<System.Text.Json.Nodes.JsonNode?>(a.Flag("loud") ? a.Require("text").ToUpperInvariant() : a.Require("text")),
+            });
+        }
+        public void Deactivate() { }
+    }
+
+    private sealed class GreedyPlugin : IAvamuxPlugin
+    {
+        public string Id => "greedy";
+        public string Name => "Greedy";
+        public string Description => "Wants a command of avamux's own.";
+        public void Activate(IPluginContext context) =>
+            context.AddCommand(new PluginCommand { Name = "terminal steal", Help = "", Run = _ => Task.FromResult<System.Text.Json.Nodes.JsonNode?>(null) });
+        public void Deactivate() { }
+    }
+
+    [Fact]
+    public async Task A_plugin_adds_a_page_and_commands_and_takes_them_back_when_switched_off()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new PagePlugin());
+        app.Plugins.AddBuiltIn(() => new GreedyPlugin());
+        app.Plugins.Start();
+
+        Assert.Equal("pager", Assert.Single(app.Plugins.Pages()).Page.Id);
+        Assert.NotNull(app.Plugins.FindPage("plugin:pager"));
+        Assert.NotNull(app.Plugins.FindPage("PAGER"));
+        Assert.Contains("a page: Pager", app.Plugins.Get("pager").Adds);
+        Assert.Contains("commands: avamux pager", app.Plugins.Get("pager").Adds);
+        var said = await app.Commands.ExecuteAsync("pager echo", new System.Text.Json.Nodes.JsonObject { ["text"] = "hi", ["loud"] = true });
+        Assert.Equal("HI", said["result"]!.GetValue<string>());
+        // The command line learns plugin commands from the app's description of them, and parses them.
+        var cli = CommandRegistry.Build(null);
+        Assert.NotNull(CliParser.Parse(cli, ["pager", "echo", "hi"]).Error);
+        cli.AddDescribed((System.Text.Json.Nodes.JsonArray)(await app.Commands.ExecuteAsync("app commands", new()))["result"]!);
+        var parsed = CliParser.Parse(cli, ["pager", "echo", "hi", "--loud"]);
+        Assert.Null(parsed.Error);
+        Assert.Equal("hi", parsed.Args["text"]!.GetValue<string>());
+
+        // avamux's own groups are not for plugins.
+        Assert.Contains("own command groups", app.Plugins.Get("greedy").Error);
+        Assert.Null(app.Commands.Find("terminal steal"));
+
+        app.Plugins.SetEnabled("pager", false);
+        Assert.Empty(app.Plugins.Pages());
+        Assert.Null(app.Commands.Find("pager echo"));
+        Assert.Equal("Unknown command 'pager echo'.", (await app.Commands.ExecuteAsync("pager echo", new()))["error"]!.GetValue<string>());
+        app.Plugins.SetEnabled("pager", true);
+        Assert.NotNull(app.Commands.Find("pager echo"));
     }
 
     [Fact]
