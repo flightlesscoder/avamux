@@ -237,6 +237,10 @@ public sealed class TerminalsPage : UserControl, IPage
     {
         _group = group;
         var add = Ui.IconButton(Icons.Plus, "New terminal (Ctrl+Shift+T)", () => NewTerminal());
+        Button? profiles = null;
+        profiles = Ui.IconButton(Icons.ChevronDown, "New terminal from a profile (Ctrl+Shift+1…9)", () => ProfileMenu().Open(profiles!));
+        profiles.Padding = new Thickness(2, profiles.Padding.Top, 2, profiles.Padding.Bottom);
+        _ = TerminalProfiles.DetectAsync(); // the shells and containers here, for the menu
         var detach = Ui.IconButton(Icons.OpenInNew, group is null ? "Move this tab to a new window" : "Move this tab back to the main window", () =>
         {
             if (SelectedId is not { } id) return;
@@ -250,7 +254,7 @@ public sealed class TerminalsPage : UserControl, IPage
             {
                 Children =
                 {
-                    Ui.Row(0, _globe, add, detach).Dock(Dock.Right),
+                    Ui.Row(0, _globe, add, profiles, detach).Dock(Dock.Right),
                     new ScrollViewer { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, Content = _tabs },
                 },
             },
@@ -449,6 +453,7 @@ public sealed class TerminalsPage : UserControl, IPage
                 case "press": WebViews.CloseMenus(); break;
                 case "menu" when m["id"]?.GetValue<string>() is { } menuPane: _ = AddMenuItemsAsync(menuPane, m["sel"]?.GetValue<string>() ?? ""); break;
                 case "menuItem": _menu.Pick(m["k"]?.GetValue<string>()); break;
+                case "new" when m["profile"]?.GetValue<string>() is { } number: NewTerminalNumber(number); break;
                 case "new": NewTerminal(); break;
                 case "close": if (SelectedPane is { } focus) Manager.Close(focus); break;
                 case "focus" when m["id"]?.GetValue<string>() is { } pane && SelectedId is { } tab && TerminalLayout.TabOf(pane) == tab:
@@ -508,11 +513,25 @@ public sealed class TerminalsPage : UserControl, IPage
         Select(list[(i + delta + list.Count) % list.Count].Id);
     }
 
-    public void NewTerminal(string? cwd = null)
+    /// <summary>A new tab from the default profile (your shell, unless terminal.profiles says otherwise).</summary>
+    public void NewTerminal(string? cwd = null) => Start(() => Manager.CreateDefault(cwd));
+
+    /// <summary>A new tab from a profile.</summary>
+    public void NewTerminal(TerminalProfile profile) =>
+        Start(() => Manager.Create(TerminalProfiles.Options(profile, App.Services.Config.Settings.Terminal, App.Services.Paths.HomeDir)));
+
+    /// <summary>A new tab from the profile with this number in the new-tab menu (Ctrl+Shift+1…9).</summary>
+    private void NewTerminalNumber(string number)
+    {
+        if (TerminalProfiles.Find(Manager.Profiles(), number) is { } profile) NewTerminal(profile);
+        else Ui.Toast(this, $"No profile {number}", "The new-tab menu (the arrow beside +) lists them.");
+    }
+
+    private void Start(Func<TerminalSession> create)
     {
         try
         {
-            var session = Manager.Create(new TerminalStartOptions(Cwd: cwd));
+            var session = create();
             if (_group is not null) TerminalLayout.Move(session.Id, _group);
             Select(session.Id);
         }
@@ -521,6 +540,46 @@ public sealed class TerminalsPage : UserControl, IPage
             Log.Error("terminal", "Could not start a terminal", ex);
             Ui.Toast(this, "Could not start a terminal", ex.Message);
         }
+    }
+
+    /// <summary>The new-tab menu: every profile (the first nine with their Ctrl+Shift+number), then a way to edit them.</summary>
+    private ContextMenu ProfileMenu()
+    {
+        var menu = new ContextMenu();
+        var settings = App.Services.Config.Settings.Terminal;
+        var all = Manager.Profiles();
+        var chosen = TerminalProfiles.Default(settings, TerminalProfiles.Detected);
+        var shownDetected = false;
+        for (var i = 0; i < all.Count; i++)
+        {
+            var p = all[i];
+            if (p.Detected && !shownDetected)
+            {
+                shownDetected = true;
+                if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+                menu.Items.Add(new MenuItem { Header = "Found on this computer", IsEnabled = false });
+            }
+            var item = Ui.Item(p == chosen ? p.Name + "  (default)" : p.Name, () => NewTerminal(p));
+            if (i < 9) item.InputGesture = new KeyGesture(Key.D1 + i, KeyModifiers.Control | KeyModifiers.Shift);
+            ToolTip.SetTip(item, p.Summary + (p.Cwd.Length > 0 ? " in " + p.Cwd : ""));
+            if (Avamux.Core.Theming.Rgb.TryParse(p.Color, out var c))
+                item.Icon = new PathIcon { Data = Icons.Circle, Width = 10, Height = 10, Foreground = Ui.Raw(c.Hex) };
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Ui.Item("Edit Profiles…", () =>
+        {
+            if (Ui.Main is not { } main) return;
+            main.Activate();
+            main.Navigate("settings");
+            main.Page<SettingsPage>("settings")?.Find("terminal profile");
+        }, icon: Icons.Pencil));
+        menu.Items.Add(Ui.Item("Look for Shells and Containers Again", async () =>
+        {
+            await TerminalProfiles.DetectAsync(force: true);
+            Ui.Toast(this, "Profiles", $"{TerminalProfiles.Detected.Count} found on this computer");
+        }, icon: Icons.Refresh));
+        return menu;
     }
 
     /// <summary>Selects a tab; given a pane of a split tab, selects that tab and gives the pane the keyboard.</summary>
@@ -657,10 +716,12 @@ public sealed class TerminalsPage : UserControl, IPage
         {
             Tag = tabId, Child = row, Padding = new Thickness(10, 5, 6, 6), CornerRadius = Ui.R(7, 7, 0, 0), Cursor = new Cursor(StandardCursorType.Hand),
             Background = selected ? Ui.Tk("bgEditor") : Brushes.Transparent,
-            BorderBrush = waiting ? Ui.Tk("warn") : selected ? Ui.Tk("accent") : Brushes.Transparent, BorderThickness = new Thickness(0, 2, 0, 0),
+            // A profile's colour marks its tab all the time; otherwise the line shows which tab is in front.
+            BorderBrush = waiting ? Ui.Tk("warn") : owner.Color is { } color ? Ui.Raw(color) : selected ? Ui.Tk("accent") : Brushes.Transparent,
+            BorderThickness = new Thickness(0, owner.Color is not null && selected ? 3 : 2, 0, 0),
         };
         if (selected) tab.Classes.Add("glow");
-        ToolTip.SetTip(tab, $"{s.Process} — {s.Cwd}\n{stateText}" + (s.OscTitle is { Length: > 0 } t ? $"\n{t}" : "")
+        ToolTip.SetTip(tab, $"{s.Process} — {s.Cwd}\n{stateText}" + (owner.Profile is { } profileName ? $"\nProfile: {profileName}" : "") + (s.OscTitle is { Length: > 0 } t ? $"\n{t}" : "")
             + (split ? $"\nSplit into {panes.Count} panes; this is the one you last typed in" : "") + "\nDouble-click to rename");
         tab.PointerPressed += (_, e) =>
         {

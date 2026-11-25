@@ -121,16 +121,30 @@ public sealed class CustomTerminalPage : UserControl, ICustomPage
     {
         try
         {
-            string? command = null;
-            List<string>? args = null;
-            if (_item.Command.Length > 0)
+            TerminalSession session;
+            var cwd = _item.Cwd.Length > 0 ? CustomPages.ExpandHome(_item.Cwd) : null;
+            if (_item.Profile.Length > 0)
             {
-                // Through the user's login shell, so the command line may use anything a shell line can (quotes,
-                // pipes, variables, ~) and finds programs on the PATH their profile sets up.
-                command = TerminalManager.DefaultShell(App.Services.Config.Settings.Terminal);
-                args = Path.GetFileName(command) is "bash" or "zsh" or "fish" ? ["-l", "-c", _item.Command] : ["-c", _item.Command];
+                // The profile's program, environment and look; the page's own command and folder, when it has them, win.
+                var settings = App.Services.Config.Settings.Terminal;
+                var profile = TerminalProfiles.Find(Manager.Profiles(), _item.Profile)?.Clone()
+                    ?? throw new InvalidOperationException($"No terminal profile '{_item.Profile}'. Settings → Terminal lists them.");
+                if (_item.Command.Length > 0) profile.Command = _item.Command;
+                session = Manager.Create(TerminalProfiles.Options(profile, settings, App.Services.Paths.HomeDir, cwd, _item.Name));
             }
-            var session = Manager.Create(new TerminalStartOptions(command, args, _item.Cwd.Length > 0 ? CustomPages.ExpandHome(_item.Cwd) : null, _item.Name));
+            else
+            {
+                string? command = null;
+                List<string>? args = null;
+                if (_item.Command.Length > 0)
+                {
+                    // Through the user's login shell, so the command line may use anything a shell line can (quotes,
+                    // pipes, variables, ~) and finds programs on the PATH their profile sets up.
+                    command = TerminalManager.DefaultShell(App.Services.Config.Settings.Terminal);
+                    args = Path.GetFileName(command) is "bash" or "zsh" or "fish" ? ["-l", "-c", _item.Command] : ["-c", _item.Command];
+                }
+                session = Manager.Create(new TerminalStartOptions(command, args, cwd, _item.Name));
+            }
             TerminalLayout.Move(session.Id, Group);
             session.Exited += OnExited;
             _session = session;

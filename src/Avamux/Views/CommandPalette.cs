@@ -272,6 +272,8 @@ public static class CommandPalette
         foreach (var (key, label, icon) in main.Destinations())
             list.Add(new PaletteCommand(label, "Go to", icon, () => { main.Activate(); main.Navigate(key); }));
         list.Add(new PaletteCommand("New Terminal", "Terminal", Icons.Console, () => { main.Activate(); main.Navigate("terminals"); main.Terminals.NewTerminal(); }));
+        foreach (var profile in App.Services.Terminals.Profiles().Where(p => p != Core.Terminal.TerminalProfiles.Fallback))
+            list.Add(new PaletteCommand("New Terminal: " + profile.Name, "Terminal", Icons.Console, () => { main.Activate(); main.Navigate("terminals"); main.Terminals.NewTerminal(profile); }));
         if (App.Services.Config.Settings.Ai.Chat)
             list.Add(new PaletteCommand("New AI Chat", "AI Chat", Icons.Forum, () => { main.Activate(); main.Navigate("chat"); main.Page<ChatPage>("chat")?.NewChat(); }));
         list.Add(new PaletteCommand("Open Today's Note", "Wiki", Icons.CalendarToday, () => { main.Activate(); main.OpenToday(); }));

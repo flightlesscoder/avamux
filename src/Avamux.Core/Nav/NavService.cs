@@ -18,6 +18,8 @@ public sealed class CustomPage
     public string Command { get; set; } = "";
     /// <summary>Terminal: folder to start in. Empty is the home folder.</summary>
     public string Cwd { get; set; } = "";
+    /// <summary>Terminal: a terminal profile to start from (its program, environment and look). Empty: the shell.</summary>
+    public string Profile { get; set; } = "";
 
     /// <summary>Web: the address to show.</summary>
     public string Url { get; set; } = "";
@@ -40,13 +42,13 @@ public sealed class CustomPage
     /// <summary>Everything that decides what the page runs. When this changes the page is started afresh.</summary>
     public string Signature => Kind switch
     {
-        Terminal => $"terminal|{Command}|{Cwd}",
+        Terminal => $"terminal|{Command}|{Cwd}|{Profile}",
         Web => $"web|{Url}|{InjectApi}|{Script}|{LinksInBrowser}",
         _ => $"plugin|{Assembly}|{Type}",
     };
 
     /// <summary>What the page points at, for lists.</summary>
-    public string Target => Kind switch { Terminal => Command.Length > 0 ? Command : "(shell)", Web => Url, _ => Type.Length > 0 ? $"{Assembly} ({Type})" : Assembly };
+    public string Target => Kind switch { Terminal => (Profile.Length > 0 ? $"[{Profile}] " : "") + (Command.Length > 0 ? Command : Profile.Length > 0 ? "" : "(shell)"), Web => Url, _ => Type.Length > 0 ? $"{Assembly} ({Type})" : Assembly };
 
     public CustomPage Clone() => (CustomPage)MemberwiseClone();
 }

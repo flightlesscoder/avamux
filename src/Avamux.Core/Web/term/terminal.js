@@ -19,7 +19,10 @@
 
   // WebKit never falls back to system fonts for private-use code points (powerline, Nerd Font icons), so the
   // bundled symbols font is always appended as the last family.
-  function fonts() { return (opts.fontFamily || 'monospace') + ', "avamux-symbols"'; }
+  function fonts(s) { return (pick(s, 'fontFamily') || 'monospace') + ', "avamux-symbols"'; }
+
+  // A tab's own font and colours (from its profile, sent when it connects) win over the settings.
+  function pick(s, key) { return s && s.look && s.look[key] != null ? s.look[key] : opts[key]; }
 
   const ansiNames = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
     'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
@@ -27,14 +30,15 @@
     '#5c6370', '#ff7b86', '#b1e18b', '#ffd68a', '#7cc0ff', '#dd91f2', '#6fd3df', '#ffffff'];
 
   // Colours come from the app's theme (options.js, then avamux.options on every change).
-  function theme() {
+  function theme(s) {
+    const bg = pick(s, 'background'), fg = pick(s, 'foreground');
     const t = {
-      background: opts.background, foreground: opts.foreground, cursor: opts.cursor || opts.foreground,
+      background: bg, foreground: fg, cursor: opts.cursor || fg,
       selectionBackground: opts.selection || '#4c566a', selectionInactiveBackground: opts.selection || '#3b4252'
     };
     // The heartbeat cursor is our own element; xterm's is made invisible, and the character on a filled
     // cursor is drawn in the background colour so it stays readable.
-    if (opts.pulse) { t.cursor = '#00000000'; t.cursorAccent = opts.pulseShape === 'block' ? opts.background : opts.foreground; }
+    if (opts.pulse) { t.cursor = '#00000000'; t.cursorAccent = opts.pulseShape === 'block' ? bg : fg; }
     const ansi = Array.isArray(opts.ansi) && opts.ansi.length === 16 ? opts.ansi : defaultAnsi;
     ansiNames.forEach((n, i) => { t[n] = ansi[i]; });
     return t;
@@ -157,6 +161,7 @@
       // Writes are parsed in order, so this callback runs once the whole history before the marker has been.
       if (m.t === 'replayed') { s.term.write('', () => { if (s.ws === ws) s.replaying = false; }); }
       else if (m.t === 'paste') { if (m.text) s.term.paste(m.text); }
+      else if (m.t === 'look') { s.look = m; applyLook(s); }
       else if (m.t === 'dump') send(s, { t: 'dump', n: m.n, text: m.stats ? JSON.stringify(statsOf(s)) : m.screen ? screenOf(s) : textOf(s, m.lines) });
       else if (m.t === 'exit') { s.exited = true; s.term.write(`\r\n\x1b[2m[process exited with code ${m.code}]\x1b[0m\r\n`); }
     };
@@ -267,6 +272,8 @@
     const pasteCombo = (ev.ctrlKey && ev.shiftKey && k === 'v') || (isMac && ev.metaKey && k === 'v') || (ev.shiftKey && ev.key === 'Insert');
     if (copyCombo) { copy(s); ev.preventDefault(); return false; }
     if (pasteCombo) { send(s, { t: 'paste' }); ev.preventDefault(); return false; }
+    // Ctrl+Shift+1…9: a new tab with that profile of the new-tab menu (the code, since Shift turns digits into symbols).
+    if (ev.ctrlKey && ev.shiftKey && !ev.altKey && /^Digit[1-9]$/.test(ev.code || '')) { post({ t: 'new', profile: ev.code.slice(5) }); ev.preventDefault(); return false; }
     if (ev.ctrlKey && ev.shiftKey && (k === 't' || k === 'w')) { post({ t: k === 't' ? 'new' : 'close' }); ev.preventDefault(); return false; }
     if (isBossKey(ev)) { post({ t: 'boss' }); ev.preventDefault(); return false; }
     // Ctrl+Shift+L: the browser beside this tab (open one, or show / hide it).
@@ -283,7 +290,7 @@
     root.appendChild(el);
     const term = new Terminal({
       allowProposedApi: true, scrollback: opts.scrollback, fontFamily: fonts(), fontSize: opts.fontSize,
-      cursorBlink: opts.cursorBlink && !opts.pulse, theme: theme(), macOptionIsMeta: true, rightClickSelectsWord: false,
+      cursorBlink: opts.cursorBlink && !opts.pulse, theme: theme(null), macOptionIsMeta: true, rightClickSelectsWord: false,
       allowTransparency: false, drawBoldTextInBrightColors: false, rescaleOverlappingGlyphs: true
     });
     const fit = new FitAddon.FitAddon();
@@ -498,17 +505,22 @@
     return true;
   }
 
+  function applyLook(s) {
+    s.term.options.fontFamily = fonts(s);
+    s.term.options.fontSize = pick(s, 'fontSize');
+    s.term.options.theme = theme(s);
+    s.el.style.background = s.look && s.look.background ? s.look.background : '';
+    refit(s);
+    pulse(s);
+  }
+
   function options(o) {
     opts = Object.assign(opts, o || {});
     chrome();
     for (const s of sessions.values()) {
       s.term.options.scrollback = opts.scrollback;
-      s.term.options.fontFamily = fonts();
-      s.term.options.fontSize = opts.fontSize;
       s.term.options.cursorBlink = opts.cursorBlink && !opts.pulse;
-      s.term.options.theme = theme();
-      refit(s);
-      pulse(s);
+      applyLook(s);
     }
     return true;
   }

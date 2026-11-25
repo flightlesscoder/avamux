@@ -118,9 +118,16 @@ public sealed class CustomPagesCard : UserControl
 
         var command = new TextBox { Text = page.Command, PlaceholderText = "btm     lazygit     ssh -p 2222 -L 8080:localhost:80 me@host", Classes = { "mono" } };
         var cwd = new TextBox { Text = page.Cwd, PlaceholderText = "Home folder" };
+        var profiles = App.Services.Terminals.Profiles().Where(p => p != Core.Terminal.TerminalProfiles.Fallback).Select(p => p.Name).ToList();
+        if (page.Profile.Length > 0 && !profiles.Contains(page.Profile, StringComparer.OrdinalIgnoreCase)) profiles.Insert(0, page.Profile);
+        var profile = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        profile.Items.Add("None: your shell");
+        foreach (var profileName in profiles) profile.Items.Add(profileName);
+        profile.SelectedIndex = page.Profile.Length > 0 ? 1 + profiles.FindIndex(n => string.Equals(n, page.Profile, StringComparison.OrdinalIgnoreCase)) : 0;
         var terminal = Ui.Column(12,
             Ui.Field("Command", command, "Run through your login shell, so it can be any command line. It gets the whole page; when it ends the page offers to start it again. Empty starts the shell itself."),
-            Ui.Field("Start in", cwd));
+            Ui.Field("Start in", cwd),
+            Ui.Field("Terminal profile", profile, "Optional: start from a profile (Settings → Terminal), with its program, environment and look. The command and folder above, when given, win over the profile's."));
 
         var url = new TextBox { Text = page.Url, PlaceholderText = "https://…" };
         var api = new CheckBox { Content = "Give the page the limited avamux object", IsChecked = page.InjectApi };
@@ -178,6 +185,7 @@ public sealed class CustomPagesCard : UserControl
             page.Kind = CustomPage.Kinds[Math.Max(0, kind.SelectedIndex)];
             page.Icon = icon.Text ?? "";
             page.Command = command.Text ?? ""; page.Cwd = cwd.Text ?? "";
+            page.Profile = profile.SelectedIndex > 0 && profile.SelectedItem is string chosen ? chosen : "";
             page.Url = url.Text ?? ""; page.InjectApi = api.IsChecked == true; page.LinksInBrowser = links.IsChecked == true; page.Script = script.Text ?? "";
             page.Assembly = assembly.Text ?? ""; page.Type = type.Text ?? "";
             if (page.Icon.Trim().Length > 0 && Icons.Resolve(page.Icon) is null) return Task.FromResult<string?>("The icon is neither one of the names below nor SVG path data.");

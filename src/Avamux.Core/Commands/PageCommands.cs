@@ -13,6 +13,7 @@ public sealed partial class CommandRegistry
             O("icon", "Icon name as listed in Settings → Custom pages, or SVG path data for a 24x24 box."),
             O("command", "terminal: the command line to run. Empty starts the shell."),
             O("cwd", "terminal: folder to start in."),
+            O("profile", "terminal: a terminal profile to start from (see terminal profiles); empty for none."),
             O("url", "web: the address to show."),
             O("script", "web: JavaScript to run in the page after each load."),
             O("inject-api", "web: give the page the limited window.avamux object (true or false)."),
@@ -26,6 +27,7 @@ public sealed partial class CommandRegistry
             if (a.Str("icon") is { } icon) p.Icon = icon;
             if (a.Str("command") is { } command) p.Command = command;
             if (a.Str("cwd") is { } cwd) p.Cwd = cwd;
+            if (a.Str("profile") is { } profile) p.Profile = profile;
             if (a.Str("url") is { } url) p.Url = url;
             if (a.Str("script") is { } script) p.Script = script;
             if (a.Bool("inject-api") is { } api) p.InjectApi = api;

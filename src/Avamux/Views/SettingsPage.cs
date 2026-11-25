@@ -23,6 +23,8 @@ public sealed class SettingsPage : UserControl, IPage
         ["terminal.fontFamily"] = ("Font family", "CSS font list. A bundled symbols font is always appended so powerline and Nerd Font glyphs render."),
         ["terminal.fontSize"] = ("Font size", "In pixels."),
         ["terminal.shell"] = ("Shell", "Program started in new tabs. Empty uses $SHELL."),
+        ["terminal.defaultProfile"] = ("Default profile", "The profile Ctrl+Shift+T and the new-tab button start (Profiles, above). Empty: the first."),
+        ["terminal.detectProfiles"] = ("Offer the shells and containers found here", "The new-tab menu also lists the shells installed (from /etc/shells and the PATH) and the distrobox and toolbox containers."),
         ["terminal.term"] = ("TERM", "Value of the TERM variable inside terminals."),
         ["terminal.copyOnSelect"] = ("Copy on select", "Copy text to the clipboard as soon as it is selected."),
         ["terminal.cursorBlink"] = ("Blinking cursor", "Not used while the heartbeat cursor is on."),
@@ -167,6 +169,7 @@ public sealed class SettingsPage : UserControl, IPage
     private readonly CustomPagesCard _customPages = new();
     private readonly PluginsCard _plugins = new();
     private readonly AiProvidersCard _aiProviders = new();
+    private readonly TerminalProfilesCard _terminalProfiles = new();
     private readonly StackPanel _hotkeys = new() { Spacing = 16 };
     private readonly Border _hotkeysCard;
     private string _hotkeyQuery = "";
@@ -227,7 +230,9 @@ public sealed class SettingsPage : UserControl, IPage
                     Ui.IconButton(Icons.VolumeHigh, "Speak a sentence with the voice set below (asks to switch Kokoro on if it is off)", () => _ = SpeechUi.ToggleAsync(this, "Hello! This is how replies will sound.", "settings-test"), "Test Voice"),
                     Ui.IconButton(Icons.Stop, "Stop speaking", () => App.Services.Speech.Stop(), "Stop")), c => _filterHidden.Add(c)));
             }
-            foreach (var v in all.Where(v => v.Path.StartsWith(prefix + ".", StringComparison.Ordinal))) rows.Children.Add(_rows[v.Path] = BuildRow(v));
+            if (prefix == "terminal") rows.Children.Add(_terminalProfiles);
+            // The profiles are a list of their own, edited by the card above.
+            foreach (var v in all.Where(v => v.Path.StartsWith(prefix + ".", StringComparison.Ordinal) && v.Path != "terminal.profiles")) rows.Children.Add(_rows[v.Path] = BuildRow(v));
             if (prefix == "theme") rows.Children.Add(Ui.Apply(SoundTests(), c => _filterHidden.Add(c)));
             if (rows.Children.Count > 1)
             {
@@ -300,6 +305,7 @@ public sealed class SettingsPage : UserControl, IPage
         }
         var shown = 0;
         var providersMatch = hits is null || _aiProviders.Matches(query);
+        var profilesMatch = hits is null || _terminalProfiles.Matches(query);
         foreach (var (card, keys) in _cards)
         {
             var any = false;
@@ -311,18 +317,19 @@ public sealed class SettingsPage : UserControl, IPage
                 if (on) { any = true; shown++; }
             }
             // The AI Chat card also holds the providers list, which matches on its own.
-            card.IsVisible = any || providersMatch && _aiProviders.GetVisualAncestors().Contains(card);
+            card.IsVisible = any || providersMatch && _aiProviders.GetVisualAncestors().Contains(card) || profilesMatch && _terminalProfiles.GetVisualAncestors().Contains(card);
         }
         foreach (var c in _filterHidden) c.IsVisible = hits is null;
         _customPages.IsVisible = hits is null || _customPages.Matches(query);
         _plugins.IsVisible = hits is null || _plugins.Matches(query);
         _aiProviders.IsVisible = providersMatch;
+        _terminalProfiles.IsVisible = profilesMatch;
         _hotkeyQuery = query;
         var hotkeys = BuildHotkeys();
         var counts = new List<string>();
         if (shown > 0) counts.Add($"{shown} setting{(shown == 1 ? "" : "s")}");
         if (hotkeys > 0) counts.Add($"{hotkeys} hotkey{(hotkeys == 1 ? "" : "s")}");
-        _findStatus.Text = hits is null ? "" : counts.Count > 0 ? string.Join(", ", counts) : _customPages.IsVisible || _plugins.IsVisible || providersMatch ? "" : "Nothing found";
+        _findStatus.Text = hits is null ? "" : counts.Count > 0 ? string.Join(", ", counts) : _customPages.IsVisible || _plugins.IsVisible || providersMatch || profilesMatch ? "" : "Nothing found";
         if (hits is not null) _scroll.Offset = default;
     }
 

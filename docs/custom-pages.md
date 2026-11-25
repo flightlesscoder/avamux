@@ -17,7 +17,11 @@ itself the next time you go to the page.
 ```sh
 avamux page add Monitor --kind terminal --command "btm" --icon pulse
 avamux page add Git --kind terminal --command "lazygit" --cwd ~/code/project --icon source-branch
+avamux page add Server --kind terminal --profile "Work server"     # a terminal profile, with its environment and look
 ```
+
+A page can start from a [terminal profile](terminals.md#profiles): it gets the profile's program, environment and
+look, and the page's own command and folder, when it has them, win over the profile's.
 
 ## Web
 

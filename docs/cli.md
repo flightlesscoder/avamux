@@ -54,7 +54,7 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | Group | What it covers | More |
 |---|---|---|
 | `app` | The window: activate, nav, notify, status, paths, screenshot, timeline, boss, quit. | [The window](window.md) |
-| `terminal` | Tabs and panes: new, split, send, read, list, select, rename, move, resize, stats, close. | [Terminals](terminals.md#from-the-command-line) |
+| `terminal` | Tabs and panes: new (from a profile, too), profiles, split, send, read, list, select, rename, move, resize, stats, close. | [Terminals](terminals.md#from-the-command-line) |
 | `browser` | Browser panes, for you and for agents. | [Browser panes](browser-panes.md#for-agents) |
 | `wiki` | Pages: list, read, write, render, search, open, import, mkdir, move, delete, tags, today. | [Wiki](wiki.md#from-the-command-line) |
 | `repo` | Repositories: status, changes, diff, stage, commit, log, branches, switch, prs, and more. | [Repositories](repositories.md#from-the-command-line) |

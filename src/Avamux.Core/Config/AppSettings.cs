@@ -64,6 +64,12 @@ public sealed class TerminalSettings
     /// <summary>An agent that has printed nothing for this long is taken to be waiting for input.</summary>
     public double AgentIdleSeconds { get; set; } = 3;
     public bool NotifyAgentWaiting { get; set; } = true;
+    /// <summary>Ways to start a tab (a shell, ssh to a host, a container), offered by the new-tab button's menu. None: your shell.</summary>
+    public List<Terminal.TerminalProfile> Profiles { get; set; } = [];
+    /// <summary>Name of the profile Ctrl+Shift+T and the new-tab button start. Empty: the first.</summary>
+    public string DefaultProfile { get; set; } = "";
+    /// <summary>Also offer the shells installed here and the distrobox and toolbox containers.</summary>
+    public bool DetectProfiles { get; set; } = true;
 }
 
 public sealed class WatchingSettings

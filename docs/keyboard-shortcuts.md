@@ -19,7 +19,8 @@ Every other key goes to the program running in the tab.
 
 | Keys | What they do |
 |---|---|
-| Ctrl+Shift+T | New terminal tab |
+| Ctrl+Shift+T | New terminal tab (the default profile) |
+| Ctrl+Shift+1…9 | New tab from that profile of the new-tab menu |
 | Ctrl+Shift+W | Close the current tab (in a split tab: the pane you are typing in) |
 | Ctrl+PageUp | Previous tab |
 | Ctrl+PageDown | Next tab |

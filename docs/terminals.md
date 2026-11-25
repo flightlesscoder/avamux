@@ -26,6 +26,45 @@ Tabs can be moved to their own window and back: right-click the tab, or use the 
 When a program ends, its tab closes (`terminal.closeTabOnExit`), and its scrollback is saved to the
 [Logs](logs.md) page (`terminal.preserveDeadSessions`), so nothing it printed is lost.
 
+## Profiles
+
+A profile is a way to start a tab: a shell (zsh, pwsh, fish), ssh to a host, a container, any program. The arrow
+beside the new-tab button lists them, Ctrl+Shift+1…9 starts the first nine, and the command palette has a "New
+Terminal: …" for each. Ctrl+Shift+T and + start the default one (`terminal.defaultProfile`, else the first). With no
+profiles, tabs start your shell, as they always did.
+
+Settings → Terminal → Profiles adds, edits, reorders and removes them, and **Add Found…** turns a shell installed here
+(from `/etc/shells` and the `PATH`) or a distrobox or toolbox container into a profile. The new-tab menu offers
+those by itself too (`terminal.detectProfiles`).
+
+| Field | What it is |
+|---|---|
+| `name` | Shown in the menu; what `--profile` takes. |
+| `shell` | The program to start. Empty: `terminal.shell`, else `$SHELL`. |
+| `args` | Its arguments. Empty for bash, zsh and fish: a login shell. |
+| `command` | A command line the program runs (`program -c "…"`, a login shell for bash, zsh and fish): `ssh me@host`. The tab ends when it does. |
+| `cwd` | Folder to start in; `~` is the home folder. |
+| `env` | Environment variables for the tab. `$NAME`, `${NAME}` and a leading `~` are expanded. |
+| `color` | A colour that marks its tabs (`#3fb950`). |
+| `fontFamily`, `fontSize`, `background`, `foreground` | A look of its own. Empty follows the terminal settings and the theme. |
+| `platform` | `linux` or `macos` to offer it on one system only, so a shared settings file can hold both. |
+
+Profiles are settings, so a folder's `avamux.json` can have profiles of its own:
+
+```json
+{
+  "terminal": {
+    "defaultProfile": "Zsh",
+    "profiles": [
+      { "name": "Zsh", "shell": "/usr/bin/zsh" },
+      { "name": "Work server", "command": "ssh me@example.com", "color": "#d29922", "background": "#1a1206" },
+      { "name": "PowerShell", "shell": "pwsh", "args": ["-NoLogo"], "env": { "POWERSHELL_TELEMETRY_OPTOUT": "1" } },
+      { "name": "Dev box", "command": "distrobox enter dev", "cwd": "~/projects", "platform": "linux" }
+    ]
+  }
+}
+```
+
 ## Split panes
 
 Right-click → **Split Right** / **Split Down** starts a terminal beside or below the one you are typing in, in the same
@@ -42,7 +81,8 @@ folder, as a pane of the same tab.
 
 | Keys | What they do |
 |---|---|
-| Ctrl+Shift+T | New tab |
+| Ctrl+Shift+T | New tab (the default profile) |
+| Ctrl+Shift+1…9 | New tab from that profile of the new-tab menu |
 | Ctrl+Shift+W | Close the tab (in a split tab: the pane you are typing in) |
 | Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
 | Ctrl+Shift+C, Ctrl+Insert | Copy |
@@ -93,6 +133,9 @@ Terminals follow the theme unless `terminal.background` / `terminal.foreground` 
 | `terminal.agentProcesses` | claude, codex, gemini, aider, … | Programs treated as AI agents. |
 | `terminal.agentIdleSeconds` | 3 | Quiet time before an agent counts as waiting. |
 | `terminal.notifyAgentWaiting` | true | Notify when an agent starts waiting. |
+| `terminal.profiles` | `[]` | Ways to start a tab (above). None: your shell. |
+| `terminal.defaultProfile` | empty | The profile Ctrl+Shift+T and + start. Empty: the first. |
+| `terminal.detectProfiles` | true | Also offer the shells and containers found here. |
 
 The CRT and cursor settings are above. All of them are under Settings, and in [Configuration](configuration.md).
 
@@ -100,6 +143,8 @@ The CRT and cursor settings are above. All of them are under Settings, and in [C
 
 ```sh
 avamux terminal new --name build -- dotnet watch     # a tab running a command (--cwd, --background)
+avamux terminal new --profile "Work server"          # a tab from a profile, by name or number
+avamux terminal profiles                             # the profiles offered, and which is the default
 avamux terminal list
 avamux terminal send build "^C" --keys               # type into it; ^X is Ctrl+X with --keys
 avamux terminal send build 'make test\n' --keys      # with --keys, escapes too: \n \r \t \e \xHH

@@ -6,7 +6,19 @@ using Avamux.Core.Logging;
 namespace Avamux.Core.Terminal;
 
 public sealed record TerminalStartOptions(string? Command = null, IReadOnlyList<string>? Args = null, string? Cwd = null,
-    string? Name = null, int Cols = 120, int Rows = 32);
+    string? Name = null, int Cols = 120, int Rows = 32)
+{
+    /// <summary>Environment variables added for this terminal.</summary>
+    public IReadOnlyDictionary<string, string>? Env { get; init; }
+    /// <summary>The profile it was started from, if any.</summary>
+    public string? Profile { get; init; }
+    /// <summary>A colour marking its tab (#rrggbb).</summary>
+    public string? Color { get; init; }
+    /// <summary>Font and colours of its own.</summary>
+    public TerminalLook? Look { get; init; }
+    /// <summary>Start bash, zsh or fish given without arguments as a login shell, as the default shell is.</summary>
+    public bool LoginShell { get; init; }
+}
 
 /// <summary>Owns all terminal sessions.</summary>
 public sealed partial class TerminalManager : IDisposable
@@ -61,18 +73,46 @@ public sealed partial class TerminalManager : IDisposable
         return File.Exists("/bin/zsh") && OperatingSystem.IsMacOS() ? "/bin/zsh" : File.Exists("/bin/bash") ? "/bin/bash" : "/bin/sh";
     }
 
+    /// <summary>The profiles new tabs can start from: configured ones (or the fallback), then those detected so far.</summary>
+    public List<TerminalProfile> Profiles() => TerminalProfiles.All(_config.Settings.Terminal, TerminalProfiles.Detected);
+
+    /// <summary>
+    /// Starts a tab from a profile, by name or number in the menu; null is the default profile. Detection may still be
+    /// running, so a detected profile asked for by name is waited for.
+    /// </summary>
+    public async Task<TerminalSession> CreateFromProfileAsync(string? profile, string? cwd = null, string? name = null)
+    {
+        var settings = _config.Settings.Terminal;
+        var all = Profiles();
+        var chosen = profile is null ? TerminalProfiles.Default(settings, TerminalProfiles.Detected) : TerminalProfiles.Find(all, profile);
+        if (chosen is null && profile is not null && settings.DetectProfiles)
+            chosen = TerminalProfiles.Find(TerminalProfiles.All(settings, await TerminalProfiles.DetectAsync()), profile);
+        if (chosen is null)
+            throw new KeyNotFoundException($"No terminal profile '{profile}'. These are offered: {string.Join(", ", Profiles().Select(p => p.Name))}.");
+        return Create(TerminalProfiles.Options(chosen, settings, _paths.HomeDir, cwd, name));
+    }
+
+    /// <summary>Starts a tab from the default profile (the shell, when none is configured).</summary>
+    public TerminalSession CreateDefault(string? cwd = null, string? name = null)
+    {
+        var settings = _config.Settings.Terminal;
+        return Create(TerminalProfiles.Options(TerminalProfiles.Default(settings, TerminalProfiles.Detected), settings, _paths.HomeDir, cwd, name));
+    }
+
     public TerminalSession Create(TerminalStartOptions? options = null)
     {
         options ??= new TerminalStartOptions();
         var settings = _config.Settings.Terminal;
         var command = options.Command;
         var args = options.Args?.ToList() ?? [];
+        var login = options.LoginShell;
         if (string.IsNullOrWhiteSpace(command))
         {
             command = DefaultShell(settings);
-            // A leading dash is not portable through `exec`; ask for a login shell explicitly instead.
-            if (args.Count == 0 && Path.GetFileName(command) is "bash" or "zsh" or "fish") args.Add("-l");
+            login = true;
         }
+        // A leading dash is not portable through `exec`; ask for a login shell explicitly instead.
+        if (login && args.Count == 0 && Path.GetFileName(command) is "bash" or "zsh" or "fish") args.Add("-l");
         var cwd = options.Cwd;
         if (string.IsNullOrWhiteSpace(cwd) || !Directory.Exists(cwd)) cwd = _paths.HomeDir;
 
@@ -86,6 +126,9 @@ public sealed partial class TerminalManager : IDisposable
         env["TERM_PROGRAM"] = "avamux";
         env["AVAMUX"] = "1";
         if (!env.ContainsKey("LANG") && !env.ContainsKey("LC_ALL")) env["LANG"] = "en_US.UTF-8";
+        if (options.Env is { } extra)
+            foreach (var (k, v) in extra)
+                if (k.Length > 0 && !k.StartsWith("AVAMUX_TERMINAL", StringComparison.Ordinal)) env[k] = ExpandVariables(v, env, _paths.HomeDir);
 
         TerminalSession session;
         lock (_gate)
@@ -97,16 +140,29 @@ public sealed partial class TerminalManager : IDisposable
             var pty = Pty.Spawn(command, args, cwd, env, options.Cols, options.Rows);
             // Raw replay budget: generous relative to the configured scrollback so a reconnecting view can rebuild it.
             var budget = Math.Clamp((long)settings.Scrollback * 400, 1024 * 1024, 32L * 1024 * 1024);
-            session = new TerminalSession(id, pty, command, cwd, options.Name, options.Cols, options.Rows, budget);
+            session = new TerminalSession(id, pty, command, cwd, options.Name, options.Cols, options.Rows, budget)
+            {
+                Profile = options.Profile, Color = options.Color, Look = options.Look,
+            };
             session.Exited += OnExited;
             _sessions.Add(session);
         }
-        Log.Info("terminal", $"Started terminal {session.Id}: {command} {string.Join(' ', args)} (pid {session.Pid}) in {cwd}");
+        Log.Info("terminal", $"Started terminal {session.Id}{(options.Profile is { } prof ? $" (profile {prof})" : "")}: {command} {string.Join(' ', args)} (pid {session.Pid}) in {cwd}");
         Diagnostics.Timeline.Note("terminal started", session.Id);
         Created?.Invoke(session);
         Changed?.Invoke();
         return session;
     }
+
+    /// <summary>$NAME and ${NAME} from <paramref name="env"/> (empty when unset), and a leading ~ as the home folder.</summary>
+    public static string ExpandVariables(string value, IReadOnlyDictionary<string, string> env, string home)
+    {
+        var text = value == "~" ? home : value.StartsWith("~/", StringComparison.Ordinal) ? home + value[1..] : value;
+        return VariableRef().Replace(text, m => env.TryGetValue(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, out var v) ? v : "");
+    }
+
+    [GeneratedRegex(@"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")]
+    private static partial Regex VariableRef();
 
     /// <summary>
     /// A small script for $BROWSER: programs that open a web page call it with the address, and it opens in the
