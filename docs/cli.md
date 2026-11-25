@@ -69,6 +69,7 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | `ai` | AI Chat's providers and chats, one-off prompts, Kokoro speech, and AI Workloads (`ai workloads …`). | [AI Chat](ai-chat.md#from-the-command-line), [AI Workloads](ai-workloads.md#from-the-command-line) |
 | `page` | Custom pages. | [Custom pages](custom-pages.md#from-the-command-line) |
 | `plugin` | Plugins. | [Plugins](plugins.md#installing-and-managing) |
+| `dock` | The dock or taskbar: show, apps, pin, unpin, move, space, set, backups, backup, restore, launchers. (The Dock plugin.) | [Dock](dock.md) |
 | `startup` | What runs at login: list, enable, disable, add, remove, start, stop, and `startup avamux on`. (The Startup plugin.) | [Startup](startup.md) |
 | `theme` | Themes and theme files. | [Themes](themes.md) |
 | `settings` | Every setting, and which file it comes from. | [Configuration](configuration.md) |

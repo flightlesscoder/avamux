@@ -5,6 +5,7 @@
     <Project Path="src/Avamux.Plugin.Abstractions/Avamux.Plugin.Abstractions.csproj" />
     <Project Path="src/Avamux.Plugins.AiActions/Avamux.Plugins.AiActions.csproj" />
     <Project Path="src/Avamux.Plugins.Startup/Avamux.Plugins.Startup.csproj" />
+    <Project Path="src/Avamux.Plugins.Dock/Avamux.Plugins.Dock.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/menu-plugin/SampleMenuPlugin.csproj" />

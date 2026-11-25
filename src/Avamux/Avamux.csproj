@@ -17,6 +17,7 @@
     <ProjectReference Include="..\Avamux.Core\Avamux.Core.csproj" />
     <ProjectReference Include="..\Avamux.Plugins.AiActions\Avamux.Plugins.AiActions.csproj" />
     <ProjectReference Include="..\Avamux.Plugins.Startup\Avamux.Plugins.Startup.csproj" />
+    <ProjectReference Include="..\Avamux.Plugins.Dock\Avamux.Plugins.Dock.csproj" />
     <AvaloniaResource Include="Assets\**" />
     <InternalsVisibleTo Include="Avamux.UiTests" />
   </ItemGroup>

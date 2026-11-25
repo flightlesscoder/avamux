@@ -100,7 +100,7 @@ internal sealed class Look(IPluginContext context)
     {
         var right = Row(4, buttons);
         right.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(right, Dock.Right);
+        DockPanel.SetDock(right, Avalonia.Controls.Dock.Right);
         return new DockPanel
         {
             Margin = new Thickness(20, 16, 20, 10),
@@ -154,7 +154,7 @@ internal sealed class Look(IPluginContext context)
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         var footer = Column(10, error, buttons);
         footer.Margin = new Thickness(18, 10, 18, 16);
-        DockPanel.SetDock(footer, Dock.Bottom);
+        DockPanel.SetDock(footer, Avalonia.Controls.Dock.Bottom);
         var content = new DockPanel
         {
             Children = { footer, new ScrollViewer { Content = new Border { Padding = new Thickness(18, 16, 18, 4), Child = body } } },

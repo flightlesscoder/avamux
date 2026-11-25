@@ -31,12 +31,12 @@ internal sealed class StartupPage : UserControl, IPageVisibility
             catalog.Env.Mac ? "Launch agents and login items: what runs when you log in." : "Autostart entries, services and scripts: what runs when you log in.",
             look.Icon(PathIcons.Plus, "Run a command when you log in", () => _ = EditAsync(null), "Add…"),
             look.Icon(PathIcons.Refresh, "Read them again", () => _ = LoadAsync()));
-        DockPanel.SetDock(header, Dock.Top);
+        DockPanel.SetDock(header, Avalonia.Controls.Dock.Top);
         var tools = look.Row(14, look.Row(8, _avamux, look.Text("Start avamux when I log in", 13, wrap: false)), _everything, _filter);
         tools.Margin = new Thickness(20, 0, 20, 6);
-        DockPanel.SetDock(tools, Dock.Top);
+        DockPanel.SetDock(tools, Avalonia.Controls.Dock.Top);
         _status.Margin = new Thickness(20, 0, 20, 6);
-        DockPanel.SetDock(_status, Dock.Top);
+        DockPanel.SetDock(_status, Avalonia.Controls.Dock.Top);
         Content = new DockPanel { Children = { header, tools, _status, new ScrollViewer { Content = _list } } };
         _everything.IsCheckedChanged += (_, _) => _ = LoadAsync();
         _filter.TextChanged += (_, _) => Build();
