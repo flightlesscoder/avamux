@@ -332,8 +332,36 @@ public sealed class PluginService
     /// Copies a plugin (its DLL and what it needs, or a whole folder) into the plugins folder and switches it on.
     /// Returns the plugins it holds.
     /// </summary>
+    /// <summary>A plugin that ships with avamux but is not installed until asked for (in plugins-available beside avamux).</summary>
+    public sealed record AvailablePlugin(string Id, string Name, string Description, string Folder);
+
+    /// <summary>Where the plugins that ship with avamux, ready to install, are. Tests point it elsewhere.</summary>
+    public string AvailableDir { get; set; } = Path.Combine(AppContext.BaseDirectory, "plugins-available");
+
+    /// <summary>The plugins that ship with avamux and are not installed (a plugin.json with id, name and description in each folder).</summary>
+    public List<AvailablePlugin> Available()
+    {
+        if (!Directory.Exists(AvailableDir)) return [];
+        var list = new List<AvailablePlugin>();
+        foreach (var dir in Directory.EnumerateDirectories(AvailableDir))
+        {
+            try
+            {
+                if (JsonUtil.Parse(File.ReadAllText(Path.Combine(dir, "plugin.json"))) is not JsonObject o || o["id"]?.GetValue<string>() is not { Length: > 0 } id) continue;
+                if (Find(id) is not null) continue;
+                list.Add(new AvailablePlugin(id, o["name"]?.GetValue<string>() ?? id, o["description"]?.GetValue<string>() ?? "", dir));
+            }
+            catch { /* not a plugin folder */ }
+        }
+        return list.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Installs a plugin from a DLL or folder, or one that ships with avamux by its id (see <see cref="Available"/>).</summary>
     public List<PluginEntry> Install(string path)
     {
+        if (!path.Contains('/') && !path.Contains('\\') && !File.Exists(path) && !Directory.Exists(path)
+            && Available().FirstOrDefault(p => string.Equals(p.Id, path, StringComparison.OrdinalIgnoreCase) || string.Equals(p.Name, path, StringComparison.OrdinalIgnoreCase)) is { } shipped)
+            path = shipped.Folder;
         var full = Path.GetFullPath(CustomPagesPath(path));
         string dll;
         string sourceDir;

@@ -42,6 +42,7 @@ to use the CLI as `avamux`. The load tests, the startup suite and the other opt-
 | [AI Actions](docs/ai-actions.md) | Right-click actions in the wiki and terminals: add tags, summarise, rewrite, ask about a page or folder. |
 | [Startup](docs/startup.md) | What runs when you log in, on Linux (autostart entries, systemd services, Plasma scripts, cron) and macOS (launch agents, login items): switch entries on and off, add your own, start avamux at login. |
 | [Dock](docs/dock.md) | What is pinned to the dock or taskbar (KDE Plasma, GNOME, macOS), where it sits, its size and hiding, with a backup before every change; launchers for any command. |
+| [Data](docs/data.md) | Database connections (SQLite, PostgreSQL, SQL Server, MySQL, MongoDB, Redis), a query editor beside the schema, C# snippets against a connection, results to sort, copy and export. A plugin to install when you want it. |
 | [Custom pages](docs/custom-pages.md) | Your own entries in the navigation: a terminal running one command, a web page, or a .NET plugin. |
 | [Themes](docs/themes.md) | Built-in themes, theme files in YAML or JSON, a live theme editor, a neon glow and sounds. |
 

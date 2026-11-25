@@ -145,6 +145,11 @@ folder of its own, or a single DLL as watch plugins were before), and page plugi
 each adds, and switches them on and off, reloads them after a rebuild, installs them (Install… copies the DLL and what
 it needs into `plugins/<id>/`) and uninstalls them.
 
+Some plugins come with avamux but are not installed until someone wants them, because they bring what few people need:
+they are listed under **Ready to install**, with an Install button (`avamux plugin available`, `avamux plugin install
+<id>`). [Data](data.md) is one. They live in `plugins-available/` beside avamux; installing one copies it into the
+plugins folder.
+
 Switching one off takes what it added away at once. .NET cannot unload an assembly, so its code stays in memory until
 avamux restarts; the list says so. Which plugins are off is kept in `plugins.json` in the data folder.
 

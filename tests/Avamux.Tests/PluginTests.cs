@@ -168,6 +168,26 @@ public class PluginTests
         Assert.Equal("Test", Assert.Single(app.Plugins.MenuItems(Editor())).Header);
     }
 
+    [Fact]
+    public async Task A_plugin_that_ships_with_avamux_is_listed_until_installed_by_its_id()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AvailableDir = Path.Combine(box.Root, "plugins-available");
+        var folder = Path.Combine(app.Plugins.AvailableDir, "sample");
+        Directory.CreateDirectory(folder);
+        File.Copy(SampleDll(), Path.Combine(folder, "SampleMenuPlugin.dll"));
+        File.WriteAllText(Path.Combine(folder, "plugin.json"), """{"id":"sample-menu","name":"Sample menu","assembly":"SampleMenuPlugin.dll","description":"Menus."}""");
+        app.Plugins.Start();
+        var available = Assert.Single(app.Plugins.Available());
+        Assert.Equal("Sample menu", available.Name);
+        var installed = Assert.Single(app.Plugins.Install("sample-menu"));
+        Assert.Equal("sample-menu", installed.Id);
+        Assert.True(File.Exists(Path.Combine(app.Paths.PluginsDir, "sample-menu", "SampleMenuPlugin.dll")));
+        Assert.Empty(app.Plugins.Available());                       // installed: no longer offered
+        Assert.Throws<FileNotFoundException>(() => app.Plugins.Install("nothing-like-it"));
+    }
+
     private static string SampleDll()
     {
         var bin = Path.Combine(AppRun.RepoRoot, "samples", "menu-plugin", "bin");

@@ -44,14 +44,49 @@ public sealed class PluginsCard : UserControl
 
     public bool Matches(string query) =>
         query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(w => Words.Contains(w, StringComparison.OrdinalIgnoreCase))
-        || Plugins.Entries.Any(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || p.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
+        || Plugins.Entries.Any(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || p.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
+        || Plugins.Available().Any(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || p.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
 
     private void Build()
     {
         _list.Children.Clear();
         var entries = Plugins.Entries;
-        if (entries.Count == 0) { _list.Children.Add(Ui.Text("No plugins yet.", "dim", 12.5)); return; }
+        if (entries.Count == 0) _list.Children.Add(Ui.Text("No plugins yet.", "dim", 12.5));
         foreach (var e in entries.OrderBy(e => e.Source).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)) _list.Children.Add(Row(e));
+        // Plugins that come with avamux but are left out until someone wants them (they bring what few people need).
+        var available = Plugins.Available();
+        if (available.Count == 0) return;
+        _list.Children.Add(Ui.Apply(Ui.Text("Ready to install", "h3"), t => t.Margin = new Thickness(0, 10, 0, 2)));
+        foreach (var a in available)
+        {
+            var text = new StackPanel
+            {
+                Spacing = 2, VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    Ui.Row(8, new TextBlock { Text = a.Name, FontWeight = FontWeight.SemiBold }, Ui.Chip("comes with avamux", Ui.Tk("faint"))),
+                    new TextBlock { Text = a.Description, Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap },
+                },
+            };
+            var install = Ui.IconButton(Icons.Download, $"Install {a.Name} (copied into the plugins folder, and switched on)", () =>
+            {
+                try { Plugins.Install(a.Id); Ui.Toast(this, "Plugin installed", a.Name); }
+                catch (Exception ex) { Ui.Toast(this, $"Could not install {a.Name}", ex.GetBaseException().Message); }
+            }, "Install");
+            _list.Children.Add(new Border
+            {
+                Background = Ui.Tk("bgDeep"), CornerRadius = Ui.R(6), Padding = new Thickness(10, 8),
+                Child = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("34,*,Auto"),
+                    Children =
+                    {
+                        new PathIcon { Data = Icons.Puzzle, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Left, Opacity = 0.55 },
+                        text.At(0, 1), install.At(0, 2),
+                    },
+                },
+            });
+        }
     }
 
     private Control Row(PluginEntry e)
