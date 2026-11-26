@@ -131,6 +131,7 @@ it throws is shown to the user as the command's error.
 | `PromptAsync`, `ConfirmAsync` | Ask for a line of text, or a yes or no. |
 | `ShowWindow(title, content, width, height)` | Show an Avalonia control in a themed window of avamux's. |
 | `SpeakAsync(text)` | Read text aloud with [Kokoro](ai-chat.md#speaking-replies-kokoro), asking to switch it on first if it is off. |
+| `AddAiProviderSetup(config)` | An AI provider of the plugin's own (a kind avamux has, such as `claude-code`, with its own command, model, arguments and environment) for the conversations it starts: not saved, not listed under Settings → AI Chat, gone when the plugin is off. |
 | `Ai` | avamux's AI providers: run a prompt to the end (`RunAsync`, with the reply streaming in), or open a conversation in AI Chat (`OpenChatAsync`). |
 | `Processes` | Programs that end with the plugin: `Processes.Start(psi)` runs one, `Processes.Wrapper` is a script that runs a command among them (for a command avamux starts for you, such as an AI provider's), `List()` shows what runs. See [below](#programs-a-plugin-runs). |
 | `PluginId`, `Version`, `WikiDirectory` | Where it is running. |

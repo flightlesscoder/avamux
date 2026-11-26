@@ -49,6 +49,12 @@ public interface IPluginContext
     void AddWatchProvider(IWatchProvider provider);
     /// <summary>Adds a kind of AI provider, which can then be configured under Settings → AI Chat.</summary>
     void AddAiProvider(IAiProvider provider);
+    /// <summary>
+    /// Sets up an AI provider for the plugin's own conversations (a kind avamux has, such as "claude-code", with the
+    /// plugin's own command line, model, tools and environment). Chats can use it by its id; it is not saved or listed
+    /// under Settings → AI Chat, and it goes when the plugin is switched off.
+    /// </summary>
+    void AddAiProviderSetup(AiProviderConfig config);
     /// <summary>Adds a source of AI workloads (servers, queue jobs) to the AI Workloads page.</summary>
     void AddWorkloadSource(IWorkloadSource source);
     /// <summary>Adds something workload profiles can take a lease from before they start (see <see cref="IWorkloadLeaseProvider"/>).</summary>

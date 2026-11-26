@@ -104,8 +104,36 @@ public sealed class AiService : IAiService, IAsyncDisposable
     public AiProviderConfig? Config(string idOrName)
     {
         lock (_gate)
-            return (_state.Providers.FirstOrDefault(p => p.Id == idOrName) ?? _state.Providers.FirstOrDefault(p => string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase)))?.Clone();
+            return (_state.Providers.FirstOrDefault(p => p.Id == idOrName) ?? _provided.FirstOrDefault(p => p.Config.Id == idOrName).Config
+                    ?? _state.Providers.FirstOrDefault(p => string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase)))?.Clone();
     }
+
+    private readonly List<(string Owner, AiProviderConfig Config)> _provided = [];
+
+    /// <summary>
+    /// A provider set up by a plugin for its own conversations (its own command line, prompt, tools): usable by its id
+    /// like any other, but not saved, not listed under Settings → AI Chat or offered for other chats, and gone when the
+    /// plugin is switched off.
+    /// </summary>
+    public void Provide(string owner, AiProviderConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(config.Id)) throw new ArgumentException("A provider a plugin sets up needs an id.");
+        if (Kind(config.Kind) is null) throw new ArgumentException($"Unknown provider kind '{config.Kind}'.");
+        lock (_gate)
+        {
+            if (_state.Providers.Any(p => p.Id == config.Id) || _provided.Any(p => p.Config.Id == config.Id && p.Owner != owner))
+                throw new InvalidOperationException($"There is already an AI provider '{config.Id}'.");
+            _provided.RemoveAll(p => p.Config.Id == config.Id);
+            _provided.Add((owner, config.Clone()));
+            _models.Remove(config.Id);
+        }
+    }
+
+    /// <summary>Takes back the providers a plugin set up.</summary>
+    public void Unprovide(string owner) { lock (_gate) _provided.RemoveAll(p => p.Owner == owner); }
+
+    /// <summary>Whether a provider id is one a plugin set up (and so not to be changed in Settings).</summary>
+    public bool IsProvided(string id) { lock (_gate) return _provided.Any(p => p.Config.Id == id); }
 
     public AiProviderConfig GetConfig(string idOrName) => Config(idOrName) ?? throw new KeyNotFoundException($"No AI provider '{idOrName}'. See `avamux ai providers`.");
 
@@ -114,6 +142,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(config.Name)) throw new ArgumentException("A provider needs a name.");
         if (Kind(config.Kind) is null) throw new ArgumentException($"Unknown provider kind '{config.Kind}'. Known: {string.Join(", ", Kinds.Select(k => k.Kind))}.");
+        if (IsProvided(config.Id)) throw new InvalidOperationException($"'{config.Id}' is set up by a plugin; it cannot be changed here.");
         lock (_gate)
         {
             if (string.IsNullOrWhiteSpace(config.Id))

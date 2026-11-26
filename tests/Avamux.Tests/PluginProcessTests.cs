@@ -65,3 +65,43 @@ public class PluginProcessTests
     [Fact]
     public Task Without_systemd_they_are_followed_by_parent_and_ended_too() => Run(systemd: false);
 }
+
+public sealed class SetupPlugin : IAvamuxPlugin
+{
+    public static string Command = "", Log = "";
+    public string Id => "setup";
+    public string Name => "Setup";
+    public string Description => "";
+    public void Activate(IPluginContext context) => context.AddAiProviderSetup(new AiProviderConfig
+    {
+        Id = "setup-voice", Kind = Avamux.Core.Ai.ClaudeCodeProvider.KindId, Name = "Voice", Command = Command, Model = "haiku",
+        Args = ["--name", "Voice"], Env = { ["ENABLE_TOOL_SEARCH"] = "false", ["FAKE_AGENT_LOG"] = Log },
+    });
+    public void Deactivate() { }
+}
+
+[Collection("plugins")]
+public class PluginAiSetupTests
+{
+    [Fact]
+    public async Task A_plugin_sets_up_a_provider_of_its_own_that_chats_use_and_settings_do_not_list()
+    {
+        await using var b = new AiTests.Box();
+        SetupPlugin.Command = AiTests.Fake("fake-claude.py");
+        SetupPlugin.Log = b.Log;
+        b.App.Plugins.AddBuiltIn(() => new SetupPlugin());
+        b.App.Plugins.Start();
+        Assert.DoesNotContain(b.App.Ai.Configs, c => c.Id == "setup-voice");
+        Assert.DoesNotContain(b.App.Ai.Providers, p => p.Id == "setup-voice");
+        var chat = b.App.Ai.Chats.Create(new AiChatRequest { ProviderId = "setup-voice", WorkingDirectory = b.Sandbox.Root });
+        await b.App.Ai.Chats.SendAsync(chat.Id, "hello").WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains("Echo: hello", Avamux.Core.Ai.ChatService.Thread(b.App.Ai.Chats.Get(chat.Id)).Last().Text);
+        var args = b.Args();
+        Assert.Equal("Voice", args[args.IndexOf("--name") + 1]);
+        Assert.Equal("haiku", args[args.IndexOf("--model") + 1]);
+        Assert.Throws<InvalidOperationException>(() => b.App.Ai.Put(new AiProviderConfig { Id = "setup-voice", Kind = "claude-code", Name = "x" }));
+        Assert.Contains("AI set-ups of its own: Voice", b.App.Plugins.Get("setup").Adds);
+        b.App.Plugins.SetEnabled("setup", false);
+        Assert.Null(b.App.Ai.Config("setup-voice"));
+    }
+}
