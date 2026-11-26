@@ -224,6 +224,24 @@ internal sealed class ClaudeSession(AiSessionOptions options) : IAiSession
 
     // ---- what Claude Code says ----
 
+    /// <summary>
+    /// A rate_limit_event's info: {"unifiedWindows": {"five_hour": {"utilization": 0.5, "resetsAt": 1794005400,
+    /// "status": "allowed"}, "seven_day": {…}}}, or only the window it is about ("rateLimitType", "resetsAt", "status").
+    /// </summary>
+    internal static AiRateLimits? RateLimits(JsonObject? info)
+    {
+        if (info is null) return null;
+        static DateTimeOffset? At(JsonNode? n) => n is JsonValue v && v.TryGetValue<double>(out var secs) && secs > 0 ? DateTimeOffset.FromUnixTimeSeconds((long)secs) : null;
+        static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var x) ? x : null;
+        var list = new List<AiRateLimit>();
+        if (info["unifiedWindows"] is JsonObject windows)
+            foreach (var (name, w) in windows)
+                if (w is JsonObject o)
+                    list.Add(new AiRateLimit(name, o["utilization"] is JsonValue u && u.TryGetValue<double>(out var used) ? Math.Round(used * 100, 1) : null, At(o["resetsAt"]), Str(o["status"])));
+        if (list.Count == 0 && Str(info["rateLimitType"]) is { } type) list.Add(new AiRateLimit(type, null, At(info["resetsAt"]), Str(info["status"])));
+        return list.Count == 0 ? null : new AiRateLimits(list);
+    }
+
     private void OnLine(JsonObject o)
     {
         switch (o["type"]?.GetValue<string>())
@@ -234,6 +252,7 @@ internal sealed class ClaudeSession(AiSessionOptions options) : IAiSession
             case "user": OnUser(o); break;
             case "result": OnResult(o); break;
             case "control_request": OnControlRequest(o); break;
+            case "rate_limit_event": if (RateLimits(o["rate_limit_info"] as JsonObject) is { } limits) Emit(limits); break;
             case "control_cancel_request":
                 if (o["request_id"]?.GetValue<string>() is { } cancelled) { lock (_gate) _pending.Remove(cancelled); Emit(new AiRequestClosed(cancelled)); }
                 break;

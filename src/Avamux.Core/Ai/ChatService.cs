@@ -524,7 +524,24 @@ public sealed class ChatService : IAsyncDisposable
         }
     }
 
+    /// <summary>The usage limits each provider last reported (<see cref="AiRateLimits"/>), by provider id.</summary>
+    public IReadOnlyDictionary<string, (AiRateLimits Limits, DateTime At)> RateLimits { get { lock (_rates) return new Dictionary<string, (AiRateLimits, DateTime)>(_rates); } }
+    private readonly Dictionary<string, (AiRateLimits, DateTime)> _rates = [];
+
+    /// <summary>Every event of a chat's session as it comes (on a background thread), after the chat took it in: for plugins that follow a conversation (to speak it, say).</summary>
+    public event Action<string, AiEvent>? SessionEvent;
+
     private void OnEvent(AiChat c, Live live, AiEvent e)
+    {
+        if (e is AiRateLimits limits) lock (_rates) _rates[c.ProviderId] = (limits, DateTime.Now);
+        try { OnEventCore(c, live, e); }
+        finally
+        {
+            try { SessionEvent?.Invoke(c.Id, e); } catch (Exception ex) { Log.Error("ai", "A chat event handler failed", ex); }
+        }
+    }
+
+    private void OnEventCore(AiChat c, Live live, AiEvent e)
     {
         var m = live.Writing;
         if (m is null) return;

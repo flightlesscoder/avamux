@@ -164,6 +164,12 @@ public sealed record AiQuestionRequest(string Id, IReadOnlyList<AiQuestion> Ques
 /// <summary>The request was answered elsewhere or withdrawn (the turn was stopped).</summary>
 public sealed record AiRequestClosed(string Id) : AiEvent;
 public sealed record AiStatus(string Text) : AiEvent;
+/// <summary>How much of the account's usage limits is used (Claude Code's five-hour and weekly windows, say), as the provider last said.</summary>
+public sealed record AiRateLimits(IReadOnlyList<AiRateLimit> Windows) : AiEvent;
+/// <param name="Window">The provider's name for it: "five_hour", "seven_day" …</param>
+/// <param name="UsedPercent">0 to 100, when it says.</param>
+/// <param name="Status">"allowed", "allowed_warning", "rejected" …</param>
+public sealed record AiRateLimit(string Window, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status);
 public sealed record AiError(string Message) : AiEvent;
 /// <param name="ProviderMessageId">The provider's id for the reply, for branching later (when it has one).</param>
 public sealed record AiTurnFinished(bool Ok, string? StopReason, string? ProviderMessageId = null) : AiEvent;

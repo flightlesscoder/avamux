@@ -55,6 +55,8 @@ These are best effort and not tested by avamux.
 - **Per chat**: provider, model (from a list, or type any name), effort or thinking level, and the folder the agent
   works in: the wiki by default, or `ai.chatFolder`. New chats start with `ai.chatProvider` (empty: the first one).
 - **Context**: the ring in the header shows how full the context is.
+- **Usage limits**: beside it, how much of the account's limits is used, as Claude Code last said (`5 h 50% · week
+  42%`; the tooltip says when each resets). Plugins read the same readings from `ChatService.RateLimits`.
 - **Thinking** is shown while it happens and folded away after ("Thought for 12 s"); `ai.expandThinking` leaves it
   open.
 - **Tool calls** are one line each, which opens to show the input and output.

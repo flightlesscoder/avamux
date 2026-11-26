@@ -39,6 +39,7 @@ public sealed class ChatPage : UserControl, IPage
     private Action? _serverSoon;
     private readonly Button _folder;
     private readonly ContextRing _ring = new();
+    private readonly TextBlock _limits = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim, IsVisible = false };
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
     private readonly ItemsControl _messages = new();
     private readonly ObservableCollection<ChatRow> _rows = [];
@@ -128,7 +129,7 @@ public sealed class ChatPage : UserControl, IPage
             {
                 Children =
                 {
-                    Ui.Row(6, _provider, _model, _effort, _folder, _ring).Dock(Dock.Right),
+                    Ui.Row(6, _provider, _model, _effort, _folder, _ring, _limits).Dock(Dock.Right),
                     Ui.Row(4, _title, rename),
                 },
             },
@@ -376,7 +377,29 @@ public sealed class ChatPage : UserControl, IPage
     {
         var c = Current;
         _ring.Set(c?.ContextTokens, c?.ContextWindow, c?.CostUsd);
+        _limits.Text = "";
+        _limits.IsVisible = false;
+        if (c is null || !Chats.RateLimits.TryGetValue(c.ProviderId, out var read)) return;
+        _limits.Text = LimitsText(read.Limits);
+        _limits.IsVisible = _limits.Text.Length > 0;
+        ToolTip.SetTip(_limits, LimitsTip(read.Limits, read.At));
     }
+
+    /// <summary>"5 h 50% · week 42%": the usage limits a provider last reported.</summary>
+    public static string LimitsText(AiRateLimits limits) => string.Join(" · ", limits.Windows.Where(w => w.UsedPercent is not null)
+        .Select(w => $"{WindowName(w.Window, short_: true)} {w.UsedPercent:0}%"));
+
+    public static string LimitsTip(AiRateLimits limits, DateTime at) =>
+        "Usage limits, as of " + at.ToString("HH:mm") + ":\n" + string.Join("\n", limits.Windows.Select(w =>
+            $"{WindowName(w.Window, short_: false)}: {(w.UsedPercent is { } p ? $"{p:0}% used" : w.Status ?? "")}" + (w.ResetsAt is { } r ? $", resets {r.ToLocalTime():ddd HH:mm}" : "")));
+
+    private static string WindowName(string window, bool short_) => window switch
+    {
+        "five_hour" => short_ ? "5 h" : "Five hours",
+        "seven_day" => short_ ? "week" : "Seven days",
+        "seven_day_opus" => short_ ? "week (Opus)" : "Seven days (Opus)",
+        _ => window.Replace('_', ' '),
+    };
 
     private void RefreshHeader()
     {
