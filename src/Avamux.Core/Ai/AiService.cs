@@ -13,6 +13,8 @@ public interface IAiChatHost
     Task ShowChatAsync(string chatId);
     /// <summary>Shows one conversation in a window of its own.</summary>
     Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions options);
+    /// <summary>One conversation as a control (UI thread).</summary>
+    object CreateChatView(string chatId, bool overlay);
 }
 
 /// <summary>
@@ -343,6 +345,12 @@ public sealed class AiService : IAiService, IAsyncDisposable
     {
         Chats.Get(chatId);
         return ChatHost?.ShowChatWindowAsync(chatId, title, options ?? new PluginWindowOptions()) ?? throw new InvalidOperationException("There is no window to show it in.");
+    }
+
+    public object CreateChatView(string chatId, bool overlay = false)
+    {
+        Chats.Get(chatId);
+        return ChatHost?.CreateChatView(chatId, overlay) ?? throw new InvalidOperationException("There is no window to show it in.");
     }
 
     public Task<string> OpenChatAsync(AiChatRequest request) =>

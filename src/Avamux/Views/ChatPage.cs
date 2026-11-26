@@ -76,7 +76,8 @@ public sealed class ChatPage : UserControl, IPage
     public ChatPage() : this(null) { }
 
     /// <param name="only">Shows only this chat, for a window of its own.</param>
-    public ChatPage(string? only)
+    /// <param name="overlay">With <paramref name="only"/>: no header and no lines of its own, to lie over a plugin's picture.</param>
+    public ChatPage(string? only, bool overlay = false)
     {
         _only = only;
         _chats.ItemTemplate = new FuncDataTemplate<AiChat>((c, _) => c is null ? new Panel() : ChatItem(c));
@@ -205,6 +206,13 @@ public sealed class ChatPage : UserControl, IPage
         {
             Content = right;
             _provider.IsVisible = _model.IsVisible = _effort.IsVisible = _folder.IsVisible = false;
+            if (overlay)
+            {
+                header.IsVisible = false;
+                composer.BorderThickness = new Thickness(0);
+                composer.Padding = new Thickness(14, 6, 14, 12);
+                _messages.Margin = new Thickness(12, 10, 12, 10);
+            }
         }
         else Content = new Grid
         {
@@ -907,4 +915,6 @@ public sealed class AppChatHost(MainWindow window) : IAiChatHost
         w.ShowPlaced();
         return (IPluginWindow)w;
     }).GetTask();
+
+    public object CreateChatView(string chatId, bool overlay) => new ChatPage(only: chatId, overlay: overlay);
 }

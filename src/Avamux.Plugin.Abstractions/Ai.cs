@@ -244,4 +244,9 @@ public interface IAiService
     Task<string> OpenChatAsync(AiChatRequest request);
     /// <summary>Shows one conversation in a window of its own (the conversation, its requests and a message box, without the list of chats).</summary>
     Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions? options = null);
+    /// <summary>
+    /// One conversation as an Avalonia control, to put in a plugin's own window (call from the UI thread). With
+    /// <paramref name="overlay"/> it has no header and no background of its own, to lie over something else.
+    /// </summary>
+    object CreateChatView(string chatId, bool overlay = false);
 }
