@@ -351,6 +351,7 @@ public sealed class PluginService
             var problem = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
             e.Error = problem.Message;
             Log.Error("plugin", $"{e.Name} could not be switched on", problem);
+            e.Context?.StopProcesses();
             e.Context?.RemoveAll();
             e.Context = null;
         }
@@ -366,6 +367,8 @@ public sealed class PluginService
         if (e.Instance is null || e.Context is null) return;
         try { e.Instance.Deactivate(); }
         catch (Exception ex) { Log.Warn("plugin", $"{e.Name} failed while switching off: {ex.Message}"); }
+        try { e.Context.StopProcesses(); }
+        catch (Exception ex) { Log.Warn("plugin", $"{e.Name}'s programs could not all be ended: {ex.Message}"); }
         e.Context.RemoveAll();
         e.Context = null;
         e.Instance = null; // a new instance next time it is switched on
@@ -659,6 +662,10 @@ internal sealed class PluginContext : IPluginContext
     public string WikiDirectory => _app.Wiki.Root;
     public object Services => _app;
     public IAiService Ai => _app.Ai;
+    private PluginProcesses? _processes;
+    public IPluginProcesses Processes { get { lock (this) return _processes ??= new PluginProcesses(_entry.Id, DataDirectory); } }
+    /// <summary>Ends the programs the plugin started (after its Deactivate, which may stop them more gently first).</summary>
+    public void StopProcesses() { PluginProcesses? p; lock (this) { p = _processes; _processes = null; } p?.StopAll(); }
 
     public void AddMenuItems(IMenuContributor contributor) { MenuContributors.Add(contributor); _owner.ContributionsChanged(); }
     public void AddWatchProvider(IWatchProvider provider) { WatchProviders.Add(provider); _app.Watches.AddProvider(provider); }

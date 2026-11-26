@@ -5,8 +5,9 @@ namespace Avamux.Plugins;
 /// <summary>
 /// A plugin: a .NET class library that adds things to avamux without (necessarily) a page of its own. What it adds,
 /// it registers in <see cref="Activate"/>: right-click menu items, watch kinds, AI chat providers, a settings panel.
-/// avamux takes every registration back itself when the plugin is switched off, so <see cref="Deactivate"/> only has
-/// to stop what the plugin started on its own (timers, processes).
+/// avamux takes every registration back itself when the plugin is switched off, and ends the programs it started
+/// with <see cref="IPluginContext.Processes"/>, so <see cref="Deactivate"/> only has to stop what the plugin started on
+/// its own (timers, other processes).
 ///
 /// Put the built DLL (with anything it needs that avamux does not have) in a folder of its own under avamux's plugins
 /// folder (<c>avamux app paths</c>), or install it from Settings → Plugins or <c>avamux plugin install</c>. Every
@@ -99,6 +100,9 @@ public interface IPluginContext
 
     /// <summary>avamux's AI providers: run a prompt, or open a conversation in AI Chat.</summary>
     IAiService Ai { get; }
+
+    /// <summary>Starts programs that end with the plugin (switched off, reloaded, avamux quitting): see <see cref="IPluginProcesses"/>.</summary>
+    IPluginProcesses Processes { get; }
 }
 
 /// <summary>A window opened with <see cref="IPluginContext.ShowWindow"/>.</summary>
@@ -109,3 +113,28 @@ public interface IPluginWindow
     /// <summary>Raised once the window has closed.</summary>
     event Action? Closed;
 }
+
+/// <summary>
+/// The programs a plugin runs (<see cref="IPluginContext.Processes"/>), kept together so that they end with it: when
+/// it is switched off or reloaded, when avamux quits, and, where avamux can see to it (Linux with a systemd user
+/// session), when avamux is gone without quitting. That includes whatever those programs start in turn.
+/// </summary>
+public interface IPluginProcesses
+{
+    /// <summary>Whether everything the programs start is kept with them (a systemd user slice), not only their children.</summary>
+    bool Contained { get; }
+    /// <summary>Starts a program among the plugin's. Give its arguments as <c>ArgumentList</c>; the shell is not used.</summary>
+    System.Diagnostics.Process Start(System.Diagnostics.ProcessStartInfo start);
+    /// <summary>
+    /// A script that runs its arguments (<c>wrapper program args…</c>) among the plugin's programs, for a program
+    /// avamux starts on the plugin's behalf: an AI provider's command, a terminal.
+    /// </summary>
+    string Wrapper { get; }
+    /// <summary>What runs now, the programs started and whatever they started.</summary>
+    IReadOnlyList<PluginProcessInfo> List();
+    /// <summary>Asks them all to end (SIGTERM), waits up to <paramref name="grace"/> (1.5 s), then kills what is left. avamux does this itself when the plugin is switched off.</summary>
+    void StopAll(TimeSpan? grace = null);
+}
+
+/// <summary>A program among a plugin's: its id, parent, name, command line, memory in use and CPU time so far.</summary>
+public sealed record PluginProcessInfo(int Pid, int ParentPid, string Name, string CommandLine, long MemoryBytes, double CpuSeconds, DateTime Started);

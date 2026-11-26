@@ -132,11 +132,21 @@ it throws is shown to the user as the command's error.
 | `ShowWindow(title, content, width, height)` | Show an Avalonia control in a themed window of avamux's. |
 | `SpeakAsync(text)` | Read text aloud with [Kokoro](ai-chat.md#speaking-replies-kokoro), asking to switch it on first if it is off. |
 | `Ai` | avamux's AI providers: run a prompt to the end (`RunAsync`, with the reply streaming in), or open a conversation in AI Chat (`OpenChatAsync`). |
+| `Processes` | Programs that end with the plugin: `Processes.Start(psi)` runs one, `Processes.Wrapper` is a script that runs a command among them (for a command avamux starts for you, such as an AI provider's), `List()` shows what runs. See [below](#programs-a-plugin-runs). |
 | `PluginId`, `Version`, `WikiDirectory` | Where it is running. |
 | `DataDirectory` | A folder for the plugin's own files: `plugin-data/<id>/` in the data folder. |
 | `Services` | avamux's own services (`Avamux.Core.AppServices`), for plugins that reference Avamux.Core. This is where [AI Workloads' hooks](ai-workloads.md#for-plugins) are. |
 
 The window and question members are for the UI thread.
+
+### Programs a plugin runs
+
+Programs started with `context.Processes` end with the plugin: when it is switched off or reloaded and when avamux
+quits, avamux asks them to end (SIGTERM), waits up to a second and a half, and kills what is left. That includes
+whatever they start in turn. On Linux with a systemd user session each one runs in a scope inside a slice of the
+plugin's (`avamux_<avamux pid>_<plugin id>.slice`), so a helper that starts in a session of its own, or whose parent
+has ended, is still among them; and a small process in that slice ends it when avamux is gone without quitting
+(killed, or crashed). Without systemd (macOS, other Linux), avamux follows each program's children instead.
 
 ## Installing and managing
 
