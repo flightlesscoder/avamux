@@ -70,8 +70,15 @@ public sealed class ChatPage : UserControl, IPage
     private static ChatService Chats => App.Services.Ai.Chats;
     private static AiService Ai => App.Services.Ai;
 
-    public ChatPage()
+    /// <summary>The one chat shown, when the page is a chat's own window (no list of chats, no provider to change).</summary>
+    private readonly string? _only;
+
+    public ChatPage() : this(null) { }
+
+    /// <param name="only">Shows only this chat, for a window of its own.</param>
+    public ChatPage(string? only)
     {
+        _only = only;
         _chats.ItemTemplate = new FuncDataTemplate<AiChat>((c, _) => c is null ? new Panel() : ChatItem(c));
         _chats.SelectionChanged += (_, _) => { if (_chats.SelectedItem is AiChat c && c.Id != _chatId) Open(c.Id); };
         // On the entry itself, not on what it shows: a right-click on its padding, or beside a short title, opens it too.
@@ -194,7 +201,12 @@ public sealed class ChatPage : UserControl, IPage
                 new Panel { Children = { _scroll, _empty } },
             },
         };
-        Content = new Grid
+        if (only is not null)
+        {
+            Content = right;
+            _provider.IsVisible = _model.IsVisible = _effort.IsVisible = _folder.IsVisible = false;
+        }
+        else Content = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("260,*"),
             Children =
@@ -209,13 +221,14 @@ public sealed class ChatPage : UserControl, IPage
         AddHandler(DragDrop.DropEvent, (_, e) => { var files = Dropped(e); if (files.Count == 0) return; e.Handled = true; foreach (var f in files) AttachFile(f); }, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.N && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; NewChat(); }
+            if (e.Key == Key.N && e.KeyModifiers == KeyModifiers.Control && _only is null) { e.Handled = true; NewChat(); }
             else if (e.Key == Key.Escape && _chatId is { } id && Chats.IsBusy(id)) { e.Handled = true; _ = Chats.StopAsync(id); }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         Chats.Changed += OnChatsChanged;
         Ai.Changed += () => Dispatcher.UIThread.Post(RefreshHeader);
         App.Services.Speech.Changed += () => Dispatcher.UIThread.Post(() => { foreach (var r in _rows) r.Notify(); });
+        if (only is not null) { Open(only); DetachedFromVisualTree += (_, _) => Chats.Changed -= OnChatsChanged; return; }
         RefreshList();
         var first = Chats.List().FirstOrDefault();
         if (first is not null) Open(first.Id); else ShowEmpty();
@@ -415,7 +428,7 @@ public sealed class ChatPage : UserControl, IPage
             var effort = chat?.Effort ?? _pendingEffort ?? config?.Effort ?? "";
             SetItems(_effort, [("Default effort", "", null), .. (kind?.Capabilities.EffortLevels ?? []).Select(l => (l, l, (string?)null))], effort);
             if (_effort.SelectedItem is null) _effort.SelectedIndex = 0;
-            _effort.IsVisible = kind?.Capabilities.EffortLevels.Count > 0;
+            _effort.IsVisible = _only is null && kind?.Capabilities.EffortLevels.Count > 0;
             var model = chat?.Model ?? _pendingModel ?? config?.Model ?? "";
             // Until the provider's models are known, the one in use stands alone in the list.
             if (_model.Items.OfType<ComboBoxItem>().All(i => (string)i.Tag! != model) || _modelsOf != providerId)
@@ -812,6 +825,7 @@ public sealed class ChatPage : UserControl, IPage
     private void AutoSpeak()
     {
         if (!App.Services.Config.Settings.Ai.Tts.AutoSpeak || !App.Services.Speech.Enabled) return;
+        if (Current?.Owner is not null) return; // its plugin reads it aloud, in its own voice
         var last = _rows.LastOrDefault()?.Message;
         if (last is null || last.Role != "assistant") return;
         if (_autoSpokenId != last.Id)
@@ -885,5 +899,12 @@ public sealed class AppChatHost(MainWindow window) : IAiChatHost
     {
         window.Navigate("chat");
         window.Page<ChatPage>("chat")?.Open(chatId);
+    }).GetTask();
+
+    public Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions options) => Dispatcher.UIThread.InvokeAsync(() =>
+    {
+        var w = new PluginWindow(title, new ChatPage(only: chatId), options);
+        w.ShowPlaced();
+        return (IPluginWindow)w;
     }).GetTask();
 }

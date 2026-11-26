@@ -19,6 +19,8 @@ public sealed class AiChat
     /// <summary>Text waiting in the message box.</summary>
     public string? Draft { get; set; }
     public bool Pinned { get; set; }
+    /// <summary>A plugin that looks after this chat ("plugin:companion"): AI Chat leaves reading its replies aloud to it.</summary>
+    public string? Owner { get; set; }
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime Updated { get; set; } = DateTime.Now;
     public long? ContextTokens { get; set; }
@@ -196,6 +198,7 @@ public sealed class ChatService : IAsyncDisposable
             Title = request.Title ?? "New chat", ProviderId = provider,
             Model = request.Model ?? config?.Model ?? "", Effort = request.Effort ?? config?.Effort ?? "",
             Folder = request.WorkingDirectory ?? _ai.DefaultFolder, SystemPrompt = request.SystemPrompt, Draft = request.Draft,
+            Owner = request.Owner,
         };
         string? parent = null;
         foreach (var (role, text) in request.History)

@@ -39,6 +39,16 @@ public sealed class UiStateData
     public bool WikiTagsByModified { get; set; }
     /// <summary>Most recently used last.</summary>
     public List<WikiPosition> WikiPositions { get; set; } = [];
+    /// <summary>Windows that keep their place (a plugin's, by the name it gives): position in pixels, size in window units.</summary>
+    public Dictionary<string, WindowPlace> Windows { get; set; } = [];
+}
+
+public sealed class WindowPlace
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
 }
 
 /// <summary>
@@ -60,6 +70,10 @@ public sealed class UiStateStore
     }
 
     public UiStateData Data { get; }
+
+    public WindowPlace? Window(string key) { lock (_gate) return Data.Windows.TryGetValue(key, out var p) ? p : null; }
+
+    public void RememberWindow(string key, WindowPlace place) { lock (_gate) Data.Windows[key] = place; SaveSoon(); }
 
     public WikiPosition? WikiPosition(string path)
     {

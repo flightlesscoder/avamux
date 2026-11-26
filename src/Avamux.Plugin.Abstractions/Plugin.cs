@@ -100,6 +100,8 @@ public interface IPluginContext
     Task<bool> ConfirmAsync(string title, string message, string action = "OK");
     /// <summary>Shows an Avalonia control in a window of avamux's (themed, owned by the main window).</summary>
     IPluginWindow ShowWindow(string title, object content, double width = 760, double height = 560);
+    /// <summary>Shows an Avalonia control in a window of avamux's, placed and kept as <paramref name="options"/> say.</summary>
+    IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options);
 
     /// <summary>Reads text aloud with Kokoro, asking to switch it on first if it is off (call from the UI thread).</summary>
     Task SpeakAsync(string text);
@@ -115,6 +117,10 @@ public interface IPluginContext
 public interface IPluginWindow
 {
     string Title { get; set; }
+    /// <summary>Until it has closed.</summary>
+    bool IsOpen { get; }
+    /// <summary>Brings it back (shown, not minimized) and above other windows; with <paramref name="activate"/>, gives it the keyboard too.</summary>
+    void Raise(bool activate = false);
     void Close();
     /// <summary>Raised once the window has closed.</summary>
     event Action? Closed;
@@ -144,3 +150,29 @@ public interface IPluginProcesses
 
 /// <summary>A program among a plugin's: its id, parent, name, command line, memory in use and CPU time so far.</summary>
 public sealed record PluginProcessInfo(int Pid, int ParentPid, string Name, string CommandLine, long MemoryBytes, double CpuSeconds, DateTime Started);
+
+/// <summary>How a plugin's window opens and is kept.</summary>
+public sealed class PluginWindowOptions
+{
+    public double Width { get; init; } = 760;
+    public double Height { get; init; } = 560;
+    /// <summary>False: it opens without taking the keyboard from whatever has it (a game being played, say).</summary>
+    public bool Activate { get; init; } = true;
+    /// <summary>A window of its own, with its own taskbar entry, rather than one that stays over avamux's main window and minimizes with it.</summary>
+    public bool Standalone { get; init; }
+    /// <summary>Kept above other windows.</summary>
+    public bool Topmost { get; init; }
+    /// <summary>
+    /// A part of the screens to keep away from, in pixels (where a full-screen game is): the window opens on a screen
+    /// that does not overlap it, when there is one. A remembered place there is not used either.
+    /// </summary>
+    public PluginRect? AwayFrom { get; init; }
+    /// <summary>Keeps its size and place under this name, between runs too.</summary>
+    public string? RememberAs { get; init; }
+}
+
+/// <summary>A rectangle in screen pixels.</summary>
+public readonly record struct PluginRect(int X, int Y, int Width, int Height)
+{
+    public bool Overlaps(PluginRect o) => X < o.X + o.Width && o.X < X + Width && Y < o.Y + o.Height && o.Y < Y + Height;
+}

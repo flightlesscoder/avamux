@@ -11,6 +11,8 @@ public interface IAiChatHost
     Task<string> OpenChatAsync(AiChatRequest request);
     /// <summary>Shows an existing conversation in AI Chat.</summary>
     Task ShowChatAsync(string chatId);
+    /// <summary>Shows one conversation in a window of its own.</summary>
+    Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions options);
 }
 
 /// <summary>
@@ -335,6 +337,12 @@ public sealed class AiService : IAiService, IAsyncDisposable
                 ProviderSessionId = session.ProviderSessionId, WorkingDirectory = folder,
             };
         }
+    }
+
+    public Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions? options = null)
+    {
+        Chats.Get(chatId);
+        return ChatHost?.ShowChatWindowAsync(chatId, title, options ?? new PluginWindowOptions()) ?? throw new InvalidOperationException("There is no window to show it in.");
     }
 
     public Task<string> OpenChatAsync(AiChatRequest request) =>

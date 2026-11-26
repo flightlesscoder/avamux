@@ -227,6 +227,8 @@ public sealed class AiChatRequest
     public List<(string Role, string Text)> History { get; init; } = [];
     /// <summary>With <see cref="History"/>: the provider's id for that exchange, so the chat continues it.</summary>
     public string? Resume { get; init; }
+    /// <summary>A plugin that looks after the chat ("plugin:companion"): AI Chat leaves reading its replies aloud to it.</summary>
+    public string? Owner { get; init; }
 }
 
 /// <summary>avamux's AI providers, for plugins.</summary>
@@ -240,4 +242,6 @@ public interface IAiService
     Task<AiRunResult> RunAsync(AiRunRequest request, Action<AiEvent>? onEvent = null, CancellationToken ct = default);
     /// <summary>Opens AI Chat on a new conversation; returns its id. Call from the UI thread.</summary>
     Task<string> OpenChatAsync(AiChatRequest request);
+    /// <summary>Shows one conversation in a window of its own (the conversation, its requests and a message box, without the list of chats).</summary>
+    Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions? options = null);
 }

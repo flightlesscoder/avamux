@@ -130,9 +130,10 @@ it throws is shown to the user as the command's error.
 | `Post(action)` | Run on the UI thread. |
 | `PromptAsync`, `ConfirmAsync` | Ask for a line of text, or a yes or no. |
 | `ShowWindow(title, content, width, height)` | Show an Avalonia control in a themed window of avamux's. |
+| `ShowWindow(title, content, options)` | The same, opened and kept as `PluginWindowOptions` say: without taking the keyboard (`Activate = false`, for a window that opens while a game is played), as a window of its own (`Standalone`), on top (`Topmost`), on a screen away from a rectangle (`AwayFrom`: a full-screen game's), with its size and place remembered under a name (`RememberAs`). The window can be `Raise`d later, with or without the keyboard. |
 | `SpeakAsync(text)` | Read text aloud with [Kokoro](ai-chat.md#speaking-replies-kokoro), asking to switch it on first if it is off. |
 | `AddAiProviderSetup(config)` | An AI provider of the plugin's own (a kind avamux has, such as `claude-code`, with its own command, model, arguments and environment) for the conversations it starts: not saved, not listed under Settings → AI Chat, gone when the plugin is off. |
-| `Ai` | avamux's AI providers: run a prompt to the end (`RunAsync`, with the reply streaming in), or open a conversation in AI Chat (`OpenChatAsync`). |
+| `Ai` | avamux's AI providers: run a prompt to the end (`RunAsync`, with the reply streaming in), open a conversation in AI Chat (`OpenChatAsync`), or show one conversation in a window of its own (`ShowChatWindowAsync`, with the same window options). A chat made with `Owner` set is the plugin's to read aloud: AI Chat does not speak its replies. |
 | `Processes` | Programs that end with the plugin: `Processes.Start(psi)` runs one, `Processes.Wrapper` is a script that runs a command among them (for a command avamux starts for you, such as an AI provider's), `List()` shows what runs. See [below](#programs-a-plugin-runs). |
 | `PluginId`, `Version`, `WikiDirectory` | Where it is running. |
 | `DataDirectory` | A folder for the plugin's own files: `plugin-data/<id>/` in the data folder. |

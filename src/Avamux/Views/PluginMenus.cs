@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avamux.Core.Logging;
@@ -121,30 +122,104 @@ public sealed class AppPluginUi : IPluginUi
     public Task<bool> ConfirmAsync(string title, string message, string action) => Ui.ConfirmAsync(Owner, title, message, action);
     public Task SpeakAsync(string text) => SpeechUi.ToggleAsync(Owner, text, "plugin:" + text.GetHashCode());
 
-    public IPluginWindow ShowWindow(string title, object content, double width, double height)
+    public IPluginWindow ShowWindow(string title, object content, double width, double height) =>
+        ShowWindow(title, content, new PluginWindowOptions { Width = width, Height = height });
+
+    public IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options)
     {
         var control = content as Control ?? throw new ArgumentException($"A window's content has to be an Avalonia Control, not {content?.GetType().FullName ?? "null"}.");
-        var window = new PluginWindow(title, control, width, height);
+        var window = new PluginWindow(title, control, options);
         lock (Open) Open.Add(window);
         window.Closed += (_, _) => { lock (Open) Open.Remove(window); };
-        if (Ui.Main is { } main) window.Show(main); else window.Show();
+        window.ShowPlaced();
         return window;
     }
+}
 
-    private sealed class PluginWindow : AppWindow, IPluginWindow
+/// <summary>A plugin's window (or a chat's of its own), opened and kept as its <see cref="PluginWindowOptions"/> say.</summary>
+public class PluginWindow : AppWindow, IPluginWindow
+{
+    private readonly PluginWindowOptions _options;
+    private Action? _rememberSoon;
+
+    public PluginWindow(string title, Control content, PluginWindowOptions options)
     {
-        public PluginWindow(string title, Control content, double width, double height)
+        _options = options;
+        Icon = AppIcon.Window;
+        Title = title;
+        Width = options.Width; Height = options.Height; MinWidth = 320; MinHeight = 200;
+        Body = content;
+        ShowActivated = options.Activate;
+        Topmost = options.Topmost;
+        Closed += (_, _) => { IsOpen = false; WindowClosed?.Invoke(); };
+        if (options.RememberAs is { Length: > 0 } key)
         {
-            Icon = AppIcon.Window;
-            Title = title;
-            Width = width; Height = height; MinWidth = 320; MinHeight = 200;
-            WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Body = content;
-            Closed += (_, _) => WindowClosed?.Invoke();
+            _rememberSoon = Ui.Debounced(() =>
+            {
+                if (WindowState != WindowState.Normal || !IsOpen) return;
+                App.Services.Ui.RememberWindow(key, new Avamux.Core.WindowPlace { X = Position.X, Y = Position.Y, Width = Width, Height = Height });
+            }, 500);
+            PositionChanged += (_, _) => _rememberSoon?.Invoke();
+            SizeChanged += (_, _) => _rememberSoon?.Invoke();
         }
-
-        private event Action? WindowClosed;
-        event Action? IPluginWindow.Closed { add => WindowClosed += value; remove => WindowClosed -= value; }
-        void IPluginWindow.Close() => Dispatcher.UIThread.Post(Close);
     }
+
+    public bool IsOpen { get; private set; } = true;
+
+    /// <summary>Shows it where its options say: its remembered place, else centred on a screen away from <see cref="PluginWindowOptions.AwayFrom"/>.</summary>
+    public void ShowPlaced()
+    {
+        var main = Ui.Main;
+        var screens = (main?.Screens ?? Screens).All;
+        var away = _options.AwayFrom;
+        bool Clear(PixelRect r) => away is not { } a || !new PluginRect(r.X, r.Y, r.Width, r.Height).Overlaps(a);
+        var placed = false;
+        if (_options.RememberAs is { Length: > 0 } key && App.Services.Ui.Window(key) is { } at)
+        {
+            var screen = screens.FirstOrDefault(sc => sc.Bounds.Contains(new PixelPoint(at.X + 20, at.Y + 20)));
+            if (screen is not null && Clear(screen.Bounds))
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Position = new PixelPoint(at.X, at.Y);
+                if (at.Width > 100 && at.Height > 80) { Width = at.Width; Height = at.Height; }
+                placed = true;
+            }
+        }
+        if (!placed && (away is not null || _options.Standalone))
+        {
+            var choice = screens.Where(sc => Clear(sc.Bounds)).OrderByDescending(sc => sc.WorkingArea.Width * sc.WorkingArea.Height).FirstOrDefault()
+                         ?? (main is not null ? main.Screens.ScreenFromWindow(main) : null) ?? screens.FirstOrDefault();
+            if (choice is not null)
+            {
+                var area = choice.WorkingArea;
+                var scale = choice.Scaling;
+                Width = Math.Min(Width, area.Width / scale - 40);
+                Height = Math.Min(Height, area.Height / scale - 40);
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Position = new PixelPoint(area.X + (int)((area.Width - Width * scale) / 2), area.Y + (int)((area.Height - Height * scale) / 2));
+                placed = true;
+            }
+        }
+        if (!placed) WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        if (!_options.Standalone && main is not null) Show(main); else Show();
+    }
+
+    public void Raise(bool activate = false) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!IsOpen) return;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (!IsVisible) Show();
+        if (activate) Activate();
+        else
+        {
+            // Above the others for a moment, without the keyboard: what a raise is where focus cannot be left alone.
+            var was = Topmost;
+            Topmost = true;
+            if (!was) Dispatcher.UIThread.Post(() => Topmost = _options.Topmost, DispatcherPriority.Background);
+        }
+    });
+
+    private event Action? WindowClosed;
+    event Action? IPluginWindow.Closed { add => WindowClosed += value; remove => WindowClosed -= value; }
+    void IPluginWindow.Close() => Dispatcher.UIThread.Post(Close);
 }
