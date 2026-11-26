@@ -27,12 +27,16 @@ public sealed class PluginProcesses : IPluginProcesses
     private string? _sliceDir;
     private int _count;
 
-    public PluginProcesses(string pluginId, string folder)
+    private readonly int _owner;
+
+    /// <param name="owner">The process whose end ends them (avamux; tests give another).</param>
+    public PluginProcesses(string pluginId, string folder, int? owner = null)
     {
         _pluginId = pluginId;
         _folder = folder;
+        _owner = owner ?? Environment.ProcessId;
         var name = new string(pluginId.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
-        _slice = $"avamux_{Environment.ProcessId}_{name}";
+        _slice = $"avamux_{_owner}_{name}";
     }
 
     /// <summary>Whether a systemd user session is there to keep the processes together (else they are followed by parent).</summary>
@@ -63,7 +67,25 @@ public sealed class PluginProcesses : IPluginProcesses
     }
 
     private IEnumerable<string> ScopeArgs() =>
-        ["--user", "--scope", "--quiet", "--collect", $"--slice={_slice}.slice", $"--unit={_slice}_{Interlocked.Increment(ref _count)}", "--"];
+        [.. RunArgs, $"--slice={_slice}.slice", $"--unit={_slice}_{Interlocked.Increment(ref _count)}", "--"];
+
+    /// <summary>
+    /// systemd-run's own options for every scope. It expands ${VARIABLES} in the command line by default (systemd 254
+    /// and later), which would change arguments that hold a $: switched off where it can be.
+    /// </summary>
+    private static string[] RunArgs => NoExpand.Value ? ["--user", "--scope", "--quiet", "--collect", "--expand-environment=no"] : ["--user", "--scope", "--quiet", "--collect"];
+
+    private static readonly Lazy<bool> NoExpand = new(() =>
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("systemd-run", ["--help"]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!;
+            var help = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(3000);
+            return help.Contains("--expand-environment", StringComparison.Ordinal);
+        }
+        catch { return false; }
+    });
 
     /// <summary>Copies what matters of a start: redirection, folder, environment.</summary>
     private static ProcessStartInfo Copy(ProcessStartInfo from, string program)
@@ -88,7 +110,7 @@ public sealed class PluginProcesses : IPluginProcesses
             if (Contained)
             {
                 EnsureSentinel();
-                body.Append("exec systemd-run --user --scope --quiet --collect --slice=").Append(_slice).Append(".slice -- \"$@\"\n");
+                body.Append("exec systemd-run ").Append(string.Join(' ', RunArgs)).Append(" --slice=").Append(_slice).Append(".slice -- \"$@\"\n");
             }
             else body.Append("exec \"$@\"\n");
             lock (_gate)
@@ -111,13 +133,17 @@ public sealed class PluginProcesses : IPluginProcesses
             if (_sentinel is { HasExited: false }) return;
             // Its cgroup is <slice>/<its scope>; the slice's cgroup.kill ends everything in it, the sentinel too.
             var script = $"""
-                tail --pid={Environment.ProcessId} -f /dev/null 2>/dev/null
+                tail --pid={_owner} -f /dev/null 2>/dev/null
                 cg=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)
                 slice=${"{"}cg%/*{"}"}
-                case "$slice" in */{_slice}.slice) echo 1 > "$slice/cgroup.kill" ;; esac
+                case "$slice" in
+                  */{_slice}.slice)
+                    for d in "$slice"/*/; do [ "${"{"}d%/{"}"}" = "$cg" ] || echo 1 > "$d/cgroup.kill"; done
+                    systemctl --user stop --no-block {_slice}.slice ;;
+                esac
                 """;
             var psi = new ProcessStartInfo("systemd-run") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in new[] { "--user", "--scope", "--quiet", "--collect", $"--slice={_slice}.slice", $"--unit={_slice}_sentinel{Interlocked.Increment(ref _count)}", "--", "sh", "-c", script })
+            foreach (var a in RunArgs.Concat([$"--slice={_slice}.slice", $"--unit={_slice}_sentinel{Interlocked.Increment(ref _count)}", "--", "sh", "-c", script]))
                 psi.ArgumentList.Add(a);
             try
             {
@@ -229,6 +255,9 @@ public sealed class PluginProcesses : IPluginProcesses
                 // Whatever did not end by itself, and the sentinel: everything in the slice.
                 try { File.WriteAllText(Path.Combine(dir, "cgroup.kill"), "1"); }
                 catch (Exception ex) { Log.Warn("plugin", $"{_pluginId}: cgroup.kill: {ex.Message}"); foreach (var pid in SlicePids(dir)) Kill(pid, SigKill); }
+                // The empty slice would stay listed by systemd: taken away (not waited for).
+                try { Process.Start(new ProcessStartInfo("systemctl", ["--user", "stop", "--no-block", _slice + ".slice"]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })?.Dispose(); }
+                catch { /* it goes with the session */ }
             }
             else
             {

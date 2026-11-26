@@ -63,6 +63,25 @@ public class PluginProcessTests
     public Task A_plugins_programs_end_with_it_and_so_does_what_they_started() => Run(systemd: true);
 
     [Fact]
+    public async Task When_avamux_dies_without_quitting_its_plugins_programs_end_too_even_ones_that_ignore_SIGTERM()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var box = new Sandbox();
+        var tag = "96" + Random.Shared.Next(1000, 9999);
+        using var avamux = Process.Start(new ProcessStartInfo("sleep", ["1000"]) { UseShellExecute = false })!; // stands in for avamux
+        var processes = new Avamux.Core.Plugins.PluginProcesses("crash", box.Root, owner: avamux.Id);
+        if (!processes.Contained) { avamux.Kill(); return; } // the sentinel needs a systemd user session
+        var psi = new ProcessStartInfo("sh") { UseShellExecute = false };
+        foreach (var a in new[] { "-c", $"trap '' TERM; setsid sh -c 'trap \"\" TERM; exec sleep {tag}1' & exec sleep {tag}2" }) psi.ArgumentList.Add(a);
+        processes.Start(psi);
+        await Until(() => Sleeps(tag).Count == 2);
+        Assert.Equal(2, Sleeps(tag).Count);
+        avamux.Kill();
+        await Until(() => Sleeps(tag).Count == 0, 6000);
+        Assert.Empty(Sleeps(tag));
+    }
+
+    [Fact]
     public Task Without_systemd_they_are_followed_by_parent_and_ended_too() => Run(systemd: false);
 }
 
