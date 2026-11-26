@@ -9,6 +9,9 @@ namespace Avamux.Core.Ai;
 
 public enum SpeechState { Off, Starting, Ready, Speaking }
 
+/// <summary>A voice to speak with other than the settings' (a plugin's character, say): each part left null is the setting's.</summary>
+public sealed record SpeechVoice(string? Voice = null, double? Speed = null, double? Volume = null);
+
 /// <summary>
 /// Speaks text aloud with Kokoro: a Python helper keeps the model loaded and makes
 /// a WAV file per sentence while the one before plays, so speech starts after one sentence's work. It is off until
@@ -19,8 +22,8 @@ public sealed partial class SpeechService : IAsyncDisposable
 {
     private readonly AppServices _app;
     private readonly object _gate = new();
-    private readonly Queue<(long Id, string Wav)> _ready = new();
-    private readonly HashSet<long> _expected = [];
+    private readonly Queue<(long Id, string Wav, double Volume)> _ready = new();
+    private readonly Dictionary<long, double> _expected = []; // sentence id → the volume to play it at
     private JsonLinesProcess? _helper;
     private TaskCompletionSource<string?>? _starting;
     private Process? _player;
@@ -149,8 +152,8 @@ public sealed partial class SpeechService : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (!_expected.Remove(id)) { TryDelete(wav); return; } // stopped since
-                _ready.Enqueue((id, wav));
+                if (!_expected.Remove(id, out var volume)) { TryDelete(wav); return; } // stopped since
+                _ready.Enqueue((id, wav, volume));
                 _playing ??= Task.Run(PlayLoopAsync);
             }
         }
@@ -172,7 +175,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     {
         while (true)
         {
-            (long Id, string Wav) next;
+            (long Id, string Wav, double Volume) next;
             long generation;
             lock (_gate)
             {
@@ -188,16 +191,16 @@ public sealed partial class SpeechService : IAsyncDisposable
                 generation = Interlocked.Read(ref _generation);
             }
             BeforePlay?.Invoke();
-            await PlayAsync(next.Wav, generation);
+            await PlayAsync(next.Wav, next.Volume, generation);
             TryDelete(next.Wav);
         }
     }
 
     /// <summary>Plays a file with the first player that works. Stopped meanwhile (<paramref name="generation"/> moved on): no other player is tried.</summary>
-    private async Task PlayAsync(string wav, long generation)
+    private async Task PlayAsync(string wav, double volume, long generation)
     {
         bool Stopped() => Interlocked.Read(ref _generation) != generation;
-        var volume = Math.Clamp(Settings.Volume, 0, 1);
+        volume = Math.Clamp(volume, 0, 1);
         var v = volume.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         foreach (var exe in Players)
         {
@@ -235,10 +238,10 @@ public sealed partial class SpeechService : IAsyncDisposable
     }
 
     /// <summary>Speaks text (stopping whatever is being spoken). Needs Kokoro switched on; returns an error, or null.</summary>
-    public async Task<string?> SpeakAsync(string text, string? tag = null)
+    public async Task<string?> SpeakAsync(string text, string? tag = null, SpeechVoice? voice = null)
     {
         Stop();
-        var stream = Stream(tag);
+        var stream = Stream(tag, voice);
         var error = await StartAsync();
         if (error is not null) return error;
         stream.Feed(text);
@@ -247,19 +250,20 @@ public sealed partial class SpeechService : IAsyncDisposable
     }
 
     /// <summary>Speaks text as it arrives (a reply being written): sentence by sentence, up to a "---" line.</summary>
-    public Spoken Stream(string? tag = null) => new(this, Interlocked.Read(ref _generation), tag);
+    public Spoken Stream(string? tag = null, SpeechVoice? voice = null) => new(this, Interlocked.Read(ref _generation), tag, voice);
 
-    internal void Say(long generation, string sentence, string? tag)
+    internal void Say(long generation, string sentence, string? tag, SpeechVoice? voice = null)
     {
         if (generation != Interlocked.Read(ref _generation)) return;
         var helper = _helper;
         if (helper is null || helper.HasExited) return;
         var id = Interlocked.Increment(ref _next);
-        lock (_gate) _expected.Add(id);
+        var s = Settings;
+        lock (_gate) _expected[id] = voice?.Volume ?? s.Volume;
         if (State != SpeechState.Speaking) SetState(SpeechState.Speaking, tag);
         _idle?.Change(Timeout.Infinite, Timeout.Infinite);
-        var s = Settings;
-        _ = helper.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = s.Voice, ["speed"] = s.Speed });
+        var name = voice?.Voice is { Length: > 0 } v ? v : s.Voice;
+        _ = helper.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = name, ["speed"] = voice?.Speed ?? s.Speed });
     }
 
     /// <summary>Stops speaking: what is playing, and what was waiting to be.</summary>
@@ -331,7 +335,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     }
 
     /// <summary>Text spoken as it streams in, a sentence at a time.</summary>
-    public sealed class Spoken(SpeechService owner, long generation, string? tag)
+    public sealed class Spoken(SpeechService owner, long generation, string? tag, SpeechVoice? voice = null)
     {
         private readonly StringBuilder _buffer = new();
         private int _fed;
@@ -366,7 +370,7 @@ public sealed partial class SpeechService : IAsyncDisposable
             var piece = speakable[_fed..end];
             _fed = end;
             foreach (var sentence in SentenceEnd().Split(piece).Select(x => x.Trim()).Where(x => x.Any(char.IsLetterOrDigit)))
-                owner.Say(generation, sentence, tag);
+                owner.Say(generation, sentence, tag, voice);
         }
     }
 }

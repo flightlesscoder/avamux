@@ -144,6 +144,22 @@ public class SpeechTests
     }
 
     [Fact]
+    public async Task A_voice_of_its_own_is_spoken_with_and_the_settings_stay_for_the_rest()
+    {
+        var (box, app) = Make();
+        using var _ = box;
+        await using var __ = app;
+        Assert.Null(await app.Speech.StartAsync());
+        var guide = app.Speech.Stream("guide", new SpeechVoice("bf_emma", 1.2, 0.5));
+        guide.Update("Hers.");
+        guide.Finish();
+        await WaitFor(() => Said().Count == 1);
+        Assert.Null(await app.Speech.SpeakAsync("Mine.", voice: new SpeechVoice(Speed: 0.9)));
+        await WaitFor(() => Said().Count == 2);
+        Assert.Equal(["say bf_emma 1.2 Hers.", "say af_nova 0.9 Mine."], Said());
+    }
+
+    [Fact]
     public async Task A_reply_is_spoken_as_it_streams_in()
     {
         var (box, app) = Make();
