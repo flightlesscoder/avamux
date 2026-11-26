@@ -10,6 +10,7 @@
     <!-- Each desktop plugin compiles the shared helpers in, so their internal types have the same names: an alias each. -->
     <ProjectReference Include="..\..\src\Avamux.Plugins.Startup\Avamux.Plugins.Startup.csproj" Aliases="startup" />
     <ProjectReference Include="..\..\src\Avamux.Plugins.Dock\Avamux.Plugins.Dock.csproj" Aliases="dock" />
+    <ProjectReference Include="..\..\src\Avamux.Plugins.Ports\Avamux.Plugins.Ports.csproj" Aliases="ports" />
     <ProjectReference Include="..\..\src\Avamux.Plugins.Data\Avamux.Plugins.Data.csproj" Aliases="data" />
     <Using Include="Xunit" />
     <Compile Include="..\Shared\*.cs" LinkBase="Shared" />

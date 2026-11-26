@@ -18,6 +18,7 @@
     <ProjectReference Include="..\Avamux.Plugins.AiActions\Avamux.Plugins.AiActions.csproj" />
     <ProjectReference Include="..\Avamux.Plugins.Startup\Avamux.Plugins.Startup.csproj" />
     <ProjectReference Include="..\Avamux.Plugins.Dock\Avamux.Plugins.Dock.csproj" />
+    <ProjectReference Include="..\Avamux.Plugins.Ports\Avamux.Plugins.Ports.csproj" />
     <!-- Built with avamux but not referenced: the Data plugin ships ready to install, in plugins-available/data. -->
     <ProjectReference Include="..\Avamux.Plugins.Data\Avamux.Plugins.Data.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
     <AvaloniaResource Include="Assets\**" />

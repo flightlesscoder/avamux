@@ -3,7 +3,7 @@
 A plugin is a .NET class library that adds to avamux without necessarily adding a page: right-click menu items (with
 submenus) in the wiki editor, the wiki preview, the wiki's folder tree and terminals; watch kinds; AI chat providers;
 AI workload sources and leases; a settings panel of its own; pages in the navigation and commands of its own.
-[AI Actions](ai-actions.md), [Startup](startup.md) and [Dock](dock.md) are plugins, and ship with avamux.
+[AI Actions](ai-actions.md), [Startup](startup.md), [Dock](dock.md) and [Ports](ports.md) are plugins, and ship with avamux.
 
 There are three interfaces, all in `src/Avamux.Plugin.Abstractions`:
 
