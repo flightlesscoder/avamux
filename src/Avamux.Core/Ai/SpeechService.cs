@@ -232,10 +232,37 @@ public sealed partial class SpeechService : IAsyncDisposable
     private void ResetIdle()
     {
         var minutes = Settings.IdleMinutes;
-        if (minutes <= 0) { _idle?.Dispose(); _idle = null; return; }
-        (_idle ??= new Timer(_ => { if (State == SpeechState.Ready) { Log.Info("speech", "Kokoro idle: unloading the model."); _ = ShutdownAsync(); } }))
+        if (minutes <= 0 || Volatile.Read(ref _holds) > 0) { _idle?.Dispose(); _idle = null; return; }
+        (_idle ??= new Timer(_ => { if (State == SpeechState.Ready && Volatile.Read(ref _holds) == 0) { Log.Info("speech", "Kokoro idle: unloading the model."); _ = ShutdownAsync(); } }))
             .Change(TimeSpan.FromMinutes(minutes), Timeout.InfiniteTimeSpan);
     }
+
+    private int _holds;
+
+    /// <summary>
+    /// Keeps the model loaded, not unloaded when idle, until the result is disposed: for something that will speak
+    /// again soon and should not wait for the model to load (a voice companion while a game runs). It does not start
+    /// Kokoro; <see cref="StartAsync"/> does.
+    /// </summary>
+    public IDisposable KeepLoaded()
+    {
+        Interlocked.Increment(ref _holds);
+        _idle?.Dispose(); _idle = null;
+        return new Hold(this);
+    }
+
+    private sealed class Hold(SpeechService owner) : IDisposable
+    {
+        private int _done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 1) return;
+            if (Interlocked.Decrement(ref owner._holds) == 0 && owner.State is SpeechState.Ready) owner.ResetIdle();
+        }
+    }
+
+    /// <summary>Whether something holds the model loaded (<see cref="KeepLoaded"/>).</summary>
+    public bool HeldLoaded => Volatile.Read(ref _holds) > 0;
 
     /// <summary>Speaks text (stopping whatever is being spoken). Needs Kokoro switched on; returns an error, or null.</summary>
     public async Task<string?> SpeakAsync(string text, string? tag = null, SpeechVoice? voice = null)
@@ -249,8 +276,16 @@ public sealed partial class SpeechService : IAsyncDisposable
         return null;
     }
 
-    /// <summary>Speaks text as it arrives (a reply being written): sentence by sentence, up to a "---" line.</summary>
-    public Spoken Stream(string? tag = null, SpeechVoice? voice = null) => new(this, Interlocked.Read(ref _generation), tag, voice);
+    /// <summary>
+    /// Speaks text as it arrives (a reply being written): sentence by sentence, up to a "---" line. Kokoro is started
+    /// if it is switched on but not running (unloaded when idle, say): the sentences wait for the model to load.
+    /// </summary>
+    public Spoken Stream(string? tag = null, SpeechVoice? voice = null)
+    {
+        var spoken = new Spoken(this, Interlocked.Read(ref _generation), tag, voice);
+        if (Settings.Enabled && _helper is not { HasExited: false }) _ = StartAsync();
+        return spoken;
+    }
 
     internal void Say(long generation, string sentence, string? tag, SpeechVoice? voice = null)
     {

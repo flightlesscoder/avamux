@@ -179,6 +179,40 @@ public class SpeechTests
     }
 
     [Fact]
+    public async Task A_reply_after_the_model_was_unloaded_starts_it_again()
+    {
+        var (box, app) = Make();
+        using var _ = box;
+        await using var __ = app;
+        Assert.Null(await app.Speech.StartAsync());
+        await app.Speech.ShutdownAsync(); // as when idle
+        Assert.Equal(SpeechState.Off, app.Speech.State);
+        var spoken = app.Speech.Stream("reply");
+        spoken.Update("Still here. And talking.");
+        spoken.Finish();
+        await WaitFor(() => Said().Count == 2);
+        Assert.Equal("say af_nova 1.05 Still here.", Said()[0]);
+    }
+
+    [Fact]
+    public async Task Kept_loaded_it_is_not_unloaded_when_idle_and_is_once_let_go()
+    {
+        var (box, app) = Make();
+        using var _ = box;
+        await using var __ = app;
+        app.Config.Set("ai.tts.idleMinutes", JsonValue.Create(0.01)); // 0.6 s
+        var hold = app.Speech.KeepLoaded();
+        Assert.Null(await app.Speech.StartAsync());
+        await app.Speech.SpeakAsync("One sentence.");
+        await WaitFor(() => Said().Count == 1 && app.Speech.State == SpeechState.Ready);
+        await Task.Delay(1500);
+        Assert.Equal(SpeechState.Ready, app.Speech.State);
+        Assert.True(app.Speech.HeldLoaded);
+        hold.Dispose();
+        await WaitFor(() => app.Speech.State == SpeechState.Off, 5000);
+    }
+
+    [Fact]
     public async Task Switching_it_off_ends_the_helper()
     {
         var (box, app) = Make();
