@@ -18,6 +18,8 @@ prints where that is.
   pages and files viewed.
 - **Folders**: the tree remembers which folders you opened and closed, between runs too, and keeps that when a
   folder is renamed or moved. The Tags view remembers whether it includes nested tags and how it sorts.
+  Right-click an entry for its menu, or the empty space below the entries for a new page or folder at the top of
+  the wiki.
 - **Scroll positions**: the last position in each of the `wiki.rememberedPositions` (500) most recent files is
   remembered, in `ui-state.json` in the data folder.
 
