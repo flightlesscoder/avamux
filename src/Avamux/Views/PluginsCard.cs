@@ -99,7 +99,7 @@ public sealed class PluginsCard : UserControl
         if (e.Version.Length > 0) title.Children.Add(new TextBlock { Text = "v" + e.Version, Foreground = Ui.Dim, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Opacity = e.Enabled ? 1 : 0.6, Children = { title } };
         if (e.Description.Length > 0) text.Children.Add(new TextBlock { Text = e.Description, Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap });
-        var adds = e.Adds.Count > 0 ? "Adds " + string.Join("; ", e.Adds) + "." : e.Enabled ? "" : "Switched off.";
+        var adds = e.Adds.Count > 0 ? "Adds " + string.Join("; ", e.Adds) + "." : e.Enabled ? "" : e.Loaded ? "Switched off." : "Switched off, and not loaded.";
         if (e.Location.Length > 0) adds += (adds.Length > 0 ? "  " : "") + e.Location;
         if (adds.Length > 0) text.Children.Add(new TextBlock { Text = adds, Foreground = Ui.Tk("faint"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
         if (e.Error is { } error) text.Children.Add(new TextBlock { Text = "Problem: " + error, Foreground = Ui.Tk("error"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap });

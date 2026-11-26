@@ -243,6 +243,58 @@ public class PluginTests
     }
 
     [Fact]
+    public async Task A_plugin_that_starts_off_is_listed_from_its_manifest_and_loaded_only_once_switched_on()
+    {
+        using var box = new Sandbox();
+        var folder = Path.Combine(box.Paths.PluginsDir, "quiet");
+        Directory.CreateDirectory(folder);
+        File.Copy(SampleDll(), Path.Combine(folder, "SampleMenuPlugin.dll"));
+        File.WriteAllText(Path.Combine(folder, "plugin.json"), """{"id":"sample-menu","name":"Quiet one","assembly":"SampleMenuPlugin.dll","description":"Off until asked.","enabledByDefault":false}""");
+        var menu = new MenuContext { Menu = Menus.WikiEditor, WikiPath = "a.md", SelectedText = "x", Editor = new FakeEditor("x") };
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.Start();
+            var e = app.Plugins.Get("sample-menu");
+            Assert.False(e.Enabled);
+            Assert.False(e.Loaded);                       // listed from plugin.json: its DLL was not loaded
+            Assert.Equal("Quiet one", e.Name);
+            Assert.Empty(app.Plugins.MenuItems(menu));
+            Assert.DoesNotContain("sample-clock", app.Watches.Kinds);
+            app.Plugins.SetEnabled("sample-menu", true);
+            Assert.True(e.Loaded);
+            Assert.Null(e.Error);
+            Assert.Single(app.Plugins.MenuItems(menu));
+        }
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.Start();                          // switched on stays on
+            Assert.True(app.Plugins.Get("sample-menu").Enabled);
+            Assert.Single(app.Plugins.MenuItems(menu));
+            app.Plugins.SetEnabled("sample-menu", false);
+            Assert.Empty(app.Plugins.MenuItems(menu));
+        }
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.Start();
+            Assert.False(app.Plugins.Get("sample-menu").Enabled);
+            Assert.False(app.Plugins.Get("sample-menu").Loaded);
+        }
+    }
+
+    [Fact]
+    public async Task A_manifest_whose_id_is_not_in_its_dll_is_a_problem_once_switched_on()
+    {
+        using var box = new Sandbox();
+        var folder = Path.Combine(box.Paths.PluginsDir, "wrong");
+        Directory.CreateDirectory(folder);
+        File.Copy(SampleDll(), Path.Combine(folder, "SampleMenuPlugin.dll"));
+        File.WriteAllText(Path.Combine(folder, "plugin.json"), """{"id":"other","name":"Other","assembly":"SampleMenuPlugin.dll"}""");
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.Start();
+        Assert.Contains("no plugin with the id 'other'", app.Plugins.Get("other").Error);
+    }
+
+    [Fact]
     public async Task A_dll_without_plugins_is_refused()
     {
         using var box = new Sandbox();

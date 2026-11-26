@@ -21,6 +21,10 @@ public sealed class PluginEntry
     /// <summary>The DLL (or for a folder plugin, the folder) it comes from; empty for built-in plugins.</summary>
     public string Location { get; set; } = "";
     public bool Enabled { get; set; } = true;
+    /// <summary>Starts switched off until switched on (<c>"enabledByDefault": false</c> in its plugin.json).</summary>
+    public bool StartsOff { get; init; }
+    /// <summary>Whether its code has been loaded. A plugin whose plugin.json names it is loaded only once it is switched on.</summary>
+    public bool Loaded => Factory is not null || WatchOnly.Count > 0 || Source == PluginSource.Page;
     /// <summary>Why it could not be loaded or switched on, if it could not.</summary>
     public string? Error { get; set; }
     /// <summary>What it adds, in words: "menu items", "watch kinds: http-status", "a page in the navigation" …</summary>
@@ -33,6 +37,8 @@ public sealed class PluginEntry
     public IReadOnlyList<Func<object>> SettingsViews => Context?.SettingsViews ?? [];
 
     internal Func<IAvamuxPlugin>? Factory { get; set; }
+    /// <summary>The DLL to load when it is switched on, for a plugin listed from its plugin.json and not loaded yet.</summary>
+    internal string? Dll { get; set; }
     internal IAvamuxPlugin? Instance { get; set; }
     internal PluginContext? Context { get; set; }
     internal List<IWatchProvider> WatchOnly { get; } = [];
@@ -133,7 +139,7 @@ public sealed class PluginService
         lock (_gate)
         {
             if (_entries.Any(e => e.Id == entry.Id)) { Log.Warn("plugin", $"Two plugins have the id '{entry.Id}'; only the first is used ({entry.Location})."); return; }
-            entry.Enabled = !_state.Disabled.Contains(entry.Id);
+            entry.Enabled = entry.StartsOff ? _state.Enabled.Contains(entry.Id) : !_state.Disabled.Contains(entry.Id);
             _entries.Add(entry);
         }
     }
@@ -147,7 +153,74 @@ public sealed class PluginService
         var dir = _app.Paths.PluginsDir;
         foreach (var dll in Directory.EnumerateFiles(dir, "*.dll")) LoadDll(dll, dll);
         foreach (var sub in Directory.EnumerateDirectories(dir).Where(d => !Path.GetFileName(d).StartsWith('.')))
-            foreach (var dll in Candidates(sub)) LoadDll(dll, sub);
+            LoadFolder(sub);
+    }
+
+    /// <summary>
+    /// A plugin folder's entries. One whose plugin.json gives its id and name (and its DLL as "assembly") is listed from
+    /// that alone, and its DLL is loaded only when it is switched on: a plugin that is off costs nothing. Otherwise its
+    /// DLLs are loaded to find the plugins in them.
+    /// </summary>
+    private List<PluginEntry> LoadFolder(string folder, bool quiet = true)
+    {
+        if (Manifest(folder) is { } m)
+        {
+            var dll = Path.Combine(folder, m.Assembly);
+            if (!File.Exists(dll))
+            {
+                if (!quiet) throw new FileNotFoundException($"{folder}/plugin.json names {m.Assembly}, which is not there.");
+                Log.Warn("plugin", $"{folder}/plugin.json names {m.Assembly}, which is not there.");
+                return [];
+            }
+            string version;
+            try { version = AssemblyName.GetAssemblyName(dll).Version?.ToString(3) ?? ""; } // reads the file's metadata, loads nothing
+            catch { version = ""; }
+            var entry = new PluginEntry { Id = m.Id, Name = m.Name, Description = m.Description, Version = version, Source = PluginSource.Folder, Location = folder, StartsOff = m.StartsOff, Dll = dll };
+            Add(entry);
+            Log.Info("plugin", $"Found {m.Id} in {folder} (plugin.json)");
+            return [entry];
+        }
+        var added = new List<PluginEntry>();
+        foreach (var dll in Candidates(folder)) added.AddRange(LoadDll(dll, folder, quiet));
+        return added;
+    }
+
+    private sealed record PluginManifest(string Id, string Name, string Description, string Assembly, bool StartsOff);
+
+    /// <summary>A plugin folder's plugin.json, when it says enough to list the plugin without loading it.</summary>
+    private static PluginManifest? Manifest(string folder)
+    {
+        var file = Path.Combine(folder, "plugin.json");
+        if (!File.Exists(file)) return null;
+        try
+        {
+            if (JsonUtil.Parse(File.ReadAllText(file)) is not JsonObject o) return null;
+            string? Str(string key) => o[key] is JsonValue v && v.TryGetValue<string>(out var x) && x.Length > 0 ? x : null;
+            if (Str("id") is not { } id || Str("name") is not { } name || Str("assembly") is not { } assembly) return null;
+            var off = o["enabledByDefault"] is JsonValue d && d.TryGetValue<bool>(out var on) && !on;
+            return new PluginManifest(id, name, Str("description") ?? "", assembly, off);
+        }
+        catch (Exception ex) { Log.Warn("plugin", $"{file}: {ex.Message}"); return null; }
+    }
+
+    /// <summary>Loads the DLL of a plugin listed from its plugin.json, the first time it is switched on.</summary>
+    private void LoadCode(PluginEntry e)
+    {
+        var types = PluginLoader.Types(PluginLoader.Load(e.Dll!));
+        var plugins = PluginLoader.Implementing<IAvamuxPlugin>(types);
+        foreach (var t in plugins)
+        {
+            var probe = (IAvamuxPlugin)Activator.CreateInstance(t)!;
+            if (probe.Id != e.Id) continue;
+            e.Factory = () => (IAvamuxPlugin)Activator.CreateInstance(t)!;
+            e.Instance = probe;
+            e.Version = VersionOf(t.Assembly);
+            e.Dll = null;
+            return;
+        }
+        throw new InvalidOperationException(plugins.Count == 0
+            ? $"{Path.GetFileName(e.Dll)} has no class that implements Avamux.Plugins.IAvamuxPlugin."
+            : $"{Path.GetFileName(e.Dll)} has no plugin with the id '{e.Id}' that its plugin.json gives.");
     }
 
     /// <summary>
@@ -265,6 +338,7 @@ public sealed class PluginService
         }
         try
         {
+            if (e.Factory is null && e.Dll is not null) LoadCode(e);
             e.Instance ??= e.Factory!();
             e.Context = new PluginContext(_app, this, e);
             e.Instance.Activate(e.Context);
@@ -307,7 +381,9 @@ public sealed class PluginService
         lock (_gate)
         {
             _state.Disabled.Remove(e.Id);
+            _state.Enabled.Remove(e.Id);
             if (!enabled) _state.Disabled.Add(e.Id);
+            else if (e.StartsOff) _state.Enabled.Add(e.Id);
             Save();
         }
         if (enabled) Activate(e); else Deactivate(e);
@@ -323,8 +399,8 @@ public sealed class PluginService
         var siblings = Entries.Where(x => x.Location == e.Location).ToList();
         foreach (var s in siblings) Deactivate(s);
         lock (_gate) _entries.RemoveAll(x => x.Location == e.Location);
-        var dlls = File.Exists(e.Location) ? [e.Location] : Candidates(e.Location).ToList();
-        foreach (var dll in dlls) foreach (var added in LoadDll(dll, e.Location, quiet: false)) if (added.Enabled) Activate(added);
+        var found = File.Exists(e.Location) ? LoadDll(e.Location, e.Location, quiet: false) : LoadFolder(e.Location, quiet: false);
+        foreach (var added in found) if (added.Enabled) Activate(added);
         Changed?.Invoke();
     }
 
@@ -373,15 +449,24 @@ public sealed class PluginService
         else if (File.Exists(full) && full.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) { dll = full; sourceDir = Path.GetDirectoryName(full)!; }
         else throw new FileNotFoundException($"No plugin DLL or folder at {full}.");
 
-        // Look inside before copying anything: a DLL without plugins is refused.
-        var types = PluginLoader.Types(PluginLoader.Load(dll));
-        var plugins = PluginLoader.Implementing<IAvamuxPlugin>(types);
-        if (plugins.Count == 0 && PluginLoader.Implementing<IWatchProvider>(types).Count == 0)
-            throw new InvalidOperationException($"{Path.GetFileName(dll)} has no class that implements Avamux.Plugins.IAvamuxPlugin or IWatchProvider. (Page plugins are added under Settings → Custom pages.)");
-        var id = plugins.Count > 0 ? ((IAvamuxPlugin)Activator.CreateInstance(plugins[0])!).Id : Path.GetFileNameWithoutExtension(dll);
+        // Look inside before copying anything: a DLL without plugins is refused. A folder whose plugin.json names the
+        // plugin is taken at its word, so a plugin that starts off is not loaded by installing it either.
+        string id;
+        var described = Directory.Exists(full) ? Manifest(full) : null;
+        var hasPlugin = described is not null;
+        if (described is not null) id = described.Id;
+        else
+        {
+            var types = PluginLoader.Types(PluginLoader.Load(dll));
+            var plugins = PluginLoader.Implementing<IAvamuxPlugin>(types);
+            if (plugins.Count == 0 && PluginLoader.Implementing<IWatchProvider>(types).Count == 0)
+                throw new InvalidOperationException($"{Path.GetFileName(dll)} has no class that implements Avamux.Plugins.IAvamuxPlugin or IWatchProvider. (Page plugins are added under Settings → Custom pages.)");
+            hasPlugin = plugins.Count > 0;
+            id = hasPlugin ? ((IAvamuxPlugin)Activator.CreateInstance(plugins[0])!).Id : Path.GetFileNameWithoutExtension(dll);
+        }
         var folderName = string.Concat(id.Split(Path.GetInvalidFileNameChars())).Replace(':', '-');
         var target = Path.Combine(_app.Paths.PluginsDir, folderName);
-        if (Entries.Any(e => e.Source == PluginSource.Folder && (e.Location == target || plugins.Count > 0 && e.Id == id)))
+        if (Entries.Any(e => e.Source == PluginSource.Folder && (e.Location == target || hasPlugin && e.Id == id)))
             throw new InvalidOperationException($"A plugin '{id}' is installed already. Uninstall it first, or reload it after copying the new build over it.");
         Directory.CreateDirectory(target);
         if (Directory.Exists(full)) CopyFolder(full, target);
@@ -398,8 +483,7 @@ public sealed class PluginService
             }
             File.WriteAllText(Path.Combine(target, "plugin.json"), new JsonObject { ["assembly"] = Path.GetFileName(dll) }.ToJsonString());
         }
-        var added = new List<PluginEntry>();
-        foreach (var candidate in Candidates(target)) added.AddRange(LoadDll(candidate, target, quiet: false));
+        var added = LoadFolder(target, quiet: false);
         foreach (var e in added) if (e.Enabled) Activate(e);
         Changed?.Invoke();
         return added;
@@ -442,7 +526,7 @@ public sealed class PluginService
         lock (_gate)
         {
             _entries.RemoveAll(x => x.Location == e.Location);
-            foreach (var s in siblings) _state.Disabled.Remove(s.Id);
+            foreach (var s in siblings) { _state.Disabled.Remove(s.Id); _state.Enabled.Remove(s.Id); }
             Save();
         }
         Log.Info("plugin", $"Uninstalled {e.Name} ({full})");
@@ -512,6 +596,8 @@ public sealed class PluginService
     private sealed class PluginState
     {
         public List<string> Disabled { get; set; } = [];
+        /// <summary>Plugins that start off (see <see cref="PluginEntry.StartsOff"/>) and were switched on.</summary>
+        public List<string> Enabled { get; set; } = [];
     }
 }
 

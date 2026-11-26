@@ -153,6 +153,17 @@ plugins folder.
 Switching one off takes what it added away at once. .NET cannot unload an assembly, so its code stays in memory until
 avamux restarts; the list says so. Which plugins are off is kept in `plugins.json` in the data folder.
 
+A plugin folder can describe its plugin in a `plugin.json`:
+
+```json
+{ "id": "my-plugin", "name": "My plugin", "assembly": "MyPlugin.dll", "description": "What it does.", "enabledByDefault": false }
+```
+
+With `id`, `name` and `assembly` given, the plugin is listed from this file alone, and its DLL is loaded only when it
+is switched on: a plugin that is off is not loaded at all and costs nothing. `"enabledByDefault": false` makes it start
+off until someone switches it on (for a plugin that starts programs or uses a lot, say); avamux then remembers that it
+was switched on. Its `id` must be the `Id` of a plugin in the DLL.
+
 ```sh
 dotnet build samples/menu-plugin
 avamux plugin install samples/menu-plugin/bin/Debug/net10.0/SampleMenuPlugin.dll
