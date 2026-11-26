@@ -227,6 +227,18 @@ public sealed class ChatService : IAsyncDisposable
     }
 
     public void Rename(string id, string title) { var c = Get(id); lock (c) c.Title = title.Trim().Length > 0 ? title.Trim() : c.Title; Touched(c, list: true); }
+    /// <summary>
+    /// Changes the instructions a chat's agent is given. The next message continues the same conversation with them
+    /// (the session is started again, resuming it).
+    /// </summary>
+    public void SetSystemPrompt(string id, string? prompt)
+    {
+        var c = Get(id);
+        lock (c) { if (c.SystemPrompt == prompt) return; c.SystemPrompt = prompt; }
+        lock (_gate) if (_live.TryGetValue(id, out var live)) live.Stale = true;
+        SaveSoon(c.Id);
+    }
+
     public void Pin(string id, bool pinned) { var c = Get(id); lock (c) c.Pinned = pinned; Touched(c, list: true); }
     public void SetDraft(string id, string? draft) { var c = Get(id); lock (c) c.Draft = draft; SaveSoon(c.Id); }
 
