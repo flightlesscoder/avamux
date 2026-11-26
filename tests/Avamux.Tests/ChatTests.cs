@@ -49,6 +49,29 @@ public class ChatTests
     }
 
     [Fact]
+    public async Task What_is_typed_in_a_plugins_chat_goes_to_the_plugin_which_sends_it_its_own_way()
+    {
+        await using var b = new AiTests.Box();
+        var chats = b.App.Ai.Chats;
+        var owned = chats.Create(new AiChatRequest { ProviderId = "claude", Owner = "plugin:test" });
+        var other = chats.Create(new AiChatRequest { ProviderId = "claude" });
+        var seen = new List<string>();
+        chats.SetTypedHandler("plugin:test", (id, text, files) => { seen.Add(text); return chats.SendAsync(id, "[typed] " + text, files); });
+
+        await chats.SendTypedAsync(owned.Id, "hello");
+        Assert.Equal(["hello"], seen);
+        Assert.Equal("[typed] hello", ChatService.Thread(owned)[0].Text);
+
+        await chats.SendTypedAsync(other.Id, "not theirs");
+        Assert.Equal("not theirs", ChatService.Thread(other)[0].Text);
+
+        chats.SetTypedHandler("plugin:test", null); // the plugin stopped: typed messages are sent as they are
+        await chats.SendTypedAsync(owned.Id, "again");
+        Assert.Equal(["hello"], seen);
+        Assert.Equal("again", ChatService.Thread(owned)[2].Text);
+    }
+
+    [Fact]
     public async Task Editing_a_message_branches_and_both_versions_stay()
     {
         await using var b = new AiTests.Box();

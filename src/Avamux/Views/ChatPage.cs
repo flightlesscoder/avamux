@@ -618,7 +618,7 @@ public sealed class ChatPage : UserControl, IPage
         _chips.Children.Clear();
         _input.Text = "";
         _stick = true;
-        var send = Chats.SendAsync(id, text, attachments);
+        var send = Chats.SendTypedAsync(id, text, attachments); // the chat's owner (a plugin) may add to it
         RefreshBusy();
         await RunAsync(() => send);
     }

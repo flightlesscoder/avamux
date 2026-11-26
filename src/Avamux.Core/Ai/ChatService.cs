@@ -347,6 +347,29 @@ public sealed class ChatService : IAsyncDisposable
         return RunAsync(c, last?.Id, text, attachments ?? [], fork: false, forkToken: null);
     }
 
+    /// <summary>A chat owner's handler for what is typed in the chat's view: (chat id, text, attachments) → sent.</summary>
+    public delegate Task TypedHandler(string chatId, string text, IReadOnlyList<AiChatAttachment> attachments);
+
+    private readonly Dictionary<string, TypedHandler> _typed = [];
+
+    /// <summary>
+    /// Whoever owns chats (<see cref="AiChatRequest.Owner"/>, a plugin say) can take what the user types in them, to
+    /// send it the way it sends its own questions (with what it adds to them) instead of as typed. Null lets go.
+    /// </summary>
+    public void SetTypedHandler(string owner, TypedHandler? handler)
+    {
+        lock (_gate) { if (handler is null) _typed.Remove(owner); else _typed[owner] = handler; }
+    }
+
+    /// <summary>A message the user typed in a chat's view: to the chat's owner when it takes them (<see cref="SetTypedHandler"/>), sent as is otherwise.</summary>
+    public Task SendTypedAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments = null)
+    {
+        var c = Get(chatId);
+        TypedHandler? handler = null;
+        if (c.Owner is { } owner) lock (_gate) _typed.TryGetValue(owner, out handler);
+        return handler is not null ? handler(c.Id, text, attachments ?? []) : SendAsync(chatId, text, attachments);
+    }
+
     /// <summary>Sends a new version of a message of the user's: a branch from just before it.</summary>
     public Task EditAndResendAsync(string chatId, string messageId, string text)
     {
