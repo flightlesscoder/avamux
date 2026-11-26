@@ -50,15 +50,22 @@ internal sealed partial class LinuxLaunchers(string folder) : ILaunchers
             {
                 var e = DesktopEntry.Load(file);
                 if (e.Get("Type") is { } t && t != "Application") continue;
-                var spec = new LauncherSpec(e.Get("Name") ?? System.IO.Path.GetFileNameWithoutExtension(file),
-                    e.Get(CommandKey) ?? DesktopEntry.Display(e.Get("Exec") ?? ""), e.Get("Icon") ?? "", e.Get("Comment") ?? "", e.Get("Path") ?? "",
-                    e.GetBool("Terminal", false), string.Join(';', e.GetList("Categories")));
+                var spec = SpecOf(e, file);
                 list.Add(new Launcher(System.IO.Path.GetFileName(file), file, spec, e.Get(MarkKey) is not null, system.Contains(System.IO.Path.GetFileName(file))));
             }
             catch { /* unreadable: leave it out */ }
         }
         return list;
     }
+
+    /// <summary>What a desktop file says, as the launcher form shows it.</summary>
+    public static LauncherSpec SpecOf(DesktopEntry e, string file) => new(
+        e.Get("Name") ?? System.IO.Path.GetFileNameWithoutExtension(file),
+        e.Get(CommandKey) ?? DesktopEntry.Display(e.Get("Exec") ?? ""), e.Get("Icon") ?? "", e.Get("Comment") ?? "", e.Get("Path") ?? "",
+        e.GetBool("Terminal", false), string.Join(';', e.GetList("Categories")));
+
+    /// <summary>The user's own launcher with this desktop file id, if there is one.</summary>
+    public Launcher? Find(string id) => List().FirstOrDefault(l => l.Id == id);
 
     /// <summary>A command line as Exec= arguments: as they are when it is plain words, else through sh.</summary>
     public static string ExecFor(string command)
@@ -84,16 +91,22 @@ internal sealed partial class LinuxLaunchers(string folder) : ILaunchers
             for (var i = 2; File.Exists(file); i++) file = System.IO.Path.Combine(folder, $"avamux-{slug}-{i}.desktop");
         }
         var e = File.Exists(file) ? DesktopEntry.Load(file) : DesktopEntry.NewApplication(spec.Name.Trim());
+        // What was not changed in the form is left as the file has it: an app's Exec keeps its %U, its names their translations.
+        var was = File.Exists(file) ? SpecOf(e, file) : null;
         e.Set("Type", "Application");
-        e.Set("Name", spec.Name.Trim());
-        e.Set("Exec", ExecFor(spec.Command));
-        e.Set(CommandKey, spec.Command.Trim());
-        e.Set("Icon", spec.Icon.Trim().Length > 0 ? spec.Icon.Trim() : null);
-        e.Set("Comment", spec.Comment.Trim().Length > 0 ? spec.Comment.Trim() : null);
-        e.Set("Path", spec.Cwd.Trim().Length > 0 ? spec.Cwd.Trim() : null);
-        e.Set("Terminal", spec.Terminal ? "true" : "false");
+        if (spec.Name.Trim() != was?.Name) e.SetUntranslated("Name", spec.Name.Trim());
+        if (spec.Command.Trim() != was?.Command.Trim())
+        {
+            e.Set("Exec", ExecFor(spec.Command));
+            e.Set(CommandKey, spec.Command.Trim());
+            e.Set("TryExec", null); // it named the old program
+        }
+        if (spec.Icon.Trim() != was?.Icon) e.Set("Icon", spec.Icon.Trim().Length > 0 ? spec.Icon.Trim() : null);
+        if (spec.Comment.Trim() != was?.Comment) e.SetUntranslated("Comment", spec.Comment.Trim().Length > 0 ? spec.Comment.Trim() : null);
+        if (spec.Cwd.Trim() != was?.Cwd) e.Set("Path", spec.Cwd.Trim().Length > 0 ? spec.Cwd.Trim() : null);
+        if (spec.Terminal != was?.Terminal) e.Set("Terminal", spec.Terminal ? "true" : "false");
         var categories = spec.Categories.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        e.Set("Categories", categories.Length > 0 ? string.Join(';', categories) + ";" : null);
+        if (string.Join(';', categories) != was?.Categories) e.Set("Categories", categories.Length > 0 ? string.Join(';', categories) + ";" : null);
         if (existing is null) e.Set(MarkKey, "true");
         e.Save(file);
         Refresh();

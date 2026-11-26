@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.2" />
+    <!-- Draws the SVG icons of icon themes. 4.9.x is built on the SkiaSharp and HarfBuzzSharp that Avalonia 12 uses. -->
+    <PackageReference Include="Svg.Skia" Version="4.9.1" />
     <ProjectReference Include="..\Avamux.Plugin.Abstractions\Avamux.Plugin.Abstractions.csproj" />
     <Compile Include="..\Avamux.Plugins.Shared\*.cs" LinkBase="Shared" />
     <InternalsVisibleTo Include="Avamux.Tests" />

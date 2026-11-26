@@ -60,7 +60,7 @@ internal sealed class DockPage : UserControl, IPageVisibility
     private bool Dirty => Signature(_work) != Signature(_read);
 
     private static string Signature(IEnumerable<DockArea> areas) => string.Join("\n", areas.Select(a =>
-        a.Id + ":" + string.Join("|", a.Items.Select(i => $"{i.Kind}>{i.Target}")) +
+        a.Id + ":" + string.Join("|", a.Items.Select(i => $"{i.Kind}>{i.Target}>{i.Label}>{string.Join(",", i.Options.OrderBy(o => o.Key).Select(o => $"{o.Key}={o.Value}"))}")) +
         (a.Settings is { } s ? $"#{s.Position}#{s.Size}#{s.AutoHide}" : "")));
 
     private void UpdateButtons()
@@ -160,19 +160,214 @@ internal sealed class DockPage : UserControl, IPageVisibility
         };
         var text = _look.Column(1, _look.Row(8, _look.Text(spacer ? "Space" : item.Label, 13.5, bold: !spacer, wrap: false), _look.Chip(kind.Item1, kind.Item2)));
         if (!spacer) text.Children.Add(_look.Text(item.Target, 11.5, "dim", wrap: false, mono: true));
+        text.VerticalAlignment = VerticalAlignment.Center;
         var up = _look.Icon(PathIcons.ArrowUp, "Earlier", () => Change(() => { (area.Items[index - 1], area.Items[index]) = (area.Items[index], area.Items[index - 1]); }));
         if (index == 0) { up.IsHitTestVisible = false; up.Opacity = 0.3; }
         var down = _look.Icon(PathIcons.ArrowDown, "Later", () => Change(() => { (area.Items[index + 1], area.Items[index]) = (area.Items[index], area.Items[index + 1]); }));
         if (index == area.Items.Count - 1) { down.IsHitTestVisible = false; down.Opacity = 0.3; }
-        var buttons = _look.Row(0, up, down, _look.Icon(PathIcons.Delete, "Unpin", () => Change(() => area.Items.RemoveAt(index))));
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*,Auto") };
-        grid.Children.Add(_look.Text((index + 1).ToString(), 12, "faint"));
-        Grid.SetColumn(text, 1); grid.Children.Add(text);
-        Grid.SetColumn(buttons, 2); grid.Children.Add(buttons);
+        var buttons = _look.Row(0);
+        if (CanEdit(item)) buttons.Children.Add(_look.Icon(PathIcons.Pencil, EditTip(item), () => _ = EditItemAsync(area, index), "Edit…"));
+        if (item.Kind == DockItemKind.App) buttons.Children.Add(_look.Icon(PathIcons.Swap, "Pin a different app in its place", () => _ = ReplaceAppAsync(area, index)));
+        buttons.Children.Add(up);
+        buttons.Children.Add(down);
+        buttons.Children.Add(_look.Icon(PathIcons.Delete, "Unpin", () => Change(() => area.Items.RemoveAt(index))));
+        buttons.VerticalAlignment = VerticalAlignment.Center;
+        var number = _look.Text((index + 1).ToString(), 12, "faint");
+        number.VerticalAlignment = VerticalAlignment.Center;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("26,44,*,Auto") };
+        grid.Children.Add(number);
+        if (!spacer)
+        {
+            var icon = ItemIcon(item, _apps, 32);
+            Grid.SetColumn(icon, 1); grid.Children.Add(icon);
+        }
+        Grid.SetColumn(text, 2); grid.Children.Add(text);
+        Grid.SetColumn(buttons, 3); grid.Children.Add(buttons);
         return _look.Box(grid);
     }
 
-    private async Task<AppInfo?> ChooseAppAsync(string title)
+    // ---- pictures ----
+
+    /// <summary>Pixels for an icon shown at a size: twice it, for screens that scale.</summary>
+    private static int IconPx(double size) => (int)Math.Ceiling(size * 2);
+
+    /// <summary>An icon that fills in once its picture is loaded (in the background; nothing shows when there is none).</summary>
+    private static Image IconImage(Func<Task<Avalonia.Media.Imaging.Bitmap?>> picture, double size)
+    {
+        var image = new Image { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (await picture() is { } bitmap) Dispatcher.UIThread.Post(() => image.Source = bitmap);
+            }
+            catch { /* no picture */ }
+        });
+        return image;
+    }
+
+    private static Image ItemIcon(DockItem item, IReadOnlyList<AppInfo>? apps, double size) =>
+        IconImage(() => AppIcons.PictureForAsync(item, apps, IconPx(size)), size);
+
+    private static Image AppIcon(AppInfo app, double size) =>
+        ItemIcon(new DockItem { Kind = DockItemKind.App, Target = OperatingSystem.IsMacOS() ? app.Path : app.Id }, [app], size);
+
+    private static Image LauncherIcon(Launcher l, double size) => ItemIcon(new DockItem { Kind = DockItemKind.App, Target = l.Path }, null, size);
+
+    // ---- editing a pinned item ----
+
+    private bool CanEdit(DockItem item) => item.Kind switch
+    {
+        // On macOS only the launchers avamux made are its to change; other apps can be replaced.
+        DockItemKind.App => OperatingSystem.IsMacOS()
+            ? item.Target.StartsWith(_service.Launchers.Folder + "/", StringComparison.Ordinal)
+            : !item.Target.StartsWith("preferred://", StringComparison.Ordinal),
+        DockItemKind.Folder or DockItemKind.File or DockItemKind.Url => true,
+        _ => false,
+    };
+
+    private static string EditTip(DockItem item) => item.Kind switch
+    {
+        DockItemKind.App => OperatingSystem.IsMacOS() ? "Edit it (its launcher, for one avamux made)" : "Edit its launcher: name, command, icon (saved as your own copy)",
+        DockItemKind.Url => "Change the address",
+        _ => OperatingSystem.IsMacOS() ? "Change what it points at, its name and how it shows" : "Change what it points at",
+    };
+
+    private async Task EditItemAsync(DockArea area, int index)
+    {
+        var item = area.Items[index];
+        if (item.Kind == DockItemKind.App) { await EditAppAsync(item); return; }
+        await EditPlaceAsync(area, index);
+    }
+
+    /// <summary>
+    /// A pinned app's launcher, in the launcher form. On Linux an app's own launcher is copied to the user's folder the
+    /// first time it is saved (the copy replaces it for them, and keeps its desktop file id, so the pin still points at it).
+    /// </summary>
+    private async Task EditAppAsync(DockItem item)
+    {
+        _apps ??= await Task.Run(() => _service.Require().AppsAsync());
+        var (own, app) = _service.LauncherOf(item, _apps);
+        if (OperatingSystem.IsMacOS())
+        {
+            if (own is null)
+            {
+                await _look.Context.ConfirmAsync("Edit an app", $"{item.Label} is an app of its own, which avamux does not change on macOS. Use ⇄ to pin a different app in its place, " +
+                    "or make a launcher under Launchers for a command of your own.", "OK");
+                return;
+            }
+            await EditLauncherAsync(own, item.Label);
+            return;
+        }
+        if (own is not null) { await EditLauncherAsync(own, item.Label); return; }
+        if (app is null)
+        {
+            await _look.Context.ConfirmAsync("Edit an app", $"The launcher of {item.Label} ({item.Target}) was not found, so there is nothing to edit. Use ⇄ to pin a different app in its place.", "OK");
+            return;
+        }
+        LauncherSpec spec;
+        try { spec = LinuxLaunchers.SpecOf(DesktopEntry.Load(app.Path), app.Path); }
+        catch (Exception ex) { _look.Context.Toast("Could not read its launcher", ex.Message); return; }
+        await EditLauncherAsync(null, item.Label, spec, () => _service.Launchers.Customize(app),
+            $"Saving keeps your changes in your own copy of its launcher ({Path.Combine(_service.Launchers.Folder, app.Id)}), which then replaces the app's for you. " +
+            "Removing it under Launchers brings the app's own back.");
+    }
+
+    private async Task ReplaceAppAsync(DockArea area, int index)
+    {
+        var old = area.Items[index];
+        if (await ChooseAppAsync($"Pin instead of {old.Label}", "Replace") is { } app)
+        {
+            Change(() => area.Items[index] = _service.Require().ItemFor(app));
+            _status.Text = $"{old.Label} is replaced by {app.Name}: Apply puts it on the dock.";
+        }
+    }
+
+    /// <summary>A folder, file or address: what it points at, and on macOS its name and how a folder shows.</summary>
+    private async Task EditPlaceAsync(DockArea area, int index)
+    {
+        var item = area.Items[index];
+        var mac = OperatingSystem.IsMacOS();
+        var url = item.Kind == DockItemKind.Url;
+        var target = _look.Box(item.Target, url ? "https://example.com" : "/path/to/it", mono: true);
+        var label = _look.Box(item.Label, "Its name in the Dock");
+        var body = _look.Column(14);
+        var targetRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { target } };
+        if (!url)
+        {
+            var browse = _look.Button("Browse…", () => _ = BrowseAsync(), flat: true);
+            browse.Margin = new Thickness(6, 0, 0, 0);
+            Grid.SetColumn(browse, 1);
+            targetRow.Children.Add(browse);
+            async Task BrowseAsync()
+            {
+                if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
+                var path = item.Kind == DockItemKind.Folder
+                    ? (await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Pick a folder" })).FirstOrDefault()?.TryGetLocalPath()
+                    : (await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Pick a file" })).FirstOrDefault()?.TryGetLocalPath();
+                if (path is null) return;
+                target.Text = path.TrimEnd('/');
+                if (mac && (label.Text ?? "") == item.Label) label.Text = Path.GetFileNameWithoutExtension(path.TrimEnd('/'));
+            }
+        }
+        body.Children.Add(_look.Field(url ? "Address" : item.Kind == DockItemKind.Folder ? "Folder" : "File", targetRow));
+        if (mac || url) body.Children.Add(_look.Field("Name", label, mac ? null : "Plasma shows the address itself; the name is kept for macOS."));
+        if (!mac && url) label.IsEnabled = false;
+        var options = new Dictionary<string, ComboBox>();
+        if (mac && item.Kind == DockItemKind.Folder)
+        {
+            void Option(string key, string title, string[] choices, long first, long current)
+            {
+                var combo = new ComboBox { MinWidth = 200 };
+                foreach (var c in choices) combo.Items.Add(c);
+                combo.SelectedIndex = (int)Math.Clamp(current - first, 0, choices.Length - 1);
+                combo.Tag = first;
+                options[key] = combo;
+                body.Children.Add(_look.Field(title, combo));
+            }
+            Option("displayas", "Display as", ["Stack", "Folder"], 0, item.Options.GetValueOrDefault("displayas", 0));
+            Option("showas", "View content as", ["Automatic", "Fan", "Grid", "List"], 0, item.Options.GetValueOrDefault("showas", 0));
+            Option("arrangement", "Sort by", ["Name", "Date Added", "Date Modified", "Date Created", "Kind"], 1, item.Options.GetValueOrDefault("arrangement", 1));
+        }
+        await _look.FormAsync($"Edit {item.Label}", body, () =>
+        {
+            var t = (target.Text ?? "").Trim();
+            if (url)
+            {
+                if (!Uri.TryCreate(t, UriKind.Absolute, out _)) return Task.FromResult<string?>("Give a whole address, with https:// or the like.");
+            }
+            else
+            {
+                t = t.Length > 1 ? t.TrimEnd('/') : t;
+                if (t.StartsWith('~')) t = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + t[1..];
+                if (item.Kind == DockItemKind.Folder ? !Directory.Exists(t) : !File.Exists(t) && !Directory.Exists(t))
+                    return Task.FromResult<string?>($"{t} is not there.");
+            }
+            var name = (label.Text ?? "").Trim();
+            Change(() =>
+            {
+                DockItem edited;
+                if (url) { edited = item.Clone(); edited.Target = t; if (name.Length > 0) edited.Label = name; }
+                else if (mac && (item.Kind == DockItemKind.Folder) == Directory.Exists(t))
+                {
+                    // Kept as the same tile (the Dock's own keys stay), pointing elsewhere.
+                    edited = item.Clone();
+                    edited.Target = t;
+                    edited.Label = name.Length > 0 ? name : Path.GetFileNameWithoutExtension(t);
+                }
+                else
+                {
+                    edited = _service.Require().ItemForPath(t);
+                    if (mac && name.Length > 0) edited.Label = name;
+                }
+                foreach (var (key, combo) in options) edited.Options[key] = combo.SelectedIndex + (long)combo.Tag!;
+                area.Items[index] = edited;
+            });
+            return Task.FromResult<string?>(null);
+        }, "Change", height: mac && item.Kind == DockItemKind.Folder ? 520 : 340);
+    }
+
+    private async Task<AppInfo?> ChooseAppAsync(string title, string action = "Pin")
     {
         _apps ??= await Task.Run(() => _service.Require().AppsAsync());
         var search = _look.Box("", "Search apps…");
@@ -181,7 +376,12 @@ internal sealed class DockPage : UserControl, IPageVisibility
         {
             var q = (search.Text ?? "").Trim();
             list.ItemsSource = _apps!.Where(a => q.Length == 0 || a.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || a.Id.Contains(q, StringComparison.OrdinalIgnoreCase))
-                .Select(a => new ListBoxItem { Tag = a, Content = _look.Column(0, _look.Text(a.Name, 13, wrap: false), _look.Text(a.Id, 11, "dim", wrap: false, mono: true)) }).ToList();
+                .Select(a => new ListBoxItem
+                {
+                    Tag = a,
+                    Content = _look.Row(10, AppIcon(a, 28),
+                        _look.Column(0, _look.Text(a.Name, 13, wrap: false), _look.Text(OperatingSystem.IsMacOS() ? a.Path : a.Id, 11, "dim", wrap: false, mono: true))),
+                }).ToList();
         }
         search.TextChanged += (_, _) => Fill();
         Fill();
@@ -190,7 +390,7 @@ internal sealed class DockPage : UserControl, IPageVisibility
         {
             chosen = (list.SelectedItem as ListBoxItem)?.Tag as AppInfo;
             return Task.FromResult(chosen is null ? "Pick an app." : null);
-        }, "Pin", width: 520, height: 540);
+        }, action, width: 520, height: 540);
         Dispatcher.UIThread.Post(() => search.Focus());
         return ok ? chosen : null;
     }
@@ -251,6 +451,8 @@ internal sealed class DockPage : UserControl, IPageVisibility
             if (l.OverridesSystem) title.Children.Add(_look.Chip("replaces an app's", "warn"));
             var text = _look.Column(1, title, _look.Text(l.Spec.Command, 11.5, "dim", wrap: false, mono: true));
             ToolTip.SetTip(text, l.Path);
+            var launcherIcon = LauncherIcon(l, 28);
+            launcherIcon.Margin = new Thickness(0, 0, 10, 0);
             var buttons = _look.Row(0);
             if (_service.Backend is not null && _work.FirstOrDefault(a => a.AllowsApps) is { } area)
                 buttons.Children.Add(_look.Icon(PathIcons.Plus, $"Pin it to {area.Title} (then Apply)", () =>
@@ -261,8 +463,10 @@ internal sealed class DockPage : UserControl, IPageVisibility
             buttons.Children.Add(_look.Icon(PathIcons.Pencil, "Edit", () => _ = EditLauncherAsync(l)));
             buttons.Children.Add(_look.Icon(PathIcons.Folder, "Show the file", () => Proc.Reveal(l.Path)));
             buttons.Children.Add(_look.Icon(PathIcons.Delete, l.OverridesSystem ? "Remove your copy (the app's own launcher comes back)" : "Remove", () => _ = RemoveLauncherAsync(l)));
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { text } };
-            Grid.SetColumn(buttons, 1);
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Children = { launcherIcon } };
+            Grid.SetColumn(text, 1);
+            grid.Children.Add(text);
+            Grid.SetColumn(buttons, 2);
             grid.Children.Add(buttons);
             _launchers.Children.Add(_look.Box(grid));
         }
@@ -270,7 +474,7 @@ internal sealed class DockPage : UserControl, IPageVisibility
 
     private async Task CustomizeAsync()
     {
-        if (await ChooseAppAsync("Customize an app's launcher") is not { } app) return;
+        if (await ChooseAppAsync("Customize an app's launcher", "Customize") is not { } app) return;
         Launcher? copy = null;
         _look.Try("Could not copy it", () => copy = _service.Launchers.Customize(app));
         if (copy is not null) { BuildLaunchers(); await EditLauncherAsync(copy); }
@@ -283,9 +487,13 @@ internal sealed class DockPage : UserControl, IPageVisibility
         BuildLaunchers();
     }
 
-    private async Task EditLauncherAsync(Launcher? existing)
+    /// <param name="pinnedAs">The pinned item's name, when edited from the Pinned tab (its label follows the new name).</param>
+    /// <param name="spec">What to fill the form with when there is no launcher of the user's yet.</param>
+    /// <param name="make">Makes the user's launcher on saving (a copy of an app's), to save the form into.</param>
+    /// <param name="note">A line at the top of the form.</param>
+    private async Task EditLauncherAsync(Launcher? existing, string? pinnedAs = null, LauncherSpec? spec = null, Func<Launcher>? make = null, string? note = null)
     {
-        var s = existing?.Spec ?? new LauncherSpec("", "");
+        var s = existing?.Spec ?? spec ?? new LauncherSpec("", "");
         var name = _look.Box(s.Name, "Notes");
         var command = _look.Box(s.Command, "code ~/notes     firefox --new-window https://example.com", mono: true);
         var icon = _look.Box(s.Icon, OperatingSystem.IsMacOS() ? "/path/to/icon.icns" : "An icon name (utilities-terminal) or a picture file");
@@ -294,21 +502,85 @@ internal sealed class DockPage : UserControl, IPageVisibility
         var terminal = new CheckBox { Content = "Run it in a terminal", IsChecked = s.Terminal, IsVisible = !OperatingSystem.IsMacOS() };
         var categories = _look.Box(s.Categories, "Utility;Development");
         categories.IsVisible = !OperatingSystem.IsMacOS();
-        var body = _look.Column(14,
-            _look.Field("Name", name),
-            _look.Field("Command", command, "Plain words run as they are; anything with quotes, pipes or variables runs through sh."),
-            _look.Field("Icon", icon),
-            _look.Field("Comment", comment),
-            _look.Field("Start in", cwd),
-            terminal,
-            _look.Field("Categories", categories, "Where menus file it, separated by ;"));
-        await _look.FormAsync(existing is null ? "New launcher" : $"Edit {existing.Spec.Name}", body, () =>
+        // The icon as it will look, following what is typed.
+        var preview = new Image { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center };
+        var previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        var previewRun = 0;
+        void ShowPreview()
         {
-            _service.Launchers.Save(new LauncherSpec(name.Text ?? "", command.Text ?? "", icon.Text ?? "", comment.Text ?? "", cwd.Text ?? "", terminal.IsChecked == true, categories.Text ?? ""), existing);
-            _apps = null; // a new launcher is a new app to pick
-            Dispatcher.UIThread.Post(BuildLaunchers);
+            previewTimer.Stop();
+            var text = (icon.Text ?? "").Trim();
+            var run = ++previewRun;
+            _ = Task.Run(async () =>
+            {
+                var file = OperatingSystem.IsMacOS() ? (File.Exists(text) ? text : null) : await AppIcons.FileForNameAsync(text, IconPx(40));
+                var bitmap = await AppIcons.LoadAsync(file, IconPx(40));
+                Dispatcher.UIThread.Post(() => { if (run == previewRun) preview.Source = bitmap; });
+            });
+        }
+        previewTimer.Tick += (_, _) => ShowPreview();
+        icon.TextChanged += (_, _) => { previewTimer.Stop(); previewTimer.Start(); };
+        ShowPreview();
+        var pickIcon = _look.Button("Picture…", () => _ = PickIconAsync(), flat: true, tip: "Use a picture file");
+        async Task PickIconAsync()
+        {
+            if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
+            var picked = (await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Pick an icon",
+                FileTypeFilter = [new FilePickerFileType("Pictures") { Patterns = OperatingSystem.IsMacOS() ? ["*.icns"] : ["*.svg", "*.svgz", "*.png", "*.jpg", "*.xpm"] }],
+            })).FirstOrDefault()?.TryGetLocalPath();
+            if (picked is not null) icon.Text = picked;
+        }
+        var iconRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Children = { preview } };
+        icon.Margin = new Thickness(10, 0, 6, 0);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(icon, 1); iconRow.Children.Add(icon);
+        Grid.SetColumn(pickIcon, 2); iconRow.Children.Add(pickIcon);
+        var body = _look.Column(14);
+        if (note is not null) body.Children.Add(_look.Text(note, 12, "dim"));
+        foreach (var c in new Control[]
+                 {
+                     _look.Field("Name", name),
+                     _look.Field("Command", command, "Plain words run as they are; anything with quotes, pipes or variables runs through sh."),
+                     _look.Field("Icon", iconRow, OperatingSystem.IsMacOS() ? null : "An icon name from your icon theme, or a picture file."),
+                     _look.Field("Comment", comment),
+                     _look.Field("Start in", cwd),
+                     terminal,
+                     _look.Field("Categories", categories, "Where menus file it, separated by ;"),
+                 })
+            body.Children.Add(c);
+        var editing = existing is not null || make is not null;
+        await _look.FormAsync(editing ? $"Edit {pinnedAs ?? s.Name}" : "New launcher", body, () =>
+        {
+            var newSpec = new LauncherSpec(name.Text ?? "", command.Text ?? "", icon.Text ?? "", comment.Text ?? "", cwd.Text ?? "", terminal.IsChecked == true, categories.Text ?? "");
+            if (newSpec.Name.Trim().Length == 0) return Task.FromResult<string?>("Give it a name.");
+            if (newSpec.Command.Trim().Length == 0) return Task.FromResult<string?>("Give a command to run.");
+            var target = existing ?? make?.Invoke();
+            var saved = _service.Launchers.Save(newSpec, target);
+            _apps = null; // a new or renamed launcher is a new app to pick
+            Dispatcher.UIThread.Post(() =>
+            {
+                BuildLaunchers();
+                if (pinnedAs is not null) Renamed(saved);
+            });
             return Task.FromResult<string?>(null);
-        }, existing is null ? "Make" : "Save", height: 640);
+        }, editing ? "Save" : "Make", height: note is null ? 660 : 700);
+        previewTimer.Stop();
+    }
+
+    /// <summary>
+    /// After a pinned app's launcher was saved: its rows show the new name and icon. (The name is the launcher's, not
+    /// the dock's, so it changes on both sides: nothing to apply.)
+    /// </summary>
+    private void Renamed(Launcher saved)
+    {
+        foreach (var item in _read.Concat(_work).SelectMany(a => a.Items))
+            if (item.Kind == DockItemKind.App && (item.Target == saved.Id || item.Target == saved.Path || item.Target.TrimEnd('/') == saved.Path.TrimEnd('/')))
+                item.Label = OperatingSystem.IsMacOS() ? item.Label : saved.Spec.Name;
+        AppIcons.Forget();
+        BuildAreas();
+        _status.Text = $"Saved {saved.Spec.Name}'s launcher. The dock shows the change once the desktop has read it again.";
     }
 
     // ---- backups ----

@@ -20,6 +20,26 @@ internal sealed class DockService(IDockBackend? backend, DockBackups backups, IL
         await b.WriteAsync(areas);
     }
 
+    /// <summary>
+    /// The launcher behind a pinned app: the user's own (Linux: the same desktop file id in their folder; macOS: an app
+    /// avamux made), else the installed app's, which is copied to the user's folder when it is first saved.
+    /// </summary>
+    public (Launcher? Own, AppInfo? App) LauncherOf(DockItem item, IReadOnlyList<AppInfo> apps)
+    {
+        if (item.Kind != DockItemKind.App || item.Target.StartsWith("preferred://", StringComparison.Ordinal)) return (null, null);
+        var own = OperatingSystem.IsMacOS()
+            ? launchers.List().FirstOrDefault(l => l.Path.TrimEnd('/') == item.Target.TrimEnd('/'))
+            : launchers.List().FirstOrDefault(l => l.Id == item.Target || l.Path == item.Target);
+        if (own is not null || OperatingSystem.IsMacOS()) return (own, null);
+        if (item.Target.StartsWith('/') && item.Target.EndsWith(".desktop", StringComparison.Ordinal) && File.Exists(item.Target))
+            return (null, new AppInfo(Path.GetFileName(item.Target), item.Label, item.Target));
+        return (null, apps.FirstOrDefault(a => a.Id == item.Target));
+    }
+
+    /// <summary>Saves a pinned app's launcher (copying the installed app's first, if it is not the user's yet).</summary>
+    public Launcher SaveLauncher(Launcher? own, AppInfo? app, LauncherSpec spec) =>
+        launchers.Save(spec, own ?? (app is not null ? launchers.Customize(app) : throw new InvalidOperationException("There is no launcher to change.")));
+
     public static DockArea Area(IReadOnlyList<DockArea> areas, string? id)
     {
         if (areas.Count == 0) throw new InvalidOperationException("No dock or task manager was found to pin to.");
@@ -102,7 +122,13 @@ public sealed class DockPlugin : IAvamuxPlugin
             Run = async _ =>
             {
                 var b = S.Require();
-                return new JsonObject { ["desktop"] = b.Name, ["areas"] = new JsonArray((await b.ReadAsync()).Select(a => (JsonNode)Json(a)).ToArray()) };
+                var areas = await b.ReadAsync();
+                var json = new JsonObject { ["desktop"] = b.Name, ["areas"] = new JsonArray(areas.Select(a => (JsonNode)Json(a)).ToArray()) };
+                // Each item's icon file, for scripts that show them.
+                for (var i = 0; i < areas.Count; i++)
+                    for (var j = 0; j < areas[i].Items.Count; j++)
+                        json["areas"]![i]!["items"]![j]!["icon"] = await AppIcons.FileForAsync(areas[i].Items[j], null, 64);
+                return json;
             },
         };
         yield return new PluginCommand
@@ -185,6 +211,59 @@ public sealed class DockPlugin : IAvamuxPlugin
                 if (a.Int("size") is { } size) s.Size = Math.Clamp(size, backend.SizeRange.Min, backend.SizeRange.Max);
                 if (a.Str("autohide") is { } hide) s.AutoHide = hide.ToLowerInvariant() is "on" or "true" or "yes" or "1";
             }),
+        };
+        yield return new PluginCommand
+        {
+            Name = "dock edit",
+            Help = "Change something pinned. An app: its launcher's name, command, icon or comment (Linux; saved as your own copy, so the dock follows at once). " +
+                   "A folder, file or address: what it points at (--target), and its --name on macOS.",
+            Params =
+            [
+                PluginCommandParam.Arg("item", "Its name, target or position.", true), AreaParam,
+                PluginCommandParam.Option("name", "A new name."), PluginCommandParam.Option("command", "An app's new command line."),
+                PluginCommandParam.Option("icon", "An app's new icon: a name from the icon theme or a picture file."), PluginCommandParam.Option("comment", "An app's new comment."),
+                PluginCommandParam.Option("target", "A folder's, file's or address's new target."), Yes,
+            ],
+            Run = async a =>
+            {
+                var backend = S.Require();
+                var areas = await backend.ReadAsync();
+                var area = DockService.Area(areas, a.Str("area"));
+                var index = DockService.IndexOf(area, a.Require("item"));
+                var item = area.Items[index];
+                if (item.Kind == DockItemKind.App)
+                {
+                    if (a.Str("target") is not null) throw new ArgumentException("An app's target is the app: unpin it and pin another instead.");
+                    var (own, app) = S.LauncherOf(item, await backend.AppsAsync());
+                    if (own is null && app is null) throw new InvalidOperationException($"{item.Label} has no launcher avamux can change" + (OperatingSystem.IsMacOS() ? " (on macOS, only launchers made here)." : "."));
+                    var was = own?.Spec ?? LinuxLaunchers.SpecOf(DesktopEntry.Load(app!.Path), app.Path);
+                    var spec = was with
+                    {
+                        Name = a.Str("name") ?? was.Name, Command = a.Str("command") ?? was.Command, Icon = a.Str("icon") ?? was.Icon, Comment = a.Str("comment") ?? was.Comment,
+                    };
+                    var saved = S.SaveLauncher(own, app, spec);
+                    return new JsonObject { ["launcher"] = saved.Path, ["name"] = saved.Spec.Name, ["command"] = saved.Spec.Command, ["icon"] = saved.Spec.Icon };
+                }
+                if (item.Kind is DockItemKind.Spacer or DockItemKind.SmallSpacer) throw new InvalidOperationException("A space has nothing to change.");
+                Confirm(backend, a);
+                var edited = item.Clone();
+                if (a.Str("target") is { } t)
+                {
+                    if (item.Kind == DockItemKind.Url) edited.Target = t;
+                    else
+                    {
+                        var path = t.StartsWith('~') ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), t.TrimStart('~', '/')) : t;
+                        if (!File.Exists(path) && !Directory.Exists(path)) throw new FileNotFoundException($"{path} is not there.");
+                        edited = OperatingSystem.IsMacOS() && (item.Kind == DockItemKind.Folder) == Directory.Exists(path) ? edited : backend.ItemForPath(path);
+                        edited.Target = path.TrimEnd('/');
+                        edited.Label = Path.GetFileNameWithoutExtension(edited.Target);
+                    }
+                }
+                if (a.Str("name") is { } n) edited.Label = n;
+                area.Items[index] = edited;
+                await S.ApplyAsync(areas, "before editing " + item.Label);
+                return Json(DockService.Area(await backend.ReadAsync(), area.Id));
+            },
         };
         yield return new PluginCommand
         {

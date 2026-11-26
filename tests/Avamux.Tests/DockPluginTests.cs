@@ -294,4 +294,128 @@ public sealed class DockPluginTests : IDisposable
         launchers.Remove(read);
         Assert.Empty(launchers.List());
     }
+
+    [Fact]
+    public void A_pinned_apps_launcher_is_edited_as_the_users_own_copy_keeping_what_was_not_changed()
+    {
+        var folder = Path.Combine(_box.Root, "applications");
+        var launchers = new LinuxLaunchers(folder) { SystemIds = () => ["firefox.desktop"] };
+        var service = new DockService(null, new DockBackups(Path.Combine(_box.Root, "backups")), launchers);
+        var system = Path.Combine(_box.Root, "system", "firefox.desktop");
+        Directory.CreateDirectory(Path.GetDirectoryName(system)!);
+        File.WriteAllText(system, "[Desktop Entry]\nType=Application\nName=Firefox\nName[de]=Feuerfuchs\nComment=Browse\nExec=firefox %u\nTryExec=firefox\nIcon=firefox\nMimeType=text/html;\n");
+        var app = new AppInfo("firefox.desktop", "Firefox", system, "firefox");
+        var pinned = new DockItem { Kind = DockItemKind.App, Target = "firefox.desktop", Label = "Firefox" };
+
+        var (own, found) = service.LauncherOf(pinned, [app]);
+        Assert.Null(own);
+        Assert.Equal(system, found!.Path);
+        var spec = LinuxLaunchers.SpecOf(DesktopEntry.Load(system), system);
+        Assert.Equal("firefox", spec.Command);                               // shown without its %u
+        Assert.Equal("/usr/bin/flatpak run --file-forwarding org.mozilla.firefox", DesktopEntry.Display("/usr/bin/flatpak run --file-forwarding org.mozilla.firefox @@u %u @@"));
+
+        // A new name and icon: the copy keeps the same id (so the pin follows), its Exec with %u, its MimeType.
+        var saved = service.SaveLauncher(own, found, spec with { Name = "Web", Icon = "/pics/web.svg" });
+        Assert.Equal("firefox.desktop", saved.Id);
+        Assert.Equal(Path.Combine(folder, "firefox.desktop"), saved.Path);
+        var text = File.ReadAllText(saved.Path);
+        Assert.Contains("Exec=firefox %u", text);
+        Assert.Contains("TryExec=firefox", text);
+        Assert.Contains("MimeType=text/html;", text);
+        Assert.Contains("Name=Web", text);
+        Assert.DoesNotContain("Feuerfuchs", text);                           // a new name in every language
+        Assert.Contains("Icon=/pics/web.svg", text);
+        Assert.Contains("Comment=Browse", text);
+        Assert.DoesNotContain("Terminal=", text);                            // not touched, so not written
+
+        // From now on it is the user's own; a new command replaces Exec (and TryExec, which named the old program).
+        (own, found) = service.LauncherOf(pinned, [app]);
+        Assert.Equal(saved.Path, own!.Path);
+        service.SaveLauncher(own, found, own.Spec with { Command = "firefox --private-window" });
+        text = File.ReadAllText(saved.Path);
+        Assert.Contains("Exec=firefox --private-window", text);
+        Assert.DoesNotContain("TryExec", text);
+        Assert.Equal("firefox --private-window", launchers.Find("firefox.desktop")!.Spec.Command);
+    }
+
+    [Fact]
+    public void An_edited_mac_tile_keeps_the_docks_own_keys_and_drops_what_pointed_at_the_old_target()
+    {
+        var areas = MacDock.Parse(DockPlist);
+        var mail = areas[0].Items[0];
+        var downloads = areas[1].Items[0];
+        Assert.Empty(downloads.Options);
+
+        // Unchanged: written back exactly as read.
+        Assert.Equal(mail.Raw!.ToJsonString(), MacDock.Tile(mail).ToJsonString());
+
+        var edited = downloads.Clone();
+        edited.Target = "/Users/me/Projects";
+        edited.Label = "Projects";
+        edited.Options["showas"] = 2;
+        edited.Options["arrangement"] = 3;
+        var tile = MacDock.Tile(edited);
+        var data = (JsonObject)tile["tile-data"]!;
+        Assert.Equal("directory-tile", tile["tile-type"]!.ToString());
+        Assert.Equal("file:///Users/me/Projects/", data["file-data"]!["_CFURLString"]!.ToString());
+        Assert.Equal("Projects", data["file-label"]!.ToString());
+        Assert.Equal(2, data["showas"]!.GetValue<long>());
+        Assert.Equal(3, data["arrangement"]!.GetValue<long>());
+
+        var moved = mail.Clone();
+        moved.Target = "/Applications/Thunderbird.app";
+        var mailTile = MacDock.Tile(moved);
+        Assert.Equal(1234, mailTile["GUID"]!.GetValue<long>());               // the Dock's own key kept
+        Assert.Null(mailTile["tile-data"]!["book"]);                         // the bookmark of Mail would lead back to Mail
+        Assert.Equal("file:///Applications/Thunderbird.app/", mailTile["tile-data"]!["file-data"]!["_CFURLString"]!.ToString());
+
+        // Read back, a folder's options are there to edit.
+        areas[1].Items[0] = edited;
+        var again = MacDock.Parse(MacDock.Apply(DockPlist, areas));
+        Assert.Equal(2, again[1].Items[0].Options["showas"]);
+    }
+
+    [Fact]
+    public void Icons_are_found_in_the_theme_then_the_themes_it_inherits_then_pixmaps()
+    {
+        var icons = Path.Combine(_box.Root, "icons");
+        void Put(string rel, string text = "x") { var f = Path.Combine(icons, rel); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, text); }
+        Put("mine/index.theme", "[Icon Theme]\nName=Mine\nInherits=base\nDirectories=32x32/apps,64x64/apps,scalable/apps\n\n[32x32/apps]\nSize=32\nType=Fixed\n\n[64x64/apps]\nSize=64\nType=Fixed\n\n[scalable/apps]\nSize=48\nMinSize=8\nMaxSize=512\nType=Scalable\n");
+        Put("mine/32x32/apps/editor.png");
+        Put("mine/64x64/apps/editor.png");
+        Put("mine/scalable/apps/terminal.svg");
+        Put("base/index.theme", "[Icon Theme]\nName=Base\nDirectories=48x48/apps\n\n[48x48/apps]\nSize=48\nType=Threshold\n");
+        Put("base/48x48/apps/browser.png");
+        Put("base/48x48/apps/terminal.png");                                  // the theme's own comes first
+        Put("hicolor/index.theme", "[Icon Theme]\nName=Hicolor\nDirectories=48x48/apps\n\n[48x48/apps]\nSize=48\n");
+        Put("hicolor/48x48/apps/org.example.App.png");
+        var pixmaps = Path.Combine(_box.Root, "pixmaps");
+        Directory.CreateDirectory(pixmaps);
+        File.WriteAllText(Path.Combine(pixmaps, "old.xpm.png"), "x");
+
+        var theme = new IconTheme("mine", [icons], [pixmaps]);
+        Assert.Equal(["mine", "base", "hicolor"], theme.Chain);
+        Assert.EndsWith("mine/64x64/apps/editor.png", theme.Find("editor", 64));
+        Assert.EndsWith("mine/32x32/apps/editor.png", theme.Find("editor", 30));
+        Assert.EndsWith("mine/scalable/apps/terminal.svg", theme.Find("terminal", 48));
+        Assert.EndsWith("base/48x48/apps/browser.png", theme.Find("browser", 64));
+        Assert.EndsWith("hicolor/48x48/apps/org.example.App.png", theme.Find("org.example.App"));
+        Assert.EndsWith("pixmaps/old.xpm.png", theme.Find("old.xpm"));
+        Assert.Null(theme.Find("nothing"));
+        Assert.Equal("/abs/none.png" is var p && File.Exists(p) ? p : null, theme.Find("/abs/none.png"));
+
+        // A pinned app's icon: its desktop file's Icon=, then its id (as flatpaks are named), from the user's copy first.
+        var apps = Path.Combine(_box.Root, "apps");
+        Directory.CreateDirectory(apps);
+        File.WriteAllText(Path.Combine(apps, "code.desktop"), "[Desktop Entry]\nType=Application\nName=Code\nIcon=editor\nExec=code\n");
+        var before = AppIcons.AppFolders;
+        AppIcons.AppFolders = () => [apps];
+        try
+        {
+            Assert.Equal(["editor", "code", "application-x-executable", "applications-other", "system-run"], AppIcons.AppIconNames("code.desktop", null));
+            Assert.Equal("org.example.App", AppIcons.AppIconNames("org.example.App.desktop", null)[0]);
+            Assert.Equal(["internet-web-browser"], AppIcons.AppIconNames("preferred://browser", null));
+        }
+        finally { AppIcons.AppFolders = before; }
+    }
 }

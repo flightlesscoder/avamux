@@ -20,6 +20,20 @@ Other desktops (Cinnamon, Xfce, others) are not supported yet; the page says so.
 installed app (**App…**), a folder or a file, add spaces (macOS), change the position, size and hiding: nothing
 happens until **Apply**, and **Discard** forgets the changes.
 
+Each item shows its icon: on Linux from your icon theme (the one KDE or GNOME is set to, then the themes it inherits
+from, hicolor and pixmaps; SVG and PNG), on macOS from the app's bundle.
+
+**Edit…** changes an item:
+
+- **An app** (Linux): its launcher, in the same form as below: name, command, icon (with a preview, an icon name or a
+  picture file), comment, folder, terminal, categories. The first save makes your own copy of the app's launcher in
+  `~/.local/share/applications`, with the same id, so the pin still points at it and the dock shows the change without
+  Apply; what you did not change stays as the app had it (its `%U`, its translations of other fields). On macOS only
+  the launchers made here can be edited. **⇄** pins a different app in an app's place.
+- **A folder or file**: what it points at (**Browse…**). On macOS also its name, and for a folder how it shows:
+  stack or folder, fan, grid or list, and how it is sorted.
+- **An address**: the address (and its name on macOS).
+
 **Launchers** are the apps of your own: desktop files in `~/.local/share/applications` on Linux, small apps in
 `~/Applications` that run a command line on macOS. They show in menus and app lists, and **Pin** puts one on the
 dock. Make one for any command line (**New Launcher…**: name, command, icon, comment, folder, in a terminal or not,
@@ -32,7 +46,7 @@ folder. **Restore** puts the dock back as one has it; **Back Up Now** takes one 
 ## From the command line
 
 ```sh
-avamux dock show                                  # areas (panels, sides) with their items and settings
+avamux dock show                                  # areas (panels, sides) with their items, icon files and settings
 avamux dock apps firefox                          # installed apps that can be pinned
 avamux dock pin org.mozilla.firefox.desktop --at 1
 avamux dock pin ~/Downloads                       # a folder (Plasma, macOS)
@@ -41,6 +55,8 @@ avamux dock move Konsole 2
 avamux dock set --position left --size 48 --autohide on
 avamux dock space --small --yes                   # macOS
 avamux dock backups && avamux dock restore latest
+avamux dock edit Firefox --name "Web" --icon /path/to/web.svg   # an app's launcher (as your own copy)
+avamux dock edit Downloads --target ~/Projects                   # what a folder or file points at
 avamux dock launcher add "Notes" --command "code ~/notes" --icon accessories-text-editor
 avamux dock launchers
 ```

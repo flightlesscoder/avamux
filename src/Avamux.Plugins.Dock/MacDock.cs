@@ -146,29 +146,70 @@ internal sealed class MacDock : IDockBackend
         _ => null,
     };
 
-    private static List<DockItem> Tiles(JsonNode? list) =>
-        (list as JsonArray ?? []).OfType<JsonObject>().Select(t =>
-        {
-            var type = t["tile-type"]?.ToString() ?? "";
-            var data = t["tile-data"] as JsonObject;
-            var label = data?["file-label"]?.ToString() ?? data?["label"]?.ToString() ?? "";
-            var url = data?["file-data"]?["_CFURLString"]?.ToString() ?? data?["url"]?["_CFURLString"]?.ToString() ?? "";
-            var path = url.StartsWith("file://", StringComparison.Ordinal) && Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.LocalPath.TrimEnd('/') : url;
-            var kind = type switch
-            {
-                "spacer-tile" => DockItemKind.Spacer,
-                "small-spacer-tile" => DockItemKind.SmallSpacer,
-                "directory-tile" => DockItemKind.Folder,
-                "url-tile" => DockItemKind.Url,
-                _ => path.EndsWith(".app", StringComparison.Ordinal) ? DockItemKind.App : DockItemKind.File,
-            };
-            return new DockItem { Kind = kind, Label = label.Length > 0 ? label : Path.GetFileNameWithoutExtension(path), Target = path, Raw = t.DeepClone() };
-        }).ToList();
+    /// <summary>The names a folder tile's display options have in the Dock's preferences.</summary>
+    public static readonly string[] FolderOptions = ["displayas", "showas", "arrangement"];
 
-    /// <summary>A tile for an item that was not read from the Dock (added here).</summary>
+    private static List<DockItem> Tiles(JsonNode? list) => (list as JsonArray ?? []).OfType<JsonObject>().Select(t =>
+    {
+        var (kind, label, path) = Read(t);
+        var item = new DockItem { Kind = kind, Label = label, Target = path, Raw = t.DeepClone() };
+        if (kind == DockItemKind.Folder && t["tile-data"] is JsonObject data)
+            foreach (var key in FolderOptions)
+                if (Number(data[key]) is { } n) item.Options[key] = (long)n;
+        return item;
+    }).ToList();
+
+    /// <summary>What a tile is, what it is called and what it points at.</summary>
+    private static (DockItemKind Kind, string Label, string Path) Read(JsonObject t)
+    {
+        var type = t["tile-type"]?.ToString() ?? "";
+        var data = t["tile-data"] as JsonObject;
+        var label = data?["file-label"]?.ToString() ?? data?["label"]?.ToString() ?? "";
+        var url = data?["file-data"]?["_CFURLString"]?.ToString() ?? data?["url"]?["_CFURLString"]?.ToString() ?? "";
+        var path = url.StartsWith("file://", StringComparison.Ordinal) && Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.LocalPath.TrimEnd('/') : url;
+        var kind = type switch
+        {
+            "spacer-tile" => DockItemKind.Spacer,
+            "small-spacer-tile" => DockItemKind.SmallSpacer,
+            "directory-tile" => DockItemKind.Folder,
+            "url-tile" => DockItemKind.Url,
+            _ => path.EndsWith(".app", StringComparison.Ordinal) ? DockItemKind.App : DockItemKind.File,
+        };
+        return (kind, label.Length > 0 ? label : Path.GetFileNameWithoutExtension(path), path);
+    }
+
+    private static JsonObject FileData(DockItem item) => new()
+    {
+        ["_CFURLString"] = new Uri(item.Target + (item.Kind is DockItemKind.Folder or DockItemKind.App ? "/" : "")).AbsoluteUri, ["_CFURLStringType"] = 15L,
+    };
+
+    /// <summary>
+    /// The tile to write for an item: one read from the Dock as it was, with what was edited here changed in it (its
+    /// label, what it points at, a folder's options), so the Dock's own keys are kept; a new one for an item added here.
+    /// </summary>
     public static JsonObject Tile(DockItem item)
     {
-        if (item.Raw is JsonObject raw) return (JsonObject)raw.DeepClone();
+        if (item.Raw is JsonObject raw)
+        {
+            var t = (JsonObject)raw.DeepClone();
+            var (_, label, path) = Read(t);
+            var data = t["tile-data"] as JsonObject ?? new JsonObject();
+            t["tile-data"] = data;
+            if (item.Label != label && item.Kind is not (DockItemKind.Spacer or DockItemKind.SmallSpacer))
+                data[item.Kind == DockItemKind.Url ? "label" : "file-label"] = item.Label;
+            if (item.Target != path)
+            {
+                if (item.Kind == DockItemKind.Url) data["url"] = new JsonObject { ["_CFURLString"] = item.Target, ["_CFURLStringType"] = 15L };
+                else
+                {
+                    data["file-data"] = FileData(item);
+                    // What the Dock kept about the old target would point it back there.
+                    foreach (var stale in new[] { "book", "bundle-identifier", "file-mod-date", "parent-mod-date", "file-type" }) data.Remove(stale);
+                }
+            }
+            foreach (var (key, value) in item.Options) data[key] = value;
+            return t;
+        }
         if (item.Kind is DockItemKind.Spacer or DockItemKind.SmallSpacer)
             return new JsonObject { ["tile-data"] = new JsonObject(), ["tile-type"] = item.Kind == DockItemKind.Spacer ? "spacer-tile" : "small-spacer-tile" };
         if (item.Kind == DockItemKind.Url)
@@ -178,13 +219,13 @@ internal sealed class MacDock : IDockBackend
                 ["tile-type"] = "url-tile",
             };
         var folder = item.Kind == DockItemKind.Folder;
-        var data = new JsonObject
+        var fresh = new JsonObject { ["file-data"] = FileData(item), ["file-label"] = item.Label };
+        if (folder)
         {
-            ["file-data"] = new JsonObject { ["_CFURLString"] = new Uri(item.Target + (folder || item.Kind == DockItemKind.App ? "/" : "")).AbsoluteUri, ["_CFURLStringType"] = 15L },
-            ["file-label"] = item.Label,
-        };
-        if (folder) { data["arrangement"] = 1L; data["displayas"] = 0L; data["showas"] = 0L; }
-        return new JsonObject { ["tile-data"] = data, ["tile-type"] = folder ? "directory-tile" : "file-tile" };
+            fresh["arrangement"] = 1L; fresh["displayas"] = 0L; fresh["showas"] = 0L;
+            foreach (var (key, value) in item.Options) fresh[key] = value;
+        }
+        return new JsonObject { ["tile-data"] = fresh, ["tile-type"] = folder ? "directory-tile" : "file-tile" };
     }
 
     /// <summary>The Dock's preferences with the areas put in (everything else as it was).</summary>

@@ -16,8 +16,10 @@ internal sealed class DockItem
     public string Target { get; set; } = "";
     /// <summary>The desktop's own record of it, kept so that writing it back loses nothing (macOS tiles).</summary>
     public JsonNode? Raw { get; set; }
+    /// <summary>How a macOS folder shows (displayas, showas, arrangement), by the Dock's own names.</summary>
+    public Dictionary<string, long> Options { get; set; } = new();
 
-    public DockItem Clone() => new() { Kind = Kind, Label = Label, Target = Target, Raw = Raw?.DeepClone() };
+    public DockItem Clone() => new() { Kind = Kind, Label = Label, Target = Target, Raw = Raw?.DeepClone(), Options = new(Options) };
     public override string ToString() => Kind is DockItemKind.Spacer or DockItemKind.SmallSpacer ? "(space)" : Label;
 }
 

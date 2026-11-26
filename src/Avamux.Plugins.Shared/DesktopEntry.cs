@@ -105,6 +105,15 @@ internal sealed class DesktopEntry
         _lines.Insert(at, $"{key}={Escape(value)}");
     }
 
+    /// <summary>Sets a key and removes its translations (Name[de]=…), so the new value shows in every language.</summary>
+    public void SetUntranslated(string key, string? value, string group = MainGroup)
+    {
+        if (Group(group) is { } g)
+            for (var i = g.End - 1; i >= g.Start; i--)
+                if (_lines[i].TrimStart().StartsWith(key + "[", StringComparison.Ordinal)) _lines.RemoveAt(i);
+        Set(key, value, group);
+    }
+
     public void SetBool(string key, bool value, string group = MainGroup) => Set(key, value ? "true" : "false", group);
 
     /// <summary>The group names in the file ([Desktop Action new-window] …).</summary>
@@ -195,7 +204,8 @@ internal sealed class DesktopEntry
     /// <summary>How an Exec= value reads to a person: the command line it runs (sh -c "x" shows as x).</summary>
     public static string Display(string exec)
     {
-        var args = ArgsOf(exec);
+        // Flatpak fences the field codes with @@u … @@ (or @@ … @@): with the codes gone, the fences say nothing.
+        var args = ArgsOf(exec).Where(a => a is not ("@@" or "@@u")).ToList();
         if (args.Count == 3 && args[0] is "sh" or "/bin/sh" or "bash" or "/bin/bash" && args[1] == "-c") return args[2];
         return string.Join(' ', args.Select(a => a.Length == 0 || a.IndexOfAny([' ', '"', '\'']) >= 0 ? $"\"{a.Replace("\"", "\\\"")}\"" : a));
     }
