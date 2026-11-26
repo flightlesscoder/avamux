@@ -20,7 +20,7 @@ internal sealed class StartupPage : UserControl, IPageVisibility
     private List<StartupItem> _items = [];
     private bool _loading;
 
-    public StartupPage(Look look, StartupCatalog catalog, SnapshotStore snapshots)
+    public StartupPage(Look look, StartupCatalog catalog, SnapshotStore snapshots, DailyCheck? daily = null)
     {
         _look = look;
         _catalog = catalog;
@@ -49,7 +49,7 @@ internal sealed class StartupPage : UserControl, IPageVisibility
                     Items =
                     {
                         new TabItem { Header = "Entries", Content = entries },
-                        new TabItem { Header = "Snapshots", Content = new SnapshotsView(look, catalog, snapshots) },
+                        new TabItem { Header = "Snapshots", Content = new SnapshotsView(look, catalog, snapshots, daily) },
                     },
                 },
             },

@@ -9,6 +9,7 @@ public sealed class StartupPlugin : IAvamuxPlugin
     private IPluginContext? _context;
     internal StartupCatalog Catalog { get; set; } = new(StartupEnv.Current());
     internal SnapshotStore? Snapshots { get; set; }
+    internal DailyCheck? Daily { get; private set; }
 
     public string Id => "startup";
     public string Name => "Startup";
@@ -19,22 +20,38 @@ public sealed class StartupPlugin : IAvamuxPlugin
         _context = context;
         Snapshots ??= new SnapshotStore(Path.Combine(context.DataDirectory, "snapshots"));
         var snapshots = Snapshots;
+        var daily = Daily = new DailyCheck(Path.Combine(context.DataDirectory, "state.json"), () => Catalog, snapshots, (title, message) =>
+        {
+            context.Notify(title, message);
+            if (context.GetSetting("events.desktopNotifications") != "false") _ = DesktopNotification.SendAsync(title, message);
+        });
+        daily.Start(TimeSpan.FromMinutes(2));
         var look = new Look(context);
         context.AddPage(new PluginPage
         {
             Id = "startup", Name = "Startup", Icon = PathIcons.Rocket, Tip = "What runs when you log in",
-            CreateView = () => new StartupPage(look, Catalog, snapshots),
+            CreateView = () => new StartupPage(look, Catalog, snapshots, daily),
         });
         foreach (var c in Commands()) context.AddCommand(c);
     }
 
-    public void Deactivate() => _context = null;
+    public void Deactivate()
+    {
+        Daily?.Dispose();
+        Daily = null;
+        _context = null;
+    }
+
+    private DailyCheck Check => Daily ?? throw new InvalidOperationException("The Startup plugin is off.");
 
     private static JsonObject Json(StartupItem i) => new()
     {
         ["id"] = i.Id, ["name"] = i.Name, ["enabled"] = i.Enabled, ["source"] = i.Source, ["scope"] = i.Scope,
         ["running"] = i.Running, ["command"] = i.Command, ["note"] = i.Note, ["file"] = i.Location,
     };
+
+    private static bool OnOff(string state) =>
+        state.ToLowerInvariant() switch { "on" or "true" or "yes" => true, "off" or "false" or "no" => false, _ => throw new ArgumentException("on or off") };
 
     private SnapshotStore Store => Snapshots ?? throw new InvalidOperationException("The Startup plugin is off.");
 
@@ -57,7 +74,34 @@ public sealed class StartupPlugin : IAvamuxPlugin
         {
             Name = "startup snapshot", Help = "Take a snapshot of everything set to start at login (on or off, the system's too), to compare with later.",
             Params = [PluginCommandParam.RestOf("note", "A note to remember it by.")],
-            Run = async a => Header(await Store.TakeAsync(Catalog, a.Str("note") ?? "")),
+            Run = async a =>
+            {
+                var (s, same) = await Store.TakeAsync(Catalog, a.Str("note") ?? "");
+                return same is null ? Header(s) : $"Nothing changed since the snapshot of {same.Taken:yyyy-MM-dd HH:mm} ({same.Id}), so no new one was kept.";
+            },
+        };
+        yield return new PluginCommand
+        {
+            Name = "startup check", Help = "Do the daily check now: take a snapshot, keep it only if something changed since the latest, and say what.",
+            Run = async _ =>
+            {
+                var r = await Check.CheckAsync();
+                return new JsonObject
+                {
+                    ["result"] = Check.State.LastResult, ["kept"] = r.Kept?.Id, ["since"] = r.Against?.Id,
+                    ["changes"] = new JsonArray(r.Changes.Select(c => (JsonNode)new JsonObject { ["change"] = c.Kind.ToString().ToLowerInvariant(), ["name"] = c.Item.Name, ["source"] = c.Item.Source }).ToArray()),
+                };
+            },
+        };
+        yield return new PluginCommand
+        {
+            Name = "startup daily", Help = "Whether a snapshot is taken every day (kept only when something changed, with a notification saying what); on or off changes it.",
+            Params = [PluginCommandParam.Arg("state", "on or off (leave out to see).")],
+            Run = a =>
+            {
+                if (a.Str("state") is { } state) Check.SetDaily(OnOff(state));
+                return Task.FromResult<JsonNode?>(new JsonObject { ["daily"] = Check.State.Daily, ["lastCheck"] = Check.State.LastCheck, ["lastResult"] = Check.State.LastResult });
+            },
         };
         yield return new PluginCommand
         {
@@ -173,7 +217,7 @@ public sealed class StartupPlugin : IAvamuxPlugin
             Run = a =>
             {
                 if (a.Str("state") is { } state)
-                    Catalog.Avamux.Set(state.ToLowerInvariant() switch { "on" or "true" or "yes" => true, "off" or "false" or "no" => false, _ => throw new ArgumentException("on or off") });
+                    Catalog.Avamux.Set(OnOff(state));
                 return Task.FromResult<JsonNode?>(new JsonObject { ["startsAtLogin"] = Catalog.Avamux.IsOn });
             },
         };

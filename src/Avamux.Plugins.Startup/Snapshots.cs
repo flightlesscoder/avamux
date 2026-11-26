@@ -19,6 +19,8 @@ internal sealed class Snapshot
     public string Id { get; set; } = "";
     public DateTime Taken { get; set; }
     public string Note { get; set; } = "";
+    /// <summary>Taken by the daily check rather than by the user.</summary>
+    public bool Auto { get; set; }
     public List<string> Failed { get; set; } = [];
     public List<SnapshotItem> Items { get; set; } = [];
 
@@ -96,16 +98,44 @@ internal sealed class SnapshotStore(string folder)
             : $"No snapshot '{id}'. `avamux startup snapshots` lists them.");
     }
 
-    public async Task<Snapshot> TakeAsync(StartupCatalog catalog, string note = "")
+    /// <summary>
+    /// Takes a snapshot and keeps it, unless it holds the same as the latest one: then nothing new is written (a copy
+    /// would only be noise), the latest takes the note if it had none, and <c>SameAs</c> is that latest snapshot.
+    /// </summary>
+    public async Task<(Snapshot Snapshot, Snapshot? SameAs)> TakeAsync(StartupCatalog catalog, string note = "", bool auto = false)
     {
         var s = await Snapshot.NowAsync(catalog);
         s.Note = note.Trim();
+        s.Auto = auto;
+        if (List().FirstOrDefault() is { } latest && Same(latest, s))
+        {
+            if (s.Note.Length > 0 && latest.Note.Length == 0)
+            {
+                latest.Note = s.Note;
+                await WriteAsync(latest);
+            }
+            return (latest, latest);
+        }
         s.Id = s.Taken.ToString("yyyyMMdd-HHmmss");
         for (var i = 2; File.Exists(Path.Combine(folder, s.Id + ".json")); i++) s.Id = $"{s.Taken:yyyyMMdd-HHmmss}-{i}";
-        Directory.CreateDirectory(folder);
-        await File.WriteAllTextAsync(Path.Combine(folder, s.Id + ".json"), JsonSerializer.Serialize(s, Json));
-        return s;
+        await WriteAsync(s);
+        return (s, null);
     }
+
+    private async Task WriteAsync(Snapshot s)
+    {
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, s.Id + ".json");
+        await File.WriteAllTextAsync(file + ".tmp", JsonSerializer.Serialize(s, Json));
+        File.Move(file + ".tmp", file, true);
+    }
+
+    /// <summary>
+    /// Whether a newer snapshot holds nothing the older one does not: no entry added, removed or changed, and no source
+    /// read that the older one could not read. (One that could not read a source the older one did adds nothing either.)
+    /// </summary>
+    public static bool Same(Snapshot older, Snapshot newer) =>
+        Compare(older, newer, out _).Count == 0 && !older.Failed.Except(newer.Failed).Any();
 
     public void Delete(string id)
     {

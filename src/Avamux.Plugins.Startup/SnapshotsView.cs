@@ -16,6 +16,8 @@ internal sealed class SnapshotsView : UserControl
     private readonly Look _look;
     private readonly StartupCatalog _catalog;
     private readonly SnapshotStore _store;
+    private readonly DailyCheck? _daily;
+    private readonly TextBlock _dailyStatus;
     private readonly ComboBox _from = new() { MinWidth = 260 }, _to = new() { MinWidth = 260 };
     private readonly StackPanel _changes = new() { Spacing = 4 };
     private readonly StackPanel _list = new() { Spacing = 4 };
@@ -23,12 +25,14 @@ internal sealed class SnapshotsView : UserControl
     private bool _filling;
     private int _comparing;
 
-    public SnapshotsView(Look look, StartupCatalog catalog, SnapshotStore store)
+    public SnapshotsView(Look look, StartupCatalog catalog, SnapshotStore store, DailyCheck? daily = null)
     {
         _look = look;
         _catalog = catalog;
         _store = store;
+        _daily = daily;
         _summary = look.Text("", 13, bold: true);
+        _dailyStatus = look.Text("", 11.5, "dim");
         _from.SelectionChanged += (_, _) => { if (!_filling) _ = CompareAsync(); };
         _to.SelectionChanged += (_, _) => { if (!_filling) _ = CompareAsync(); };
         var take = look.Icon(PathIcons.Save, "Record everything set to start at login now (on or off, the system's too)", () => _ = TakeAsync(), "Take Snapshot…");
@@ -36,10 +40,20 @@ internal sealed class SnapshotsView : UserControl
         var compare = look.Row(8,
             look.Text("Compare", 13, wrap: false).With(t => t.VerticalAlignment = VerticalAlignment.Center), _from,
             look.Text("with", 13, wrap: false).With(t => t.VerticalAlignment = VerticalAlignment.Center), _to, refresh);
+        Control dailyRow = new Panel();
+        if (daily is not null)
+        {
+            var toggle = look.Toggle(daily.State.Daily, "Once a day, take a snapshot and compare it with the latest; keep it only if something changed, and say what", on => daily.SetDaily(on));
+            var checkNow = look.Button("Check Now", () => _ = CheckNowAsync(), flat: true, tip: "Do the daily check now");
+            dailyRow = look.Row(10, toggle, look.Column(1, look.Text("Check every day", 13, bold: true, wrap: false), _dailyStatus).With(c => c.VerticalAlignment = VerticalAlignment.Center), checkNow);
+            void Changed() => look.Context.Post(() => { ShowDaily(); Fill(); });
+            AttachedToVisualTree += (_, _) => { daily.Changed += Changed; ShowDaily(); };
+            DetachedFromVisualTree += (_, _) => daily.Changed -= Changed;
+        }
         Content = new ScrollViewer
         {
             Content = look.Column(12,
-                look.Row(8, take),
+                look.Row(8, take), dailyRow,
                 look.Text("A snapshot records every startup entry, whether it is on or off. Compare one with a later one, or with now, to see " +
                           "what was added, removed, switched on or off, or changed to run something else.", 12, "dim"),
                 compare, _summary, _changes,
@@ -73,6 +87,31 @@ internal sealed class SnapshotsView : UserControl
 
     private static string Label(Snapshot s) => $"{s.Taken:ddd d MMM yyyy, HH:mm}" + (s.Note.Length > 0 ? $" · {s.Note}" : "");
 
+    private void ShowDaily()
+    {
+        if (_daily is null) return;
+        var st = _daily.State;
+        _dailyStatus.Text = !st.Daily ? "Off. Snapshots are only taken when you take them."
+            : st.LastCheck is not { } last ? "Kept only when something changed, with a notification saying what. Not checked yet."
+            : $"Last checked {When(last)}: {st.LastResult}";
+    }
+
+    private static string When(DateTime t) => t.Date == DateTime.Today ? $"today at {t:HH:mm}" : t.Date == DateTime.Today.AddDays(-1) ? $"yesterday at {t:HH:mm}" : $"{t:ddd d MMM, HH:mm}";
+
+    private async Task CheckNowAsync()
+    {
+        if (_daily is null) return;
+        _dailyStatus.Text = "Checking…";
+        await _look.TryAsync("Could not check", async () =>
+        {
+            var r = await Task.Run(_daily.CheckAsync);
+            if (r.Changes.Count == 0) _look.Context.Toast("Startup check", _daily.State.LastResult);
+            // A kept one against the one before it shows what changed.
+            if (r.Kept is not null && r.Against is not null) Fill(r.Against.Id, r.Kept.Id);
+        });
+        ShowDaily();
+    }
+
     private void BuildList(List<Snapshot> all)
     {
         _list.Children.Clear();
@@ -100,8 +139,9 @@ internal sealed class SnapshotsView : UserControl
         if (note is null) return;
         await _look.TryAsync("Could not take a snapshot", async () =>
         {
-            var s = await Task.Run(() => _store.TakeAsync(_catalog, note));
-            _look.Context.Toast("Snapshot taken", $"{s.Items.Count} entries");
+            var (s, same) = await Task.Run(() => _store.TakeAsync(_catalog, note));
+            if (same is not null) _look.Context.Toast("Nothing changed", $"It is the same as the snapshot of {Label(same)}, so no new one was kept.");
+            else _look.Context.Toast("Snapshot taken", $"{s.Items.Count} entries");
             // The new one against now: nothing should differ, which is the point of a baseline.
             Fill(s.Id, Now);
         });

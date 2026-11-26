@@ -209,7 +209,7 @@ public sealed class StartupPluginTests : IDisposable
         var autostart = (XdgAutostartSource)catalog.Sources[0];
         autostart.Add(new StartupSpec("Sync", "rsync -a ~/a ~/b"));
         var store = new SnapshotStore(Path.Combine(_box.Root, "snapshots"));
-        var first = await store.TakeAsync(catalog, "clean install");
+        var (first, _) = await store.TakeAsync(catalog, "clean install");
         Assert.Equal(2, first.Items.Count);
         Assert.Equal("clean install", first.Note);
 
@@ -227,7 +227,8 @@ public sealed class StartupPluginTests : IDisposable
         Assert.Contains(changes, c => c.Kind == ChangeKind.Changed && c.Item.Name == "Sync" && c.What.Any(w => w.Contains("~/c") && w.Contains("~/b")));
         Assert.Contains(changes, c => c.Kind == ChangeKind.Changed && c.Item.Name == "Tracker" && c.What.Contains("switched off"));
 
-        var second = await store.TakeAsync(catalog);
+        var (second, same) = await store.TakeAsync(catalog);
+        Assert.Null(same);
         await autostart.RemoveAsync((await autostart.ListAsync(true)).Single(i => i.Name == "Miner"));
         Assert.Equal(ChangeKind.Removed, Assert.Single(SnapshotStore.Compare(second, await Snapshot.NowAsync(catalog), out _)).Kind);
         Assert.Empty(SnapshotStore.Compare(first, first, out _));
@@ -254,5 +255,70 @@ public sealed class StartupPluginTests : IDisposable
         var after = new Snapshot { Id = "b", Failed = ["systemd"], Items = [item with { Id = "autostart:a.desktop", Source = "autostart", Name = "A" }] };
         Assert.Empty(SnapshotStore.Compare(before, after, out var skipped));
         Assert.Equal(["systemd"], skipped);
+    }
+
+    [Fact]
+    public async Task A_snapshot_the_same_as_the_latest_is_not_kept_again()
+    {
+        var catalog = new StartupCatalog(_env);
+        var autostart = (XdgAutostartSource)catalog.Sources[0];
+        autostart.Add(new StartupSpec("Sync", "rsync -a ~/a ~/b"));
+        var store = new SnapshotStore(Path.Combine(_box.Root, "snapshots"));
+        var (first, same) = await store.TakeAsync(catalog);
+        Assert.Null(same);
+        var (again, sameAs) = await store.TakeAsync(catalog, "after the update");
+        Assert.Equal(first.Id, again.Id);
+        Assert.Equal(first.Id, sameAs!.Id);
+        Assert.Single(store.List());
+        Assert.Equal("after the update", store.Get("latest").Note);    // the note went on the one kept
+
+        // One that could not read a source holds less, not more: not kept either. One that reads it again is.
+        var lessRead = new Snapshot { Id = "x", Taken = DateTime.Now, Failed = ["systemd"], Items = first.Items };
+        Assert.True(SnapshotStore.Same(first, lessRead));
+        Assert.False(SnapshotStore.Same(lessRead, first));
+    }
+
+    [Fact]
+    public async Task The_daily_check_keeps_a_snapshot_only_when_something_changed_and_says_what()
+    {
+        var catalog = new StartupCatalog(_env);
+        var autostart = (XdgAutostartSource)catalog.Sources[0];
+        autostart.Add(new StartupSpec("Sync", "rsync -a ~/a ~/b"));
+        var store = new SnapshotStore(Path.Combine(_box.Root, "snapshots"));
+        var told = new List<(string Title, string Message)>();
+        var stateFile = Path.Combine(_box.Root, "startup-state.json");
+        using var check = new DailyCheck(stateFile, () => catalog, store, (t, m) => told.Add((t, m)));
+        Assert.True(check.State.Daily);                                        // on unless switched off
+        Assert.True(check.Due(DateTime.Now));
+
+        var r = await check.CheckAsync();                                      // the first: a baseline, quietly
+        Assert.Null(r.Against);
+        Assert.NotNull(r.Kept);
+        Assert.True(r.Kept!.Auto);
+        Assert.Empty(told);
+        Assert.False(check.Due(DateTime.Now));
+        Assert.True(check.Due(DateTime.Now.AddDays(1)));
+
+        for (var day = 0; day < 3; day++) await check.CheckAsync();             // nothing changed: nothing kept, nothing said
+        Assert.Single(store.List());
+        Assert.Empty(told);
+        Assert.Equal("Nothing changed.", check.State.LastResult);
+
+        autostart.Add(new StartupSpec("Miner", "/tmp/.x/miner --quiet"));
+        r = await check.CheckAsync();
+        Assert.Equal(2, store.List().Count);
+        var added = Assert.Single(r.Changes);
+        Assert.Equal("Miner", added.Item.Name);
+        var (title, message) = Assert.Single(told);
+        Assert.Contains("changed", title);
+        Assert.Contains("added Miner", message);
+        Assert.Equal("Added Miner.", check.State.LastResult);
+
+        // Switched off, and kept so: a new check (as after a restart) is not due.
+        check.SetDaily(false);
+        using var later = new DailyCheck(stateFile, () => catalog, store, (_, _) => { });
+        Assert.False(later.State.Daily);
+        Assert.False(later.Due(DateTime.Now.AddDays(3)));
+        Assert.NotNull(later.State.LastCheck);
     }
 }

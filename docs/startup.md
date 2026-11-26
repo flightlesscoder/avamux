@@ -42,6 +42,12 @@ included), so you can tell later what changed: something new that starts at logi
 changed to run something else, one that went away.
 
 - **Take Snapshot…** records it now, with a note if you like ("after installing X"). Each has the time it was taken.
+  When nothing changed since the latest snapshot, no copy is kept (the latest takes your note if it had none).
+- **Check every day** (on unless you switch it off) takes a snapshot once a day while avamux runs, a couple of minutes
+  after it starts and then whenever a day has passed. It is kept only when something differs from the latest
+  snapshot, so the list holds one snapshot per change rather than one per day, and a notification says what was
+  added, removed or changed (a desktop notification too, unless Settings → Events turns those off). **Check Now** does
+  it straight away.
 - **Compare** any snapshot with another, or with now. It lists what was **added**, **removed** and **changed**
   (switched on or off, runs something else, renamed, kept in another place). The latest against now is shown first.
 - A source that could not be read when one of the two was taken (systemctl failing, say) is left out of the comparison
@@ -66,4 +72,6 @@ avamux startup diff                     # the latest snapshot against now
 avamux startup diff previous latest     # two snapshots (ids, numbers, latest, previous)
 avamux startup snapshot show 2          # a snapshot as a report (--entries for a list)
 avamux startup snapshot delete 3
+avamux startup check                    # the daily check, now
+avamux startup daily off                # no daily check (on to switch it back)
 ```
