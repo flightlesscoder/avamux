@@ -53,7 +53,7 @@ public class McpPluginTests
 
         var switches = host.Switches(new AiToolScope("p", "c1", "/"));
         Assert.True(switches.Single(s => s.Key == "tool:write").ChatOverride);
-        Assert.False(switches.Single(s => s.Key == "pack:files").On);
+        Assert.True(switches.Single(s => s.Key == "pack:files").Partial); // write on for the chat, read off for the provider
         Assert.Equal(["category:files", "pack:files", "tool:read", "tool:write"], switches.Take(4).Select(s => s.Key));
 
         // Kept on disk; going back to the default removes the key.
@@ -62,6 +62,54 @@ public class McpPluginTests
         again.SetForChat("c1", "tool:write", null);
         Assert.Empty(again.Snapshot().Chats);
         Assert.Throws<ArgumentException>(() => again.SetGlobal("pack:nope", false));
+    }
+
+    [Fact]
+    public void A_profile_in_force_says_exactly_which_tools_and_a_chat_can_still_change_single_ones()
+    {
+        using var box = new Sandbox();
+        var host = new ToolHost(box.Root, Packs);
+        // A fresh setup has starter profiles, and none is in force.
+        Assert.Equal(["Coding", "No tools", "Read only"], host.Profiles.Select(p => p.Name));
+        Assert.Null(host.ProfileFor(new AiToolScope("p", "c", "/")));
+
+        var net = host.SaveProfile(new AiToolProfile("", "Networking and network troubleshooting", "Routers and pings", ["category:network", "tool:bash", "tool:read"]));
+        Assert.Equal("networking-and-network-troubleshooting", net.Id);
+        host.SetGlobal("category:shell", false); // avamux-wide switches do not count while a profile is in force
+
+        host.SetChatProfile("c1", net.Id);
+        Assert.Equal(["read", "bash", "router_info", "router_read"], Names(host, chat: "c1"));
+        host.SetForChat("c1", "tool:router_read", false);
+        host.SetForChat("c1", "tool:write", true);
+        Assert.Equal(["read", "write", "bash", "router_info"], Names(host, chat: "c1"));
+        var switches = host.Switches(new AiToolScope("p", "c1", "/"));
+        Assert.True(switches.Single(x => x.Key == "pack:router").Partial); // router_info on, router_read switched off here
+        Assert.True(switches.Single(x => x.Key == "tool:write").ChatOverride);
+
+        // A provider's profile applies to its chats; avamux's default to the rest; "" is no profile for one chat.
+        host.SetProviderProfile("p", "read-only");
+        Assert.Equal(["read"], Names(host, chat: "c2"));
+        host.SetDefaultProfile("coding");
+        Assert.Equal(["read", "write", "bash"], Names(host, provider: "other", chat: "c3"));
+        host.SetChatProfile("c4", "");
+        Assert.Equal(["read", "write", "router_info", "router_read"], Names(host, chat: "c4")); // the switches: shell is off
+
+        // Choices made for a chat before it existed move to it; a deleted chat's are forgotten.
+        host.SetChatProfile("draft-1", "no-tools");
+        host.MoveChat("draft-1", "c5");
+        Assert.Empty(Names(host, chat: "c5"));
+        Assert.Equal("no-tools", host.ChatProfile("c5"));
+        host.ForgetChat("c5");
+        Assert.Null(host.ChatProfile("c5"));
+
+        // Removing a profile takes it away from whatever used it; it is all kept on disk.
+        host.RemoveProfile("Read only");
+        Assert.Equal(["read", "write", "bash"], Names(host, chat: "c2")); // back to avamux's default, coding
+        var again = new ToolHost(box.Root, Packs);
+        Assert.Equal(["read", "write", "bash", "router_info"], Names(again, chat: "c1"));
+        Assert.Contains(again.Profiles, p => p.Name == "Networking and network troubleshooting");
+        Assert.Throws<ArgumentException>(() => again.SaveProfile(new AiToolProfile("", " ", "", [])));
+        Assert.Throws<KeyNotFoundException>(() => again.SetChatProfile("c1", "nope"));
     }
 
     private static AiToolCall Call(string cwd, string json, CancellationToken ct = default) =>

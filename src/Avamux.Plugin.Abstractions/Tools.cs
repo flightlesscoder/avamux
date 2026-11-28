@@ -91,11 +91,34 @@ public interface IAiToolHost
     IReadOnlyList<AiToolSwitch> Switches(AiToolScope scope);
     /// <summary>Switches a category, pack or tool (its <see cref="AiToolSwitch.Key"/>) for one chat; null goes back to the default.</summary>
     void SetForChat(string chatId, string key, bool? on);
-    /// <summary>Raised when switches or packs changed.</summary>
+    /// <summary>Raised when switches, profiles or packs changed.</summary>
     event Action? Changed;
+
+    /// <summary>The tool profiles: named sets of tools ("Read only", "Networking") a chat, a provider or avamux can use.</summary>
+    IReadOnlyList<AiToolProfile> Profiles { get; }
+    /// <summary>The profile in force for a scope (the chat's, else its provider's, else avamux's default); null when none.</summary>
+    AiToolProfile? ProfileFor(AiToolScope scope);
+    /// <summary>Gives one chat a profile; null goes back to its provider's or avamux's.</summary>
+    void SetChatProfile(string chatId, string? profileId);
+    /// <summary>Adds a profile, or replaces the one with its id (an empty id is made from the name). Returns it as saved.</summary>
+    AiToolProfile SaveProfile(AiToolProfile profile);
+    /// <summary>A chat's own choice of profile: an id, "" for none, or null when it follows its provider and avamux.</summary>
+    string? ChatProfile(string chatId);
+    /// <summary>Forgets a chat's tool choices (it was deleted).</summary>
+    void ForgetChat(string chatId);
+    /// <summary>Moves a chat's tool choices to another id (a chat chosen for before its first message, then created).</summary>
+    void MoveChat(string fromChatId, string toChatId);
 }
+
+/// <summary>
+/// A named set of tools. While a profile is in force for a chat it says exactly which tools the chat gets (its own
+/// switches still change single tools on top); <paramref name="On"/> holds "category:…", "pack:…" or "tool:…" keys, so
+/// a profile naming a category also gets tools added to it later.
+/// </summary>
+public sealed record AiToolProfile(string Id, string Name, string Description, IReadOnlyList<string> On);
 
 /// <param name="Key">"category:files", "pack:files" or "tool:read".</param>
 /// <param name="Level">0 for a category, 1 for a pack, 2 for a tool.</param>
 /// <param name="ChatOverride">Set for this chat (otherwise it follows avamux's and the provider's settings).</param>
-public sealed record AiToolSwitch(string Key, string Name, string Description, int Level, bool On, bool ChatOverride, AiToolRisk? Risk = null);
+/// <param name="Partial">A category or pack with some of its tools on and some off.</param>
+public sealed record AiToolSwitch(string Key, string Name, string Description, int Level, bool On, bool ChatOverride, AiToolRisk? Risk = null, bool Partial = false);

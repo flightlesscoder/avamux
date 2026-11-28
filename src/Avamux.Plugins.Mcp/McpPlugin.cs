@@ -85,6 +85,68 @@ public sealed class McpPlugin : IAvamuxPlugin
         });
         context.AddCommand(new PluginCommand
         {
+            Name = "mcp profiles",
+            Help = "The tool profiles (named sets of tools), and which one avamux, each provider and a chat use.",
+            Params = [chat],
+            Run = a =>
+            {
+                var settings = host.Snapshot();
+                var list = host.Profiles.Select(p => (JsonNode)new JsonObject
+                {
+                    ["id"] = p.Id, ["name"] = p.Name, ["tools"] = string.Join(", ", p.On),
+                    ["usedBy"] = string.Join(", ", new[] { settings.DefaultProfile == p.Id ? "avamux (default)" : null }
+                        .Concat(settings.ProviderProfiles.Where(x => x.Value == p.Id).Select(x => "provider " + x.Key))
+                        .Concat(a.Str("chat") is { } c && host.ChatProfile(c) == p.Id ? ["this chat"] : Array.Empty<string>())
+                        .Where(x => x is not null)),
+                    ["description"] = p.Description,
+                }).ToArray();
+                return Task.FromResult<JsonNode?>(new JsonArray(list));
+            },
+        });
+        context.AddCommand(new PluginCommand
+        {
+            Name = "mcp profile add",
+            Help = "Adds a tool profile, or changes the one with that name or id: the tools it turns on (the rest are off while it is in force).",
+            Params =
+            [
+                PluginCommandParam.Arg("name", "Its name (\"Networking and network troubleshooting\").", true),
+                PluginCommandParam.Option("tools", "What it turns on, comma separated: tool:<name>, pack:<id> or category:<id> (a bare name is a tool).", true),
+                PluginCommandParam.Option("description", "A line about what it is for."),
+            ],
+            Run = a =>
+            {
+                var name = a.Require("name");
+                var on = a.Require("tools").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(k => k.Contains(':') ? k : "tool:" + k).ToList();
+                var existing = host.Profile(name);
+                var saved = host.SaveProfile(new AiToolProfile(existing?.Id ?? "", existing is null ? name : existing.Name, a.Str("description") ?? existing?.Description ?? "", on));
+                return Task.FromResult<JsonNode?>($"{saved.Name} ({saved.Id}): {string.Join(", ", saved.On)}");
+            },
+        });
+        context.AddCommand(new PluginCommand
+        {
+            Name = "mcp profile remove",
+            Help = "Removes a tool profile (whatever used it goes back to the switches).",
+            Params = [PluginCommandParam.Arg("profile", "Its id or name.", true)],
+            Run = a => { host.RemoveProfile(a.Require("profile")); return Task.FromResult<JsonNode?>("removed"); },
+        });
+        context.AddCommand(new PluginCommand
+        {
+            Name = "mcp use",
+            Help = "Puts a tool profile in force: for a chat, a provider, or avamux-wide (new chats). 'none' uses no profile; 'default' follows the next level up.",
+            Params = [PluginCommandParam.Arg("profile", "A profile id or name; none (no profile: the switches decide); default (follow the provider, then avamux).", true), provider, chat],
+            Run = a =>
+            {
+                var value = a.Require("profile");
+                string? id = value.ToLowerInvariant() switch { "default" or "inherit" => null, "none" => "", _ => value };
+                if (a.Str("chat") is { Length: > 0 } c) host.SetChatProfile(c, id);
+                else if (a.Str("provider") is { Length: > 0 } p) host.SetProviderProfile(p, string.IsNullOrEmpty(id) ? null : id);
+                else host.SetDefaultProfile(string.IsNullOrEmpty(id) ? null : id);
+                return Task.FromResult<JsonNode?>($"{(a.Str("chat") is { Length: > 0 } ch ? "chat " + ch : a.Str("provider") is { Length: > 0 } pr ? "provider " + pr : "avamux")}: {(id is null ? "follows the next level" : id.Length == 0 ? "no profile" : host.Profile(id)!.Name)}");
+            },
+        });
+        context.AddCommand(new PluginCommand
+        {
             Name = "mcp status",
             Help = "What MCP tools offers: packs, how many tools are on, and what is switched.",
             Run = _ =>

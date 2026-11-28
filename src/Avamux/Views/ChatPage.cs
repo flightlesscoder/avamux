@@ -359,6 +359,9 @@ public sealed class ChatPage : UserControl, IPage
 
     public void NewChat()
     {
+        // Tools chosen for a chat that was never sent are dropped.
+        try { Ai.ToolHost?.ForgetChat(_draftTools); } catch { /* the plugin's problem */ }
+        _draftTools = NewDraftTools();
         ShowEmpty();
         _chats.SelectedItem = null;
         _input.Text = "";
@@ -467,43 +470,100 @@ public sealed class ChatPage : UserControl, IPage
     // ---- the tools a chat may use ----
 
     /// <summary>
-    /// The chat's tool switches: every category, pack and tool with a check box. A change applies to this chat only
-    /// (Settings → Plugins → MCP tools sets them avamux-wide), and is written only where it differs from what the chat
-    /// would get anyway.
+    /// Where a new chat's tool choices are kept until its first message creates it (then they move to the chat).
+    /// </summary>
+    private string _draftTools = NewDraftTools();
+    private static string NewDraftTools() => "draft-" + Guid.NewGuid().ToString("N")[..10];
+
+    /// <summary>The id tool choices are kept under: the chat, or the draft of the chat not sent yet.</summary>
+    private string ToolsChatId => _chatId ?? _draftTools;
+
+    /// <summary>
+    /// The chat's tools: a profile (a named set) or none, then every category, pack and tool with a check box. A change
+    /// applies to this chat only, and is written only where it differs from what the chat would get anyway.
     /// </summary>
     private Control ToolsList()
     {
-        var panel = new StackPanel { Spacing = 1, MinWidth = 320 };
-        var providerId = Current?.ProviderId ?? (_provider.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
         if (Ai.ToolHost is not { } host) return new TextBlock { Text = "Install the MCP tools plugin (Settings → Plugins) for tools." };
-        if (_chatId is not { } chatId)
+        var providerId = Current?.ProviderId ?? (_provider.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        var chatId = ToolsChatId;
+        var scope = new AiToolScope(providerId, chatId, Current?.Folder ?? _pendingFolder ?? Ai.DefaultFolder);
+        void Redraw() => ((Flyout)_tools.Flyout!).Content = ToolsList();
+
+        // The profile: the chat's own, or what its provider (else avamux) uses.
+        var choice = host.ChatProfile(chatId);
+        var inherited = host.ProfileFor(scope with { ChatId = null });
+        var profiles = new ComboBox { MinWidth = 260 };
+        profiles.Items.Add(new ComboBoxItem { Content = $"As the provider and avamux say ({inherited?.Name ?? "no profile"})", Tag = (string?)null });
+        profiles.Items.Add(new ComboBoxItem { Content = "No profile: the switches decide", Tag = "" });
+        foreach (var p in host.Profiles) profiles.Items.Add(new ComboBoxItem { Content = p.Name, Tag = p.Id, [ToolTip.TipProperty] = p.Description });
+        profiles.SelectedItem = profiles.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string?)i.Tag == choice) ?? profiles.Items[0];
+        profiles.SelectionChanged += (_, _) =>
         {
-            panel.Children.Add(new TextBlock { Text = "Send a first message, then choose this chat's tools here. Until then it gets the tools set for avamux and its provider.", TextWrapping = TextWrapping.Wrap, MaxWidth = 340, Foreground = Ui.Dim, FontSize = 12 });
-            return panel;
+            if (profiles.SelectedItem is not ComboBoxItem item || (string?)item.Tag == host.ChatProfile(chatId)) return;
+            host.SetChatProfile(chatId, (string?)item.Tag);
+            // Single-tool changes were made against the old set: they go with it.
+            foreach (var sw in host.Switches(scope).Where(x => x.ChatOverride)) host.SetForChat(chatId, sw.Key, null);
+            Dispatcher.UIThread.Post(Redraw);
+        };
+
+        var switches = host.Switches(scope);
+        void All(bool on)
+        {
+            foreach (var sw in switches.Where(x => x.ChatOverride)) host.SetForChat(chatId, sw.Key, null);
+            foreach (var sw in switches.Where(x => x.Level == 0)) host.SetForChat(chatId, sw.Key, on);
+            Redraw();
         }
-        var scope = new Avamux.Plugins.AiToolScope(providerId, chatId, Current?.Folder ?? Ai.DefaultFolder);
-        panel.Children.Add(new TextBlock { Text = "Tools for this chat", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
-        foreach (var s in host.Switches(scope))
-        {
-            var label = s.Name + (s.Risk is Avamux.Plugins.AiToolRisk.Destructive ? "  (always asks)" : s.Risk is { } r && r != Avamux.Plugins.AiToolRisk.Read ? "  (asks)" : "");
-            var box = new CheckBox
+        var buttons = Ui.Row(4,
+            Ui.TextButton("All", () => All(true)), Ui.TextButton("None", () => All(false)),
+            Ui.TextButton("Reset", () =>
             {
-                IsChecked = s.On, Content = new TextBlock { Text = label, FontSize = s.Level == 0 ? 13 : 12, FontWeight = s.Level < 2 ? FontWeight.SemiBold : FontWeight.Normal },
-                Margin = new Thickness(s.Level * 18, s.Level == 0 ? 6 : 0, 0, 0), MinHeight = 24,
-            };
-            if (s.ChatOverride) box.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { (Control)box.Content!, new TextBlock { Text = "this chat", FontSize = 11, Foreground = Ui.Tk("accent"), VerticalAlignment = VerticalAlignment.Center } } };
-            ToolTip.SetTip(box, s.Description);
-            var key = s.Key;
+                foreach (var sw in switches.Where(x => x.ChatOverride)) host.SetForChat(chatId, sw.Key, null);
+                host.SetChatProfile(chatId, null);
+                Redraw();
+            }),
+            Ui.TextButton("Save as profile…", () => _ = SaveToolsAsProfileAsync(host, scope)));
+        ToolTip.SetTip(buttons.Children[2], "Back to what the provider and avamux say");
+
+        var panel = new StackPanel { Spacing = 1, MinWidth = 340 };
+        panel.Children.Add(new TextBlock { Text = _chatId is null ? "Tools for the new chat" : "Tools for this chat", FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(new TextBlock { Text = "Profile", FontSize = 11.5, Foreground = Ui.Dim, Margin = new Thickness(0, 6, 0, 2) });
+        panel.Children.Add(profiles);
+        panel.Children.Add(new Border { Child = buttons, Margin = new Thickness(0, 6, 0, 2) });
+        for (var i = 0; i < switches.Count; i++)
+        {
+            var sw = switches[i];
+            // A category's only pack, named as the category ("Files", "Files"), is not shown twice.
+            if (sw.Level == 1 && i > 0 && switches[i - 1].Level == 0 && switches[i - 1].Name == sw.Name
+                && !switches.Skip(i + 1).TakeWhile(x => x.Level > 0).Any(x => x.Level == 1)) continue;
+            var label = sw.Name + (sw.Risk is AiToolRisk.Destructive ? "  (always asks)" : sw.Risk is { } r && r != AiToolRisk.Read ? "  (asks)" : "");
+            Control text = new TextBlock { Text = label, FontSize = sw.Level == 0 ? 13 : 12, FontWeight = sw.Level < 2 ? FontWeight.SemiBold : FontWeight.Normal };
+            if (sw.ChatOverride) text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { text, new TextBlock { Text = "changed here", FontSize = 11, Foreground = Ui.Tk("accent"), VerticalAlignment = VerticalAlignment.Center } } };
+            var box = new CheckBox { IsChecked = sw.Partial ? null : sw.On, Content = text, Margin = new Thickness(sw.Level * 18, sw.Level == 0 ? 6 : 0, 0, 0), MinHeight = 24 };
+            ToolTip.SetTip(box, sw.Description);
+            var key = sw.Key;
             box.IsCheckedChanged += (_, _) =>
             {
                 var want = box.IsChecked == true;
                 host.SetForChat(chatId, key, null);
-                if (host.Switches(scope).FirstOrDefault(x => x.Key == key)?.On != want) host.SetForChat(chatId, key, want);
-                ((Flyout)_tools.Flyout!).Content = ToolsList();
+                if (host.Switches(scope).FirstOrDefault(x => x.Key == key) is { } now && (now.On != want || now.Partial)) host.SetForChat(chatId, key, want);
+                Dispatcher.UIThread.Post(Redraw);
             };
             panel.Children.Add(box);
         }
-        return new ScrollViewer { Content = panel, MaxHeight = 520 };
+        return new ScrollViewer { Content = panel, MaxHeight = 560 };
+    }
+
+    /// <summary>Saves the tools this chat has on now as a profile, and gives the chat that profile.</summary>
+    private async Task SaveToolsAsProfileAsync(IAiToolHost host, AiToolScope scope)
+    {
+        var name = await Ui.PromptAsync(Ui.Owner(this), "Save tools as a profile", "Name (\"Read only research\", \"Networking\"…)", "");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var on = host.ToolsFor(scope).Select(t => "tool:" + t.Tool.Name).ToList();
+        var saved = host.SaveProfile(new AiToolProfile("", name.Trim(), "", on));
+        foreach (var sw in host.Switches(scope).Where(x => x.ChatOverride)) host.SetForChat(scope.ChatId!, sw.Key, null);
+        host.SetChatProfile(scope.ChatId!, saved.Id);
+        Ui.Toast(this, "Profile saved", $"{saved.Name}: {on.Count} tools. Settings → Plugins → MCP tools edits it.");
     }
 
     // ---- the model server a pi chat needs ----
@@ -672,6 +732,9 @@ public sealed class ChatPage : UserControl, IPage
                 ProviderId = _provider.SelectedItem is ComboBoxItem { Tag: string p } ? p : null, Model = _pendingModel, Effort = _pendingEffort, WorkingDirectory = _pendingFolder,
             });
             _pendingModel = _pendingEffort = _pendingFolder = null;
+            // Tools chosen before the first message become the chat's.
+            try { Ai.ToolHost?.MoveChat(_draftTools, chat.Id); } catch (Exception ex) { Avamux.Core.Logging.Log.Warn("ai", "Could not keep the chat's tools: " + ex.Message); }
+            _draftTools = NewDraftTools();
             Open(chat.Id);
             foreach (var f in _pendingFiles) AttachFile(f);
             _pendingFiles.Clear();

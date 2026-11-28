@@ -45,9 +45,11 @@ category in **packs**, and each pack has **tools**. Any of these can be switched
 
 - **avamux-wide**: Settings → Plugins → MCP tools.
 - **For a provider**: `avamux mcp set <key> on|off --provider <id>`.
-- **For one chat**: the **Tools** button in the chat's header (avamux chats only).
+- **For one chat**: the **Tools** button in the chat's header (avamux chats only). It has **All**, **None** and
+  **Reset** (back to what the provider and avamux say), and works before the chat's first message.
 
-For each tool, the narrowest level that says anything decides: the chat, then the provider, then avamux-wide. Within a
+For each tool, the narrowest level that says anything decides: the chat, then the provider, then avamux-wide (unless a
+[profile](#profiles) is in force, which takes the place of the provider and avamux-wide switches). Within a
 level, the most specific switch decides: the tool, then its pack, then its category. So "shell off avamux-wide, but
 `bash` on for this chat" works. Anything nobody switched is on.
 
@@ -60,6 +62,39 @@ avamux mcp set pack:files default --provider avamux   # back to what avamux-wide
 ```
 
 The switches are kept in `plugin-data/mcp/config.json` in the data folder.
+
+## Profiles
+
+A profile is a named set of tools: "Read only", "Coding", "Networking and network troubleshooting". While a profile is
+in force for a chat, it says exactly which tools the chat gets, whatever the switches above say. The chat's own check
+boxes still turn single tools on or off on top of it.
+
+A profile names tools (`tool:read`), packs (`pack:files`) or whole categories (`category:network`). A profile that
+names a category also gets tools added to that category later.
+
+Which profile is in force, from the narrowest level:
+
+1. **The chat's**: chosen at the top of its Tools list. This works before the first message too, and the choice stays
+   with the chat. "No profile" there means the switches decide, even when the provider or avamux has a profile.
+2. **The provider's**: `avamux mcp use <profile> --provider <id>`.
+3. **avamux's default** for new chats: Settings → Plugins → MCP tools ("New chats use"), or `avamux mcp use <profile>`.
+
+New setups start with three profiles, which can be changed or removed: **Read only** (read, ls, find, grep, and the
+web), **Coding** (files and the shell) and **No tools**.
+
+To make one:
+- **Settings → Plugins → MCP tools → New profile…**: a name, a line about it, and check boxes for what it turns on.
+- **Save as profile…** in a chat's Tools list: saves the tools the chat has on now, and gives the chat that profile.
+- The command line, as below.
+
+```sh
+avamux mcp profiles
+avamux mcp profile add "Networking and network troubleshooting" --tools category:network,bash,read,category:web \
+  --description "Routers, gateways, pings and lookups"
+avamux mcp use "Read only" --chat 20261127-211538-2dc236   # none: no profile; default: follow the provider, then avamux
+avamux mcp use coding --provider avamux
+avamux mcp profile remove "No tools"
+```
 
 ## Instructions and skills
 
@@ -100,4 +135,4 @@ context.AddToolPack(new AiToolPack
 - A tool gets its input as JSON, the chat's working folder, a folder for files it makes, a cancellation token, and a
   way to report progress.
 - It returns text, and optionally files. Pictures among the files are shown to the model.
-- When two packs have a tool of the same name, the later one is offered as `<pack>_<name>`.
+- When two packs have a tool of the same name, the later one is offered, and switched, as `<pack>_<name>`.

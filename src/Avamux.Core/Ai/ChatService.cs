@@ -246,6 +246,7 @@ public sealed class ChatService : IAsyncDisposable
 
     public async Task DeleteAsync(string id)
     {
+        try { _ai.ToolHost?.ForgetChat(id); } catch (Exception ex) { Log.Warn("ai", "The tool host could not forget a chat: " + ex.Message); }
         var c = Get(id);
         await DropLiveAsync(c.Id);
         lock (_gate) { _chats.Remove(c.Id); if (_saves.Remove(c.Id, out var t)) t.Dispose(); }

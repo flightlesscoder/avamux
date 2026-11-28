@@ -15,6 +15,13 @@ public class HarnessToolTests
         public IReadOnlyList<AiToolSwitch> Switches(AiToolScope scope) => [];
         public void SetForChat(string chatId, string key, bool? on) { }
         public event Action? Changed { add { } remove { } }
+        public IReadOnlyList<AiToolProfile> Profiles => [];
+        public AiToolProfile? ProfileFor(AiToolScope scope) => null;
+        public void SetChatProfile(string chatId, string? profileId) { }
+        public AiToolProfile SaveProfile(AiToolProfile profile) => profile;
+        public string? ChatProfile(string chatId) => null;
+        public void ForgetChat(string chatId) { }
+        public void MoveChat(string fromChatId, string toChatId) { }
     }
 
     private sealed class Box : IAsyncDisposable
