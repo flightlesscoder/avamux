@@ -1,0 +1,533 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Avamux.Core.Logging;
+using Avamux.Core.Workloads;
+using Avamux.Plugins;
+
+namespace Avamux.Core.Media;
+
+/// <param name="Settings">The preset's settings with the chat's (or the caller's) on top.</param>
+/// <param name="OutDir">Where the files it makes go.</param>
+public sealed record MediaRequest(MediaPreset Preset, string Prompt, IReadOnlyList<AiAttachment> Files, IReadOnlyDictionary<string, string> Settings, string OutDir);
+
+/// <param name="Text">How it is going ("Loading Chroma…", "Generating, 14 s").</param>
+/// <param name="TextDelta">Text of the answer as it streams (vision, transcription).</param>
+public sealed record MediaProgress(string Text, double? Fraction = null, string? TextDelta = null);
+
+public sealed class MediaResult
+{
+    public string Text { get; set; } = "";
+    public List<AiAttachment> Files { get; } = [];
+    /// <summary>What it ran on (a profile's name, Kokoro …).</summary>
+    public string? RanOn { get; set; }
+}
+
+/// <summary>
+/// Media work: making pictures, videos and speech, transcribing audio, reading pictures and receipts. A job gets the
+/// workload it needs running (swapping, as AI Workloads does), calls its API, reports how it is going, and saves what
+/// it makes as files. Nothing runs until a job asks for it.
+/// </summary>
+public sealed class MediaService
+{
+    private readonly AppServices _app;
+    private readonly string _file;
+    private readonly object _gate = new();
+    private Dictionary<string, MediaPreset> _own;
+    private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>Presets plugins add (the user's own cast, say). The user can change them; what they change is kept as their own.</summary>
+    public HookList<Func<IReadOnlyList<MediaPreset>>> PresetSources { get; } = new();
+
+    public event Action? Changed;
+
+    public MediaService(AppServices app)
+    {
+        _app = app;
+        _file = Path.Combine(app.Paths.DataDir, "ai", "media-presets.json");
+        _own = File.Exists(_file) ? JsonUtil.LoadFile<Dictionary<string, MediaPreset>>(_file) ?? [] : [];
+    }
+
+    // ---- presets ----
+
+    /// <summary>The plain modes, then what plugins add, then the user's own; a user's preset of the same id wins.</summary>
+    public IReadOnlyList<MediaPreset> Presets
+    {
+        get
+        {
+            var all = new Dictionary<string, MediaPreset>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in MediaModes.All) all[m.Id] = new MediaPreset { Id = m.Id, Name = m.Name, Mode = m.Id, Description = m.Description, From = "avamux" };
+            foreach (var source in PresetSources.Items)
+            {
+                IReadOnlyList<MediaPreset> list;
+                try { list = source(); } catch (Exception ex) { Log.Warn("media", "A plugin's presets failed: " + ex.Message); continue; }
+                foreach (var p in list) { var c = p.Clone(); c.From ??= "a plugin"; all[p.Id] = c; }
+            }
+            lock (_gate) foreach (var (id, p) in _own) { var c = p.Clone(); c.Id = id; c.From = null; all[id] = c; }
+            return [.. all.Values];
+        }
+    }
+
+    public MediaPreset? Preset(string idOrName) =>
+        Presets.FirstOrDefault(p => p.Id.Equals(idOrName, StringComparison.OrdinalIgnoreCase)) ?? Presets.FirstOrDefault(p => p.Name.Equals(idOrName, StringComparison.OrdinalIgnoreCase));
+
+    public MediaPreset GetPreset(string idOrName) => Preset(idOrName) ?? throw new KeyNotFoundException($"There is no media preset '{idOrName}' (see `avamux media presets`).");
+
+    public MediaPreset SavePreset(MediaPreset preset)
+    {
+        if (string.IsNullOrWhiteSpace(preset.Name)) throw new ArgumentException("A preset needs a name.");
+        MediaModes.Get(preset.Mode);
+        var p = preset.Clone();
+        if (p.Id.Length == 0) p.Id = string.Concat(p.Name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-')).Trim('-');
+        if (p.Profile.Length > 0) p.Profile = _app.Workloads.GetProfile(p.Profile).Id;
+        lock (_gate) { _own[p.Id] = p; Save(); }
+        Changed?.Invoke();
+        return GetPreset(p.Id);
+    }
+
+    /// <summary>Removes the user's own preset (one a plugin adds comes back as the plugin has it).</summary>
+    public void RemovePreset(string idOrName)
+    {
+        var p = GetPreset(idOrName);
+        lock (_gate) { if (!_own.Remove(p.Id)) throw new ArgumentException($"{p.Name} is not one of yours: it comes from {p.From}."); Save(); }
+        Changed?.Invoke();
+    }
+
+    private void Save()
+    {
+        try { JsonUtil.SaveFile(_file, _own); }
+        catch (Exception ex) { Log.Warn("media", "Could not save the media presets: " + ex.Message); }
+    }
+
+    // ---- which workload ----
+
+    /// <summary>Kokoro, avamux's own voice, as a "profile" for speech.</summary>
+    public const string Kokoro = "kokoro";
+
+    /// <summary>
+    /// The workloads a preset can run on, best first: the one it names; else those that serve its mode, the ones
+    /// answering now first, then (for transcription) whisper before audio chat models, since whisper keeps off the card.
+    /// </summary>
+    public async Task<List<WorkloadProfile>> CandidatesAsync(MediaPreset preset, CancellationToken ct = default)
+    {
+        if (preset.Profile is { Length: > 0 } named && named != Kokoro) return [_app.Workloads.GetProfile(named)];
+        var mode = MediaModes.Get(preset.Mode);
+        var list = _app.Workloads.ProfilesFor(mode.Capability).Where(p => p.BaseUrl is not null).ToList();
+        if (preset.Mode == MediaModes.Transcription)
+            list = [.. list.OrderBy(p => WorkloadCapabilities.ApiOf(p) == WorkloadCapabilities.Whisper ? 0 : 1)];
+        var answering = new List<WorkloadProfile>();
+        foreach (var p in list)
+            if (await AnswersAsync(p.BaseUrl!, ct)) answering.Add(p);
+        return [.. answering, .. list.Except(answering)];
+    }
+
+    private async Task<bool> AnswersAsync(string baseUrl, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromMilliseconds(600));
+        foreach (var path in new[] { "/health", "/v1/models" })
+            try { using var r = await _http.GetAsync(baseUrl.TrimEnd('/') + path, cts.Token); if ((int)r.StatusCode < 500 && r.IsSuccessStatusCode) return true; }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { if (cts.IsCancellationRequested) return false; }
+        return false;
+    }
+
+    private bool UsesKokoro(MediaPreset preset, IReadOnlyList<WorkloadProfile> candidates) =>
+        preset.Mode == MediaModes.Speech && (preset.Profile == Kokoro || preset.Profile.Length == 0 && candidates.Count == 0);
+
+    // ---- a job ----
+
+    public async Task<MediaResult> RunAsync(MediaRequest request, Action<MediaProgress> progress, CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(request.OutDir);
+        var preset = request.Preset;
+        var mode = MediaModes.Get(preset.Mode);
+        var candidates = await CandidatesAsync(preset, ct);
+        if (UsesKokoro(preset, candidates)) return await SpeakKokoroAsync(request, progress, ct);
+        var profile = candidates.FirstOrDefault()
+            ?? throw new InvalidOperationException($"Nothing here serves {mode.Name.ToLowerInvariant()}: no AI Workloads profile does ({mode.Capability}). Add one, or let a plugin import some from another program.");
+        await EnsureRunningAsync(profile, progress, ct);
+        var result = WorkloadCapabilities.ApiOf(profile) switch
+        {
+            WorkloadCapabilities.SdServer => await DiffuseAsync(profile, request, progress, ct),
+            WorkloadCapabilities.Whisper => await WhisperAsync(profile, request, progress, ct),
+            WorkloadCapabilities.OpenAiSpeech => await SpeakOpenAiAsync(profile, request, progress, ct),
+            _ => preset.Mode switch
+            {
+                MediaModes.Transcription => await TranscribeChatAsync(profile, request, progress, ct),
+                MediaModes.Vision or MediaModes.Receipts => await LookAsync(profile, request, progress, ct),
+                _ => throw new InvalidOperationException($"{profile.Name} speaks {WorkloadCapabilities.ApiOf(profile)}, which cannot do {mode.Name.ToLowerInvariant()}."),
+            },
+        };
+        result.RanOn ??= profile.Name;
+        return result;
+    }
+
+    private async Task EnsureRunningAsync(WorkloadProfile profile, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        if (profile.Kind == WorkloadProfile.Api || await AnswersAsync(profile.BaseUrl!, ct)) return;
+        progress(new MediaProgress($"Starting {profile.Name}…"));
+        await _app.Workloads.StartAsync(profile.Id, new StartOptions(), ct);
+    }
+
+    private static string? S(IReadOnlyDictionary<string, string> settings, string key) => settings.TryGetValue(key, out var v) && v.Trim().Length > 0 ? v.Trim() : null;
+    private static int? I(IReadOnlyDictionary<string, string> settings, string key) => S(settings, key) is { } v && int.TryParse(v, out var i) ? i : null;
+    private static double? D(IReadOnlyDictionary<string, string> settings, string key) =>
+        S(settings, key) is { } v && double.TryParse(v, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+
+    private static string NewFile(string dir, string stem, string ext) => Path.Combine(dir, $"{stem}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..4]}.{ext}");
+
+    private static string Mime(string ext) => ext.ToLowerInvariant() switch
+    {
+        "png" => "image/png", "jpg" or "jpeg" => "image/jpeg", "webp" => "image/webp", "webm" => "video/webm", "avi" => "video/x-msvideo", "mp4" => "video/mp4",
+        "wav" => "audio/wav", "flac" => "audio/flac", "mp3" => "audio/mpeg", "ogg" => "audio/ogg", "txt" => "text/plain", "srt" => "application/x-subrip",
+        "md" => "text/markdown", "json" => "application/json", _ => "application/octet-stream",
+    };
+
+    private static AiAttachment Saved(string path) => new(path, Mime(Path.GetExtension(path).TrimStart('.')), Path.GetFileName(path));
+
+    // ---- pictures and video: sd-server ----
+
+    private async Task<MediaResult> DiffuseAsync(WorkloadProfile profile, MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var video = r.Preset.Mode == MediaModes.Video;
+        var kind = video ? "vid_gen" : "img_gen";
+        var url = profile.BaseUrl!.TrimEnd('/');
+        var prompt = await HelpAsync(r, progress, ct);
+        // Its own defaults (the size, steps and sampler it was started with) under what the job says.
+        JsonObject body;
+        JsonArray formats;
+        using (var caps = await _http.GetAsync(url + "/sdcpp/v1/capabilities", ct))
+        {
+            if (!caps.IsSuccessStatusCode) return await Txt2ImgAsync(url, prompt, r, progress, ct);
+            var c = JsonNode.Parse(await caps.Content.ReadAsStringAsync(ct)) as JsonObject ?? [];
+            body = (c["defaults_by_mode"]?[kind] ?? c["defaults"]) is JsonObject d ? (JsonObject)d.DeepClone() : [];
+            formats = c["output_formats_by_mode"]?[kind] as JsonArray ?? [];
+        }
+        var s = r.Settings;
+        body["prompt"] = prompt;
+        if (S(s, "negative") is { } neg) body["negative_prompt"] = neg;
+        if (S(s, "size") is { } size && size.Split('x', '×') is [var w, var h] && int.TryParse(w, out var wi) && int.TryParse(h, out var hi)) { body["width"] = wi; body["height"] = hi; }
+        body["seed"] = I(s, "seed") ?? -1;
+        var sample = body["sample_params"] as JsonObject ?? (JsonObject)(body["sample_params"] = new JsonObject());
+        if (I(s, "steps") is { } steps) sample["sample_steps"] = steps;
+        if (S(s, "sampler") is { } sampler) sample["sample_method"] = sampler;
+        if (D(s, "cfg") is { } cfg) (sample["guidance"] as JsonObject ?? (JsonObject)(sample["guidance"] = new JsonObject()))["txt_cfg"] = cfg;
+        if (r.Files.FirstOrDefault(f => f.IsImage) is { } picture)
+        {
+            body["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(picture.Path, ct));
+            if (D(s, "strength") is { } strength) body["strength"] = strength;
+        }
+        if (video)
+        {
+            if (I(s, "frames") is { } frames) body["video_frames"] = frames;
+            if (I(s, "fps") is { } fps) body["fps"] = fps;
+            // webm plays in avamux's player; avi only outside it.
+            body["output_format"] = formats.Any(f => f?.ToString() == "webm") ? "webm" : formats.FirstOrDefault()?.ToString() ?? "avi";
+        }
+        else
+        {
+            body["batch_count"] = Math.Clamp(I(s, "count") ?? 1, 1, 8);
+            body["output_format"] = "png";
+        }
+
+        using var submit = await _http.PostAsync(url + "/sdcpp/v1/" + kind, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        var submitted = JsonNode.Parse(await submit.Content.ReadAsStringAsync(ct)) as JsonObject;
+        if (!submit.IsSuccessStatusCode) throw new InvalidOperationException($"{profile.Name} would not take the job: {Error(submitted) ?? submit.ReasonPhrase}");
+        var job = submitted?["id"]?.ToString() ?? throw new InvalidOperationException($"{profile.Name} gave no job id.");
+        var started = Stopwatch.StartNew();
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(1000, ct);
+                using var poll = await _http.GetAsync($"{url}/sdcpp/v1/jobs/{job}", ct);
+                var state = JsonNode.Parse(await poll.Content.ReadAsStringAsync(ct)) as JsonObject ?? [];
+                switch (state["status"]?.ToString())
+                {
+                    case "queued": progress(new MediaProgress($"Waiting in {profile.Name}'s queue (place {state["queue_position"]})")); continue;
+                    case "generating": progress(new MediaProgress($"{(video ? "Making the video" : "Making the picture")}, {started.Elapsed.TotalSeconds:0} s")); continue;
+                    case "completed":
+                    {
+                        var result = new MediaResult();
+                        var res = state["result"] as JsonObject ?? [];
+                        if (video)
+                        {
+                            var ext = res["output_format"]?.ToString() ?? "avi";
+                            var file = NewFile(r.OutDir, "video", ext);
+                            await File.WriteAllBytesAsync(file, Convert.FromBase64String(res["b64_json"]?.ToString() ?? ""), ct);
+                            result.Files.Add(Saved(file));
+                            result.Text = $"{res["frame_count"]} frames at {res["fps"]} a second, in {started.Elapsed.TotalSeconds:0} s.";
+                        }
+                        else
+                        {
+                            foreach (var image in (res["images"] as JsonArray ?? []).OfType<JsonObject>())
+                            {
+                                var file = NewFile(r.OutDir, "image", res["output_format"]?.ToString() ?? "png");
+                                await File.WriteAllBytesAsync(file, Convert.FromBase64String(image["b64_json"]?.ToString() ?? ""), ct);
+                                result.Files.Add(Saved(file));
+                            }
+                            result.Text = $"In {started.Elapsed.TotalSeconds:0} s.";
+                        }
+                        if (prompt != r.Prompt) result.Text = $"Prompt: {prompt}\n\n{result.Text}";
+                        return result;
+                    }
+                    case "failed": throw new InvalidOperationException($"{profile.Name} failed: {Error(state) ?? "it did not say why"}");
+                    case "cancelled": throw new OperationCanceledException();
+                    default: if (!poll.IsSuccessStatusCode) throw new InvalidOperationException($"{profile.Name} lost the job ({(int)poll.StatusCode})."); continue;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            try { using var _ = await _http.PostAsync($"{url}/sdcpp/v1/jobs/{job}/cancel", null, CancellationToken.None); } catch (HttpRequestException) { }
+            throw;
+        }
+    }
+
+    private static string? Error(JsonObject? o) => o?["error"] switch { JsonObject e => e["message"]?.ToString(), JsonValue v => v.ToString(), _ => null };
+
+    /// <summary>sd-servers without the job API: the WebUI-style one, which answers when the picture is made.</summary>
+    private async Task<MediaResult> Txt2ImgAsync(string url, string prompt, MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var s = r.Settings;
+        var body = new JsonObject { ["prompt"] = prompt, ["negative_prompt"] = S(s, "negative") ?? "", ["seed"] = I(s, "seed") ?? -1, ["batch_size"] = I(s, "count") ?? 1 };
+        if (S(s, "size") is { } size && size.Split('x') is [var w, var h]) { body["width"] = int.Parse(w); body["height"] = int.Parse(h); }
+        if (I(s, "steps") is { } steps) body["steps"] = steps;
+        if (D(s, "cfg") is { } cfg) body["cfg_scale"] = cfg;
+        if (S(s, "sampler") is { } sampler) body["sampler_name"] = sampler;
+        progress(new MediaProgress("Making the picture…"));
+        using var response = await _http.PostAsync(url + "/sdapi/v1/txt2img", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        var o = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) as JsonObject;
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"The image server said: {Error(o) ?? response.ReasonPhrase}");
+        var result = new MediaResult();
+        foreach (var image in (o?["images"] as JsonArray ?? []))
+        {
+            var file = NewFile(r.OutDir, "image", "png");
+            await File.WriteAllBytesAsync(file, Convert.FromBase64String(image?.ToString() ?? ""), ct);
+            result.Files.Add(Saved(file));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The prompt helper: a chat model turns a description into the prompt the image model knows (tags for
+    /// Illustrious or Pony), when the preset has one and its server is answering (it is not started for this).
+    /// </summary>
+    private async Task<string> HelpAsync(MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        if (r.Preset.PromptHelper is not { Length: > 0 } helper || r.Prompt.Trim().Length == 0) return r.Prompt;
+        progress(new MediaProgress("Writing the prompt…"));
+        try
+        {
+            var run = await _app.Ai.RunAsync(new AiRunRequest
+            {
+                Prompt = r.Prompt, ProviderId = helper, Label = "Prompt for " + r.Preset.Name, Effort = "off",
+                SystemPrompt = r.Preset.SystemPrompt is { Length: > 0 } sp ? sp
+                    : "Rewrite the user's description as a prompt for an image model: comma-separated tags and short phrases, most important first. Reply with the prompt alone.",
+            }, null, ct);
+            return run.Ok && run.Text.Trim().Length > 0 ? run.Text.Trim().Trim('"') : r.Prompt;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Warn("media", "The prompt helper failed: " + ex.Message);
+            return r.Prompt;
+        }
+    }
+
+    // ---- speech ----
+
+    private async Task<MediaResult> SpeakKokoroAsync(MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        if (r.Prompt.Trim().Length == 0) throw new ArgumentException("Write what to say.");
+        progress(new MediaProgress("Speaking with Kokoro…"));
+        var file = NewFile(r.OutDir, "speech", "wav");
+        await _app.Speech.SynthesizeAsync(r.Prompt, file, new Ai.SpeechVoice(S(r.Settings, "voice"), D(r.Settings, "speed")), ct);
+        var result = new MediaResult { RanOn = "Kokoro", Text = $"{Wav.Seconds(file):0.0} s." };
+        result.Files.Add(Saved(file));
+        return result;
+    }
+
+    private async Task<MediaResult> SpeakOpenAiAsync(WorkloadProfile profile, MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        if (r.Prompt.Trim().Length == 0) throw new ArgumentException("Write what to say.");
+        progress(new MediaProgress($"Speaking with {profile.Name}…"));
+        // A clip attached is the voice to copy.
+        var voice = r.Files.FirstOrDefault(f => f.MimeType.StartsWith("audio/", StringComparison.Ordinal))?.Path ?? S(r.Settings, "voice");
+        var body = new JsonObject { ["input"] = r.Prompt, ["response_format"] = "wav", ["language"] = S(r.Settings, "language") ?? "en", ["speed"] = D(r.Settings, "speed") ?? 1.0 };
+        if (voice is not null) body["voice"] = Ai.AiService.ExpandHome(voice);
+        using var response = await _http.PostAsync(profile.BaseUrl!.TrimEnd('/') + "/v1/audio/speech", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{profile.Name} said: {(await response.Content.ReadAsStringAsync(ct)).Trim()}");
+        var ext = response.Content.Headers.ContentType?.MediaType == "audio/flac" ? "flac" : "wav";
+        var file = NewFile(r.OutDir, "speech", ext);
+        await File.WriteAllBytesAsync(file, await response.Content.ReadAsByteArrayAsync(ct), ct);
+        var result = new MediaResult();
+        result.Files.Add(Saved(file));
+        return result;
+    }
+
+    // ---- transcription ----
+
+    private static AiAttachment Recording(MediaRequest r) =>
+        r.Files.FirstOrDefault(f => f.MimeType.StartsWith("audio/", StringComparison.Ordinal) || f.MimeType.StartsWith("video/", StringComparison.Ordinal))
+        ?? throw new ArgumentException("Attach the audio or video to transcribe.");
+
+    /// <summary>16 kHz mono WAV, as whisper.cpp and the audio models want it, made with ffmpeg.</summary>
+    private static async Task<string> Wav16kAsync(string source, string dir, CancellationToken ct)
+    {
+        var file = Path.Combine(dir, $"rec-{Guid.NewGuid():N}.wav");
+        var r = await Shell.RunAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", file], null, null, TimeSpan.FromMinutes(10), ct);
+        if (r.ExitCode != 0 || !File.Exists(file)) throw new InvalidOperationException("ffmpeg could not read the recording: " + r.Stderr.Trim());
+        return file;
+    }
+
+    private async Task<MediaResult> WhisperAsync(WorkloadProfile profile, MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var source = Recording(r);
+        progress(new MediaProgress("Preparing the recording…"));
+        var wav = await Wav16kAsync(source.Path, r.OutDir, ct);
+        try
+        {
+            progress(new MediaProgress($"Transcribing {Wav.Seconds(wav):0} s with {profile.Name}…"));
+            var times = S(r.Settings, "timestamps") == "yes";
+            using var form = new MultipartFormDataContent();
+            var audio = new ByteArrayContent(await File.ReadAllBytesAsync(wav, ct));
+            audio.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+            form.Add(audio, "file", "audio.wav");
+            form.Add(new StringContent(times ? "verbose_json" : "json"), "response_format");
+            form.Add(new StringContent("0.0"), "temperature");
+            if (S(r.Settings, "language") is { } lang && lang != "auto") form.Add(new StringContent(lang), "language");
+            var path = InferencePath(profile);
+            using var response = await _http.PostAsync(profile.BaseUrl!.TrimEnd('/') + path, form, ct);
+            var text = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{profile.Name} said: {text.Trim()}");
+            var o = JsonNode.Parse(text) as JsonObject ?? [];
+            var transcript = times ? Timed(o) : o["text"]?.ToString()?.Trim() ?? "";
+            return Transcript(transcript, r, Path.GetFileNameWithoutExtension(source.Name));
+        }
+        finally { try { File.Delete(wav); } catch (IOException) { } }
+    }
+
+    private static string InferencePath(WorkloadProfile p)
+    {
+        var words = (p.Command + " " + string.Join(' ', p.Args)).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var at = Array.IndexOf(words, "--inference-path");
+        return at >= 0 && at + 1 < words.Length ? words[at + 1].Trim('\'', '"') : "/inference";
+    }
+
+    private static string Timed(JsonObject o)
+    {
+        var sb = new StringBuilder();
+        foreach (var seg in (o["segments"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var start = TimeSpan.FromSeconds(seg["start"]?.GetValue<double>() ?? 0);
+            sb.Append($"[{(int)start.TotalMinutes:00}:{start.Seconds:00}] ").Append(seg["text"]?.ToString()?.Trim()).Append('\n');
+        }
+        return sb.Length > 0 ? sb.ToString().TrimEnd() : o["text"]?.ToString()?.Trim() ?? "";
+    }
+
+    private static MediaResult Transcript(string text, MediaRequest r, string stem)
+    {
+        var result = new MediaResult { Text = text.Length > 0 ? text : "(No speech was heard.)" };
+        if (text.Length > 0)
+        {
+            var file = NewFile(r.OutDir, stem + "-transcript", "txt");
+            File.WriteAllText(file, text + "\n");
+            result.Files.Add(Saved(file));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// An audio chat model (Voxtral …) writes down what it hears. The recording goes before the words, and the words
+    /// are not "Transcribe this audio": models trained on that refuse it.
+    /// </summary>
+    private async Task<MediaResult> TranscribeChatAsync(WorkloadProfile profile, MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var source = Recording(r);
+        var wav = await Wav16kAsync(source.Path, r.OutDir, ct);
+        try
+        {
+            progress(new MediaProgress($"Listening to {Wav.Seconds(wav):0} s with {profile.Name}…"));
+            var content = new JsonArray
+            {
+                new JsonObject { ["type"] = "input_audio", ["input_audio"] = new JsonObject { ["data"] = Convert.ToBase64String(await File.ReadAllBytesAsync(wav, ct)), ["format"] = "wav" } },
+                new JsonObject { ["type"] = "text", ["text"] = r.Prompt.Trim().Length > 0 ? r.Prompt : "Write out what is said in this recording, word for word." },
+            };
+            var text = await ChatAsync(profile, null, content, progress, ct);
+            return Transcript(text.Trim(), r, Path.GetFileNameWithoutExtension(source.Name));
+        }
+        finally { try { File.Delete(wav); } catch (IOException) { } }
+    }
+
+    // ---- pictures read: vision and receipts ----
+
+    public const string ReceiptPrompt = """
+        You read receipts. For each receipt in the pictures, write:
+        the shop, the date (YYYY-MM-DD) and time if shown, then a Markdown table of every line item (item, quantity, price), then the subtotal, tax, total and how it was paid.
+        Copy names and amounts exactly as printed; write "?" where you cannot read something. Then a JSON object with the same facts in a ```json block:
+        {"shop": "", "date": "", "items": [{"name": "", "quantity": 1, "price": 0.0}], "subtotal": 0.0, "tax": 0.0, "total": 0.0, "currency": "", "payment": ""}
+        """;
+
+    private async Task<MediaResult> LookAsync(WorkloadProfile profile, MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var pictures = r.Files.Where(f => f.IsImage).ToList();
+        if (pictures.Count == 0) throw new ArgumentException(r.Preset.Mode == MediaModes.Receipts ? "Attach the receipt (a picture)." : "Attach a picture.");
+        var content = new JsonArray();
+        foreach (var p in pictures)
+            content.Add((JsonNode)new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = $"data:{p.MimeType};base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(p.Path, ct))}" } });
+        var detail = S(r.Settings, "detail") ?? "normal";
+        var ask = r.Prompt.Trim().Length > 0 ? r.Prompt
+            : r.Preset.Mode == MediaModes.Receipts ? "Read this receipt."
+            : detail == "brief" ? "Describe this picture in a sentence or two." : detail == "thorough" ? "Describe this picture thoroughly: what is in it, where, the text in it, and anything notable." : "Describe this picture.";
+        content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = ask });
+        var system = r.Preset.SystemPrompt is { Length: > 0 } sp ? sp : r.Preset.Mode == MediaModes.Receipts ? ReceiptPrompt : null;
+        progress(new MediaProgress($"Looking with {profile.Name}…"));
+        var text = await ChatAsync(profile, system, content, progress, ct);
+        var result = new MediaResult { Text = text.Trim() };
+        if (r.Preset.Mode == MediaModes.Receipts && System.Text.RegularExpressions.Regex.Match(text, "```json\\s*([\\s\\S]*?)```") is { Success: true } json)
+        {
+            var file = NewFile(r.OutDir, "receipt", "json");
+            await File.WriteAllTextAsync(file, json.Groups[1].Value.Trim() + "\n", ct);
+            result.Files.Add(Saved(file));
+        }
+        return result;
+    }
+
+    /// <summary>One streamed chat request (OpenAI's API), its text passed on as it comes.</summary>
+    private async Task<string> ChatAsync(WorkloadProfile profile, string? system, JsonArray content, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var messages = new JsonArray();
+        if (system is not null) messages.Add((JsonNode)new JsonObject { ["role"] = "system", ["content"] = system });
+        messages.Add((JsonNode)new JsonObject { ["role"] = "user", ["content"] = content });
+        var body = new JsonObject
+        {
+            ["model"] = Ai.HarnessProvider.ServedName(profile) ?? profile.Id, ["messages"] = messages, ["stream"] = true, ["temperature"] = 0.2,
+            ["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false },
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, profile.BaseUrl!.TrimEnd('/') + "/v1/chat/completions")
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        if (profile.ApiKeyEnv.Length > 0 && Environment.GetEnvironmentVariable(profile.ApiKeyEnv) is { Length: > 0 } key) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{profile.Name} said: {(await response.Content.ReadAsStringAsync(ct)).Trim()}");
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        var text = new StringBuilder();
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            var data = line[5..].Trim();
+            if (data == "[DONE]") break;
+            JsonObject? chunk;
+            try { chunk = JsonNode.Parse(data) as JsonObject; } catch (JsonException) { continue; }
+            if (chunk?["choices"]?[0]?["delta"]?["content"]?.ToString() is { Length: > 0 } piece)
+            {
+                text.Append(piece);
+                progress(new MediaProgress("", TextDelta: piece));
+            }
+        }
+        return Ai.HarnessCompaction.Clean(text.ToString());
+    }
+}

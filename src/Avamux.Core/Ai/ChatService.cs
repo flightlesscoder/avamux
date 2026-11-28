@@ -29,6 +29,8 @@ public sealed class AiChat
     public List<AiChatMessage> Messages { get; set; } = [];
     /// <summary>For each parent ("" for the first message), the child on the branch shown.</summary>
     public Dictionary<string, string> Selected { get; set; } = [];
+    /// <summary>A media chat's own settings (size, steps, voice …), on top of its preset's.</summary>
+    public Dictionary<string, string> MediaSettings { get; set; } = [];
 }
 
 public sealed class AiChatMessage
@@ -62,6 +64,8 @@ public sealed class AiChatMessage
     [JsonIgnore] public bool IsWriting { get; set; }
     /// <summary>Assistant messages: thinking now (no text yet).</summary>
     [JsonIgnore] public bool IsThinking { get; set; }
+    /// <summary>Assistant messages: how a long job is going, while it runs.</summary>
+    [JsonIgnore] public string? Progress { get; set; }
 }
 
 public sealed class AiChatTool
@@ -724,6 +728,10 @@ public sealed class ChatService : IAsyncDisposable
                     if (u.CostUsd is { } cost) c.CostUsd = cost;
                     break;
                 case AiStatus s: m.Notes.Add(s.Text); break;
+                case AiProgress pr: m.Progress = pr.Text; break;
+                case AiFiles files:
+                    foreach (var f in files.Files) m.Attachments.Add(new AiChatAttachment(f.Path, f.MimeType, f.Name));
+                    break;
                 case AiCompacted compacted:
                     if (compacted.KeptFromMessageId is { } kept && c.Messages.FirstOrDefault(x => x.Id == kept) is { } from) from.CompactedSummary = compacted.Summary;
                     m.Notes.Add($"Compacted the conversation: {compacted.MessagesSummarized} earlier messages are now a summary.");
@@ -733,6 +741,7 @@ public sealed class ChatService : IAsyncDisposable
                     if (live.ThinkingSince is { } s3) { m.ThinkingSeconds = (m.ThinkingSeconds ?? 0) + (DateTime.Now - s3).TotalSeconds; live.ThinkingSince = null; }
                     m.Stopped = f.StopReason == "stopped";
                     m.IsWriting = false;
+                    m.Progress = null;
                     m.IsThinking = false;
                     listChanged = true;
                     break;
@@ -749,7 +758,7 @@ public sealed class ChatService : IAsyncDisposable
                 lock (_gate) live.Requests.RemoveAll(r => r.Id == closed.Id);
                 break;
         }
-        if (e is AiTextDelta or AiThinkingDelta) { SaveSoon(c.Id); Raise(c.Id); }
+        if (e is AiTextDelta or AiThinkingDelta or AiProgress) { SaveSoon(c.Id); Raise(c.Id); }
         else Touched(c, listChanged);
     }
 

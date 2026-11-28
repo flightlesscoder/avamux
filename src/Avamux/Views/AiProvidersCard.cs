@@ -109,7 +109,7 @@ public sealed class AiProvidersCard : UserControl
     private async Task EditAsync(AiProviderConfig? existing)
     {
         var c = existing?.Clone() ?? new AiProviderConfig { Kind = ClaudeCodeProvider.KindId };
-        var kinds = Ai.Kinds.ToList();
+        var kinds = Ai.Kinds.Where(k => k.Kind != Avamux.Core.Media.MediaProvider.KindId).ToList();
         var kind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = existing is null };
         foreach (var k in kinds) kind.Items.Add(new ComboBoxItem { Content = $"{k.DisplayName}: {k.Description}", Tag = k.Kind });
         kind.SelectedIndex = Math.Max(0, kinds.FindIndex(k => k.Kind == c.Kind));

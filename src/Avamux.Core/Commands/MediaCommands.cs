@@ -1,0 +1,99 @@
+using System.Text.Json.Nodes;
+using Avamux.Core.Ai;
+using Avamux.Core.Media;
+using Avamux.Plugins;
+
+namespace Avamux.Core.Commands;
+
+public sealed partial class CommandRegistry
+{
+    private void AddMediaCommands(AppServices s)
+    {
+        static JsonObject Preset(MediaPreset p) => new()
+        {
+            ["id"] = p.Id, ["name"] = p.Name, ["mode"] = p.Mode, ["profile"] = p.Profile.Length > 0 ? p.Profile : "(best for the mode)",
+            ["settings"] = p.Settings.Count == 0 ? null : string.Join(", ", p.Settings.Select(x => $"{x.Key}={x.Value}")),
+            ["promptHelper"] = p.PromptHelper, ["from"] = p.From ?? "you", ["description"] = p.Description,
+        };
+        static Dictionary<string, string> Pairs(IEnumerable<string> items) =>
+            items.Select(x => x.Split('=', 2)).Where(x => x.Length == 2 && x[0].Trim().Length > 0).ToDictionary(x => x[0].Trim(), x => x[1].Trim());
+
+        Add("media modes", "The media modes: what each makes or reads, what a workload must serve for it, and its settings.", [], _ =>
+            new JsonArray(MediaModes.All.Select(m => (JsonNode)new JsonObject
+            {
+                ["id"] = m.Id, ["name"] = m.Name, ["needs"] = m.Capability, ["settings"] = string.Join(", ", m.Settings.Select(x => x.Key)), ["description"] = m.Description,
+                ["workloads"] = string.Join(", ", s.Workloads.ProfilesFor(m.Capability).Select(p => p.Name).DefaultIfEmpty(m.Id == MediaModes.Speech && s.Speech.Configured ? "Kokoro" : "(none)")),
+            }).ToArray()));
+        Add("media presets", "The media presets (modes with saved settings: their own name, workload and settings), the plain modes first.",
+            [O("mode", "Only those of this mode.")], a =>
+                new JsonArray(s.Media.Presets.Where(p => a.Str("mode") is not { } m || p.Mode == m).Select(p => (JsonNode)Preset(p)).ToArray()));
+        CommandParam[] fields =
+        [
+            O("mode", "image, video, speech, transcription, vision, receipts or music."), O("profile", "The AI Workloads profile it runs on (kokoro for avamux's own voice); empty: the best for the mode."),
+            M("setting", "A setting, key=value (size=1024x1024, steps=26, voice=af_nova …; see `media modes`); once for each."),
+            O("description", "A line about it."), O("system-prompt", "Vision and receipts: what the model is told. Image: the prompt helper's instruction."),
+            O("prompt-helper", "Image and video: an AI Chat provider whose model rewrites the description first (as tags); empty: none."),
+        ];
+        void Apply(MediaPreset p, Args a)
+        {
+            if (a.Str("mode") is { } mode) p.Mode = MediaModes.Get(mode).Id;
+            if (a.Str("profile") is { } profile) p.Profile = profile;
+            if (a.Has("setting")) foreach (var (k, v) in Pairs(a.List("setting"))) { if (v.Length == 0) p.Settings.Remove(k); else p.Settings[k] = v; }
+            if (a.Str("description") is { } d) p.Description = d;
+            if (a.Str("system-prompt") is { } sp) p.SystemPrompt = sp.Length > 0 ? sp : null;
+            if (a.Str("prompt-helper") is { } ph) p.PromptHelper = ph.Length > 0 ? ph : null;
+        }
+        Add("media preset add", "Adds a media preset: a mode with its own name, workload and settings (\"Chroma Fine\": image on Chroma, 30 steps).",
+            [P("name", "Its name.", true), .. fields], a =>
+        {
+            var p = new MediaPreset { Name = a.Require("name"), Mode = a.Str("mode") ?? MediaModes.Image };
+            Apply(p, a);
+            return Preset(s.Media.SavePreset(p));
+        });
+        Add("media preset set", "Changes a media preset (one that comes with avamux or a plugin becomes your own, changed).", [P("preset", "Its id or name.", true), O("name", "A new name."), .. fields], a =>
+        {
+            var p = s.Media.GetPreset(a.Require("preset")).Clone();
+            if (a.Str("name") is { Length: > 0 } n) p.Name = n;
+            Apply(p, a);
+            return Preset(s.Media.SavePreset(p));
+        });
+        Add("media preset remove", "Removes a media preset of yours.", [P("preset", "Its id or name.", true)], a => { s.Media.RemovePreset(a.Require("preset")); return "removed"; });
+        Add("media run", "Runs one media job and prints what it said and the files it made: a picture, a video, speech, a transcript, a description, a receipt read.",
+        [
+            P("preset", "A preset or mode (image, video, speech, transcription, vision, receipts).", true), Rest("prompt", "The description, the text to say, or the question."),
+            M("file", "A file to give it: a picture to change or read, a recording to transcribe, a voice to copy; once for each."),
+            M("setting", "A setting for this job, key=value; once for each."), O("out", "The folder for what it makes (default: ai/media in the data folder)."),
+        ], async a =>
+        {
+            var preset = s.Media.GetPreset(a.Require("preset"));
+            var settings = new Dictionary<string, string>(preset.Settings);
+            foreach (var (k, v) in Pairs(a.List("setting"))) settings[k] = v;
+            var files = a.List("file").Select(f => AiService.ExpandHome(f)).Select(f =>
+                File.Exists(f) ? new AiAttachment(f, Mime(f), Path.GetFileName(f)) : throw new FileNotFoundException($"There is no file {f}.")).ToList();
+            var outDir = a.Str("out") is { Length: > 0 } o ? AiService.ExpandHome(o) : Path.Combine(s.Paths.DataDir, "ai", "media");
+            var said = new List<string>();
+            var result = await s.Media.RunAsync(new MediaRequest(preset, a.Str("prompt") ?? "", files, settings, outDir), p => { if (p.TextDelta is null && p.Text.Length > 0) said.Add(p.Text); });
+            return new JsonObject
+            {
+                ["text"] = result.Text, ["ranOn"] = result.RanOn,
+                ["files"] = new JsonArray(result.Files.Select(f => (JsonNode)new JsonObject { ["path"] = f.Path, ["mimeType"] = f.MimeType }).ToArray()),
+            };
+        });
+        Add("media chat", "Opens a media chat in AI Chat: a mode or preset instead of an agent.",
+            [P("preset", "A preset or mode (default image)."), Rest("message", "A first message to send."), O("title", "Title.")], async a =>
+        {
+            var preset = s.Media.GetPreset(a.Str("preset") ?? MediaModes.Image);
+            var request = new AiChatRequest { ProviderId = MediaProvider.ProviderId, Model = preset.Id, Title = a.Str("title") ?? preset.Name, Send = a.Str("message") };
+            return s.Ai.ChatHost is { } host ? await host.OpenChatAsync(request) : s.Ai.Chats.Create(request).Id;
+        });
+    }
+
+    /// <summary>A file's type, by its extension, for what media jobs are given.</summary>
+    internal static string Mime(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", ".gif" => "image/gif", ".bmp" => "image/bmp",
+        ".wav" => "audio/wav", ".mp3" => "audio/mpeg", ".flac" => "audio/flac", ".ogg" or ".oga" or ".opus" => "audio/ogg", ".m4a" => "audio/mp4",
+        ".mp4" or ".m4v" => "video/mp4", ".webm" => "video/webm", ".mkv" => "video/x-matroska", ".avi" => "video/x-msvideo", ".mov" => "video/quicktime",
+        _ => "application/octet-stream",
+    };
+}

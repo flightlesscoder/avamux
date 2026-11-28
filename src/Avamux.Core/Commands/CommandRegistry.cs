@@ -248,6 +248,7 @@ public sealed partial class CommandRegistry
         r.AddPluginCommands(s!);
         r.AddAiCommands(s!);
         r.AddWorkloadCommands(s!);
+        r.AddMediaCommands(s!);
         return r;
     }
 }

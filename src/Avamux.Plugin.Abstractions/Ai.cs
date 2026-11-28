@@ -197,6 +197,10 @@ public sealed record AiQuestionRequest(string Id, IReadOnlyList<AiQuestion> Ques
 /// <summary>The request was answered elsewhere or withdrawn (the turn was stopped).</summary>
 public sealed record AiRequestClosed(string Id) : AiEvent;
 public sealed record AiStatus(string Text) : AiEvent;
+/// <summary>How a long job is going ("Making the picture, 14 s"), shown while it runs and not kept; null text clears it.</summary>
+public sealed record AiProgress(string? Text, double? Fraction = null) : AiEvent;
+/// <summary>Files the reply made (pictures, audio, video, transcripts), kept with it and shown in it.</summary>
+public sealed record AiFiles(IReadOnlyList<AiAttachment> Files) : AiEvent;
 /// <summary>
 /// The conversation was compacted: what came before <paramref name="KeptFromMessageId"/> (an <see cref="AiUserMessage.Id"/>)
 /// is now <paramref name="Summary"/>. avamux keeps it with that message, so a session started again goes on from it.

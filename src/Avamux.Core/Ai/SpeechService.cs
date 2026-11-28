@@ -24,6 +24,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     private readonly object _gate = new();
     private readonly Queue<(long Id, string Wav, double Volume)> _ready = new();
     private readonly Dictionary<long, double> _expected = []; // sentence id → the volume to play it at
+    private readonly Dictionary<long, TaskCompletionSource<string>> _files = []; // sentence id → its wav, for SynthesizeAsync
     private JsonLinesProcess? _helper;
     private TaskCompletionSource<string?>? _starting;
     private Process? _player;
@@ -145,13 +146,15 @@ public sealed partial class SpeechService : IAsyncDisposable
             LastError = error;
             Log.Warn("speech", "Kokoro: " + error);
             if (_starting is { Task.IsCompleted: false } s) s.TrySetResult(error);
-            if (o["id"] is JsonValue idv && idv.TryGetValue<long>(out var failed)) lock (_gate) _expected.Remove(failed);
+            if (o["id"] is JsonValue idv && idv.TryGetValue<long>(out var failed))
+                lock (_gate) { _expected.Remove(failed); if (_files.Remove(failed, out var f)) f.TrySetException(new InvalidOperationException("Kokoro: " + error)); }
             return;
         }
         if (o["wav"]?.GetValue<string>() is { } wav && o["id"] is JsonValue v && v.TryGetValue<long>(out var id))
         {
             lock (_gate)
             {
+                if (_files.Remove(id, out var file)) { file.TrySetResult(wav); return; }
                 if (!_expected.Remove(id, out var volume)) { TryDelete(wav); return; } // stopped since
                 _ready.Enqueue((id, wav, volume));
                 _playing ??= Task.Run(PlayLoopAsync);
@@ -299,6 +302,49 @@ public sealed partial class SpeechService : IAsyncDisposable
         _idle?.Change(Timeout.Infinite, Timeout.Infinite);
         var name = voice?.Voice is { Length: > 0 } v ? v : s.Voice;
         _ = helper.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = name, ["speed"] = voice?.Speed ?? s.Speed });
+    }
+
+    /// <summary>
+    /// Speaks text into a WAV file rather than aloud (a sentence at a time, joined), starting Kokoro if it is not
+    /// running. What is being said aloud meanwhile is not disturbed.
+    /// </summary>
+    public async Task SynthesizeAsync(string text, string outFile, SpeechVoice? voice = null, CancellationToken ct = default)
+    {
+        if (_helper is not { HasExited: false } && await StartAsync() is { } problem) throw new InvalidOperationException(problem);
+        var helper = _helper ?? throw new InvalidOperationException("Kokoro is not running.");
+        var s = Settings;
+        var parts = new List<string>();
+        foreach (var sentence in Sentences(Speakable(text)))
+        {
+            var id = Interlocked.Increment(ref _next);
+            var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate) _files[id] = done;
+            await helper.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = voice?.Voice is { Length: > 0 } v ? v : s.Voice, ["speed"] = voice?.Speed ?? s.Speed });
+            try { parts.Add(await done.Task.WaitAsync(TimeSpan.FromMinutes(2), ct)); }
+            finally { lock (_gate) _files.Remove(id); }
+        }
+        if (parts.Count == 0) throw new ArgumentException("There is nothing to say.");
+        Wav.Join(parts, outFile);
+        foreach (var p in parts) TryDelete(p);
+    }
+
+    /// <summary>Text cut into sentences (a long one is cut at commas), as Kokoro says them best.</summary>
+    internal static IEnumerable<string> Sentences(string text)
+    {
+        foreach (var raw in System.Text.RegularExpressions.Regex.Split(text, @"(?<=[.!?…])\s+|\n+"))
+        {
+            var sentence = raw.Trim();
+            if (sentence.Length == 0) continue;
+            if (sentence.Length <= 400) { yield return sentence; continue; }
+            var current = new System.Text.StringBuilder();
+            foreach (var piece in sentence.Split(", "))
+            {
+                if (current.Length + piece.Length > 380 && current.Length > 0) { yield return current.ToString(); current.Clear(); }
+                if (current.Length > 0) current.Append(", ");
+                current.Append(piece);
+            }
+            if (current.Length > 0) yield return current.ToString();
+        }
     }
 
     /// <summary>Stops speaking: what is playing, and what was waiting to be.</summary>

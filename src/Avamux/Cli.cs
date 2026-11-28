@@ -64,6 +64,8 @@ internal static class Cli
         // Paths are relative to where the CLI was run, not to the app's working folder.
         foreach (var key in new[] { "cwd", "file", "out", "dir" })
             if (a[key] is JsonValue v && v.TryGetValue<string>(out var p)) a[key] = Path.GetFullPath(p);
+        if (cmd.Name is "media run" && a["file"] is JsonArray mediaFiles)
+            a["file"] = new JsonArray(mediaFiles.Select(f => (JsonNode)Path.GetFullPath(f!.GetValue<string>())).ToArray());
         if (cmd.Name is "browser upload" && a["files"] is JsonArray files)
             a["files"] = new JsonArray(files.Select(f => (JsonNode)Path.GetFullPath(f!.GetValue<string>())).ToArray());
         // The terminal tab this runs in, so browser commands act on the pane beside it.

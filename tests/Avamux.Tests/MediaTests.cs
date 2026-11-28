@@ -1,0 +1,255 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using Avamux.Core;
+using Avamux.Core.Ai;
+using Avamux.Core.Media;
+using Avamux.Core.Workloads;
+using Avamux.Plugins;
+
+namespace Avamux.Tests;
+
+/// <summary>Media modes and presets, and media jobs against stand-ins for sd-server, whisper-server, a speech server and a vision model.</summary>
+public class MediaTests
+{
+    /// <summary>A small HTTP server on a free port: each request goes to <see cref="Handle"/> (method, path, body) → (status, type, body).</summary>
+    internal sealed class Http : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        public int Port { get; }
+        public string Url => $"http://127.0.0.1:{Port}";
+        public List<(string Method, string Path, byte[] Body, string? Type)> Seen { get; } = [];
+        public Func<string, string, byte[], (int Status, string Type, byte[] Body)> Handle { get; set; } = (_, _, _) => (404, "text/plain", "no"u8.ToArray());
+
+        public Http()
+        {
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(AcceptAsync);
+        }
+
+        private async Task AcceptAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_stop.Token); } catch { return; }
+                _ = Task.Run(() => ServeAsync(client));
+            }
+        }
+
+        private async Task ServeAsync(TcpClient client)
+        {
+            using var _ = client;
+            var stream = client.GetStream();
+            var head = new List<byte>();
+            var one = new byte[1];
+            while (await stream.ReadAsync(one) == 1) { head.Add(one[0]); if (head.Count >= 4 && head[^4] == '\r' && head[^3] == '\n' && head[^2] == '\r' && head[^1] == '\n') break; }
+            var lines = Encoding.ASCII.GetString(head.ToArray()).Split("\r\n");
+            var first = lines[0].Split(' ');
+            if (first.Length < 2) return;
+            var length = lines.Select(l => l.Split(':', 2)).Where(p => p.Length == 2 && p[0].Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase)).Select(p => int.Parse(p[1].Trim())).FirstOrDefault();
+            var type = lines.Select(l => l.Split(':', 2)).Where(p => p.Length == 2 && p[0].Trim().Equals("Content-Type", StringComparison.OrdinalIgnoreCase)).Select(p => p[1].Trim()).FirstOrDefault();
+            var body = new byte[length];
+            var read = 0;
+            while (read < length) { var n = await stream.ReadAsync(body.AsMemory(read)); if (n == 0) break; read += n; }
+            lock (Seen) Seen.Add((first[0], first[1], body, type));
+            var (status, ctype, payload) = Handle(first[0], first[1], body);
+            var header = $"HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(header));
+            await stream.WriteAsync(payload);
+        }
+
+        public static (int, string, byte[]) Json(JsonNode node, int status = 200) => (status, "application/json", Encoding.UTF8.GetBytes(node.ToJsonString()));
+
+        public ValueTask DisposeAsync() { _stop.Cancel(); _listener.Stop(); return ValueTask.CompletedTask; }
+    }
+
+    private static readonly byte[] Png = Convert.FromHexString("89504E470D0A1A0A0000000D4948445200000001000000010806000000" + "1F15C4890000000D49444154789C6360000002000154A24F5D0000000049454E44AE426082");
+
+    [Fact]
+    public async Task Every_mode_is_a_preset_and_presets_of_ones_own_and_of_plugins_come_with_them()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        Assert.Equal(["image", "video", "speech", "transcription", "vision", "receipts", "music"], app.Media.Presets.Take(7).Select(p => p.Id));
+        app.Media.PresetSources.Add(() => [new MediaPreset { Id = "chroma-fine", Name = "Chroma Fine", Mode = "image", Settings = { ["steps"] = "30" } }]);
+        Assert.Equal("30", app.Media.GetPreset("Chroma Fine").Settings["steps"]);
+        Assert.NotNull(app.Media.GetPreset("chroma-fine").From);
+
+        var mine = app.Media.SavePreset(new MediaPreset { Name = "Big pictures", Mode = "image", Settings = { ["size"] = "1024x1024" } });
+        Assert.Equal("big-pictures", mine.Id);
+        Assert.Null(mine.From);
+        await using (var again = new AppServices(box.Paths)) Assert.Equal("1024x1024", again.Media.GetPreset("big-pictures").Settings["size"]); // kept
+        Assert.Throws<ArgumentException>(() => app.Media.RemovePreset("chroma-fine")); // a plugin's
+        app.Media.RemovePreset("Big pictures");
+        Assert.Null(app.Media.Preset("big-pictures"));
+        Assert.Throws<ArgumentException>(() => app.Media.SavePreset(new MediaPreset { Name = "x", Mode = "painting" }));
+    }
+
+    private static WorkloadProfile Command(string name, string url, params string[] caps) =>
+        new() { Name = name, Kind = WorkloadProfile.CommandKind, Command = "true", Url = url, Capabilities = [.. caps], Group = "" };
+
+    [Fact]
+    public async Task An_image_job_goes_to_sd_servers_job_api_with_its_settings_and_the_pictures_are_saved()
+    {
+        await using var sd = new Http();
+        var polls = 0;
+        sd.Handle = (method, path, body) => (method, path) switch
+        {
+            ("GET", "/health") => Http.Json(new JsonObject { ["ok"] = true }),
+            ("GET", "/sdcpp/v1/capabilities") => Http.Json(new JsonObject
+            {
+                ["defaults_by_mode"] = new JsonObject { ["img_gen"] = new JsonObject { ["width"] = 512, ["height"] = 512, ["sample_params"] = new JsonObject { ["sample_steps"] = 20, ["guidance"] = new JsonObject { ["txt_cfg"] = 7.0 } } } },
+                ["output_formats_by_mode"] = new JsonObject { ["img_gen"] = new JsonArray("png") },
+            }),
+            ("POST", "/sdcpp/v1/img_gen") => Http.Json(new JsonObject { ["id"] = "job_1", ["status"] = "queued" }, 202),
+            ("GET", "/sdcpp/v1/jobs/job_1") => ++polls < 2
+                ? Http.Json(new JsonObject { ["id"] = "job_1", ["status"] = "generating" })
+                : Http.Json(new JsonObject
+                {
+                    ["id"] = "job_1", ["status"] = "completed",
+                    ["result"] = new JsonObject { ["output_format"] = "png", ["images"] = new JsonArray(new JsonObject { ["index"] = 0, ["b64_json"] = Convert.ToBase64String(Png) }, new JsonObject { ["index"] = 1, ["b64_json"] = Convert.ToBase64String(Png) }) },
+                }),
+            _ => (404, "text/plain", "no"u8.ToArray()),
+        };
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Workloads.PutProfile(Command("Pictures", sd.Url, "image"));
+        var preset = new MediaPreset { Id = "p", Name = "Pictures HQ", Mode = "image", Settings = { ["steps"] = "26" } };
+        var progress = new List<MediaProgress>();
+        var result = await app.Media.RunAsync(new MediaRequest(preset, "a red fox in snow", [], new Dictionary<string, string>(preset.Settings) { ["size"] = "832x1216", ["count"] = "2", ["negative"] = "blurry" },
+            Path.Combine(box.Root, "out")), progress.Add);
+
+        Assert.Equal("Pictures", result.RanOn);
+        Assert.Equal(2, result.Files.Count);
+        Assert.All(result.Files, f => { Assert.Equal("image/png", f.MimeType); Assert.Equal(Png, File.ReadAllBytes(f.Path)); });
+        var sent = JsonNode.Parse(sd.Seen.Single(s => s.Path == "/sdcpp/v1/img_gen").Body)!;
+        Assert.Equal(("a red fox in snow", "blurry", 832, 1216, 2), (sent["prompt"]!.ToString(), sent["negative_prompt"]!.ToString(), sent["width"]!.GetValue<int>(), sent["height"]!.GetValue<int>(), sent["batch_count"]!.GetValue<int>()));
+        Assert.Equal(26, sent["sample_params"]!["sample_steps"]!.GetValue<int>());
+        Assert.Equal(7.0, sent["sample_params"]!["guidance"]!["txt_cfg"]!.GetValue<double>()); // its own default kept
+        Assert.Contains(progress, p => p.Text.StartsWith("Making the picture", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Transcription_converts_the_recording_and_prefers_whisper_and_vision_streams_its_answer()
+    {
+        await using var whisper = new Http();
+        whisper.Handle = (method, path, body) => path switch
+        {
+            "/health" => Http.Json(new JsonObject { ["status"] = "ok" }),
+            "/inference" => Http.Json(new JsonObject
+            {
+                ["text"] = " Hello there. ", ["segments"] = new JsonArray(new JsonObject { ["start"] = 0.0, ["text"] = " Hello" }, new JsonObject { ["start"] = 61.5, ["text"] = " there." }),
+            }),
+            _ => (404, "text/plain", "no"u8.ToArray()),
+        };
+        await using var vision = new Http();
+        vision.Handle = (method, path, body) => path switch
+        {
+            "/health" => Http.Json(new JsonObject { ["status"] = "ok" }),
+            "/v1/chat/completions" => (200, "text/event-stream", Encoding.UTF8.GetBytes(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"A small \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"red square.\"}}]}\n\ndata: [DONE]\n\n")),
+            _ => (404, "text/plain", "no"u8.ToArray()),
+        };
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        // An audio chat model and whisper both transcribe: whisper is chosen (it keeps off the card).
+        app.Workloads.PutProfile(new WorkloadProfile { Name = "Voxtral", Kind = WorkloadProfile.CommandKind, Command = "true", Url = "http://127.0.0.1:9", Capabilities = ["chat", "audio", "transcription"], Group = "" });
+        app.Workloads.PutProfile(new WorkloadProfile { Name = "Whisper", Kind = WorkloadProfile.CommandKind, Command = "whisper-server --inference-path /inference", Url = whisper.Url, Capabilities = ["transcription"], Group = "" });
+        app.Workloads.PutProfile(Command("Eyes", vision.Url, "chat", "vision"));
+        var recording = Path.Combine(box.Root, "talk.wav");
+        var tone = await Shell.RunAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "44100", recording]);
+        Assert.Equal(0, tone.ExitCode);
+
+        var heard = await app.Media.RunAsync(new MediaRequest(app.Media.GetPreset("transcription"), "", [new AiAttachment(recording, "audio/wav", "talk.wav")],
+            new Dictionary<string, string> { ["timestamps"] = "yes", ["language"] = "en" }, Path.Combine(box.Root, "out")), _ => { });
+        Assert.Equal("Whisper", heard.RanOn);
+        Assert.Equal("[00:00] Hello\n[01:01] there.", heard.Text);
+        Assert.StartsWith("talk-transcript-", Path.GetFileName(heard.Files.Single().Path));
+        var upload = whisper.Seen.Single(s => s.Path == "/inference");
+        var form = Encoding.Latin1.GetString(upload.Body);
+        Assert.Contains("RIFF", form); // a WAV, made 16 kHz mono by ffmpeg
+        Assert.Contains("verbose_json", form);
+        Assert.Contains("name=language", form);
+        Assert.Empty(Directory.GetFiles(Path.Combine(box.Root, "out"), "rec-*.wav")); // the converted copy is not kept
+
+        var picture = Path.Combine(box.Root, "p.png");
+        File.WriteAllBytes(picture, Png);
+        var streamed = new List<string>();
+        var looked = await app.Media.RunAsync(new MediaRequest(app.Media.GetPreset("vision"), "", [new AiAttachment(picture, "image/png", "p.png")], new Dictionary<string, string>(), Path.Combine(box.Root, "out")),
+            p => { if (p.TextDelta is { } d) streamed.Add(d); });
+        Assert.Equal("A small red square.", looked.Text);
+        Assert.Equal(["A small ", "red square."], streamed);
+        var asked = JsonNode.Parse(vision.Seen.Single(s => s.Path == "/v1/chat/completions").Body)!;
+        Assert.StartsWith("data:image/png;base64,", asked["messages"]![0]!["content"]![0]!["image_url"]!["url"]!.ToString());
+        Assert.Equal("Describe this picture.", asked["messages"]![0]!["content"]![1]!["text"]!.ToString());
+
+        await Assert.ThrowsAsync<ArgumentException>(() => app.Media.RunAsync(new MediaRequest(app.Media.GetPreset("vision"), "?", [], new Dictionary<string, string>(), box.Root), _ => { }));
+        var none = await Assert.ThrowsAsync<InvalidOperationException>(() => app.Media.RunAsync(new MediaRequest(app.Media.GetPreset("video"), "x", [], new Dictionary<string, string>(), box.Root), _ => { }));
+        Assert.Contains("Nothing here serves video", none.Message);
+    }
+
+    [Fact]
+    public async Task A_media_chat_is_its_own_kind_of_chat_whose_replies_carry_the_files_it_made()
+    {
+        await using var speech = new Http();
+        var wav = new MemoryStream();
+        using (var w = new BinaryWriter(wav, Encoding.ASCII, true))
+        {
+            w.Write("RIFF"u8); w.Write(36u + 3200); w.Write("WAVE"u8); w.Write("fmt "u8); w.Write(16u); w.Write((ushort)1); w.Write((ushort)1); w.Write(16000u); w.Write(32000u); w.Write((ushort)2); w.Write((ushort)16);
+            w.Write("data"u8); w.Write(3200u); w.Write(new byte[3200]);
+        }
+        speech.Handle = (method, path, body) => path switch
+        {
+            "/health" => Http.Json(new JsonObject { ["status"] = "ok" }),
+            "/v1/audio/speech" => (200, "audio/wav", wav.ToArray()),
+            _ => (404, "text/plain", "no"u8.ToArray()),
+        };
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Workloads.PutProfile(Command("Chatterbox", speech.Url, "speech"));
+        Assert.DoesNotContain(app.Ai.Configs, c => c.Kind == MediaProvider.KindId); // not among the providers
+
+        var opened = await app.Commands.ExecuteAsync("media chat", new JsonObject { ["preset"] = "speech" });
+        Assert.True(opened["ok"]!.GetValue<bool>(), opened.ToJsonString());
+        var chat = app.Ai.Chats.Get(opened["result"]!.ToString());
+        Assert.Equal((MediaProvider.ProviderId, "speech"), (chat.ProviderId, chat.Model));
+        lock (chat) chat.MediaSettings["voice"] = "/voices/narrator.wav";
+        await app.Ai.Chats.SendAsync(chat.Id, "Good evening, everyone.").WaitAsync(TimeSpan.FromSeconds(30));
+
+        var reply = ChatService.Thread(chat).Last();
+        Assert.Null(reply.Error);
+        var file = Assert.Single(reply.Attachments);
+        Assert.Equal("audio/wav", file.MimeType);
+        Assert.StartsWith(Path.Combine(app.Ai.Chats.FolderOf(chat.Id), "media"), file.Path);
+        Assert.Contains("Speech on Chatterbox", reply.Notes);
+        var asked = JsonNode.Parse(speech.Seen.Single(s => s.Path == "/v1/audio/speech").Body)!;
+        Assert.Equal(("Good evening, everyone.", "/voices/narrator.wav"), (asked["input"]!.ToString(), asked["voice"]!.ToString()));
+        Assert.Equal("Speech", app.Ai.ModelLabel(MediaProvider.ProviderId, "speech"));
+    }
+
+    [Fact]
+    public async Task The_command_line_runs_a_job_and_lists_modes_with_what_serves_them()
+    {
+        await using var sd = new Http();
+        sd.Handle = (method, path, body) => path switch
+        {
+            "/health" => Http.Json(new JsonObject()),
+            "/sdcpp/v1/capabilities" => (404, "text/plain", "no"u8.ToArray()), // an older server: the WebUI API
+            "/sdapi/v1/txt2img" => Http.Json(new JsonObject { ["images"] = new JsonArray(Convert.ToBase64String(Png)) }),
+            _ => (404, "text/plain", "no"u8.ToArray()),
+        };
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Workloads.PutProfile(Command("Old SD", sd.Url, "image"));
+        var modes = await app.Commands.ExecuteAsync("media modes", new JsonObject());
+        Assert.Equal("Old SD", modes["result"]!.AsArray().First(m => m!["id"]!.ToString() == "image")!["workloads"]!.ToString());
+        var ran = await app.Commands.ExecuteAsync("media run", new JsonObject { ["preset"] = "image", ["prompt"] = "a lighthouse", ["setting"] = new JsonArray("steps=12"), ["out"] = Path.Combine(box.Root, "pics") });
+        Assert.True(ran["ok"]!.GetValue<bool>(), ran.ToJsonString());
+        Assert.StartsWith(Path.Combine(box.Root, "pics"), ran["result"]!["files"]![0]!["path"]!.ToString());
+        Assert.Equal(12, JsonNode.Parse(sd.Seen.Single(s => s.Path == "/sdapi/v1/txt2img").Body)!["steps"]!.GetValue<int>());
+    }
+}

@@ -38,8 +38,10 @@ public sealed class AiService : IAiService, IAsyncDisposable
         Directory.CreateDirectory(Dir);
         PiExtensionPath = WritePiExtension();
         Harness = new HarnessProvider(app);
-        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), Harness, new CommandProvider()];
+        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), Harness, new CommandProvider(), new Media.MediaProvider(app)];
         _state = Load();
+        // Media chats' one setup: not listed among providers, never saved.
+        _provided.Add(("avamux", new AiProviderConfig { Id = Media.MediaProvider.ProviderId, Kind = Media.MediaProvider.KindId, Name = "Media" }));
         Chats = new ChatService(app, this);
         app.Plugins.Changed += () => KindsChanged?.Invoke();
     }
@@ -227,7 +229,9 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// <summary>A model as people should read it: the harness names its models by where they run (<c>profile:…</c>), so those get their profile's name.</summary>
     public string ModelLabel(string? providerId, string model)
     {
-        if (model.Length == 0 || providerId is null || Config(providerId) is not { Kind: HarnessProvider.KindId }) return model;
+        if (model.Length == 0 || providerId is null) return model;
+        if (providerId == Media.MediaProvider.ProviderId) return _app.Media.Preset(model)?.Name ?? model;
+        if (Config(providerId) is not { Kind: HarnessProvider.KindId }) return model;
         return Harness.Label(model);
     }
 
