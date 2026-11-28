@@ -145,4 +145,24 @@ public sealed class ImageEditorTests
         }
         finally { ImageEditor.Opening -= Seen; }
     }
+
+    [AvaloniaFact]
+    public void A_private_chats_pictures_are_hidden_until_shown()
+    {
+        using var h = new ChatHarness();
+        var chat = h.Services.Ai.Chats.Create(new Avamux.Plugins.AiChatRequest { ProviderId = "claude-code", Private = true });
+        Assert.Equal(Avamux.Core.Ai.ChatService.PrivateTitle, chat.Title);
+        h.Page.Open(chat.Id);
+        var picture = h.Services.Ai.Chats.Attach(chat.Id, Photo(h.Root));
+        _ = h.Services.Ai.Chats.SendAsync(chat.Id, "what is in it?", [picture]);
+        h.WaitFor(() => h.Page.GetVisualDescendants().OfType<Image>().Any(i => i.Source is not null && i.Effect is Avalonia.Media.BlurEffect));
+        Assert.True(h.Page.PicturesHidden);
+        Assert.Equal(Avamux.Core.Ai.ChatService.PrivateTitle, h.Services.Ai.Chats.Get(chat.Id).Title); // not titled from the message
+
+        var button = h.Page.GetVisualDescendants().OfType<Button>().First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Pictures hidden"));
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        h.Settle(minMs: 100);
+        Assert.False(h.Page.PicturesHidden);
+        Assert.DoesNotContain(h.Page.GetVisualDescendants().OfType<Image>(), i => i.Effect is Avalonia.Media.BlurEffect);
+    }
 }

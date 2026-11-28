@@ -178,6 +178,21 @@ The button at the top of a chat says what it runs on ("pi · Qwen3.6 35B · high
 
 Each message can be copied, inserted into the wiki, or [spoken](#speaking-replies-kokoro).
 
+## Private chats
+
+A chat's menu (right-click it in the list) has **Make Private**; a chat on a private media preset
+(`avamux media preset set <preset> --private yes`) is private from the start. A private chat:
+
+- has a lock in the list, and is not titled from what is written in it ("Private chat", unless you rename it);
+- is left out of `avamux ai chat list`, and `ai chat show`, `send` and the rest refuse it, unless given `--private`:
+  an agent working through avamux's command line does not come across it by chance;
+- has its pictures blurred until you show them (**Pictures hidden** in the header, or click one), each time it is opened;
+- runs a media preset's prompt helper only when that runs on your own machines (avamux's harness on a workload here, on
+  another machine a plugin adds, or at a local or private address); otherwise the prompt is used as written.
+
+It is a guard against things being seen or sent by accident, not encryption: its files are in `ai/chats/` and its
+pictures in its folder as any chat's are, and an agent that is told to may still read them.
+
 ## Editing and branching
 
 - **Edit one of your messages** to send it again. The old exchange stays, and ‹ 1/2 › switches between the versions.
@@ -256,6 +271,7 @@ avamux ai chat show <chat> && avamux ai chat stop <chat>
 avamux ai chat requests <chat>                # what it waits for: permission requests, questions
 avamux ai chat answer <chat> <request> allow  # or allow-chat, or deny --reason "…"
 avamux ai chat answer <chat> <request> "the dog"   # a question: its answer (several: --answer … for each)
+avamux ai chat private <chat> [on|off]        # private chats are left out unless --private is given
 ```
 
 `ai run` and `ai chat new` take `--provider`, `--model`, `--effort` and `--folder`.

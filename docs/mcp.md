@@ -25,7 +25,7 @@ plain conversations.
 | avamux | Terminals | `terminal_list`, `terminal_read`, `terminal_send`, `terminal_new` | avamux's terminal tabs: read what one shows, type into it (`enter` runs it), open a new one in the chat's folder, with a command if given. You stay where you are. |
 | avamux | Wiki | `wiki_search`, `wiki_read`, `wiki_list`, `wiki_write` | The [wiki](wiki.md). `wiki_write` replaces a page, or adds to its end with `append`. |
 | avamux | Browser | `browser_open`, `browser_goto`, `browser_list`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_type`, `browser_press`, `browser_get`, `browser_screenshot` | avamux's [browser panes](browser-panes.md). `browser_snapshot` lists what can be clicked or typed into, with refs (`e5`) to act on; acting returns a fresh one. The tools act on the pane the chat opened last unless they name one. `browser_screenshot` hands the model a picture. |
-| Media | Media | `generate_image`, `generate_video`, `speak`, `transcribe_audio`, `describe_image`, `read_receipt` | [Media](media.md) jobs on avamux's workloads; what they make comes back as files (pictures as pictures). |
+| Media | Media | `generate_image`, `edit_image`, `generate_video`, `speak`, `transcribe_audio`, `describe_image`, `read_receipt` | [Media](media.md) jobs on avamux's workloads; what they make comes back as files (pictures as pictures). |
 | Conversation | Conversation | `ask_user`, `notify` | `ask_user` puts a question card in the chat (options as buttons, and room for your own answer) and waits for you. `notify` shows a notification. |
 
 They take the same inputs and keep the same limits as pi's tools where pi has them, with the same descriptions, so

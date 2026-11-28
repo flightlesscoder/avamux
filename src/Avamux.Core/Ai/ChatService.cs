@@ -31,6 +31,11 @@ public sealed class AiChat
     public Dictionary<string, string> Selected { get; set; } = [];
     /// <summary>A media chat's own settings (size, steps, voice …), on top of its preset's.</summary>
     public Dictionary<string, string> MediaSettings { get; set; } = [];
+    /// <summary>
+    /// Private: not titled from what is written in it, left out of <c>avamux ai chat</c> unless asked for with
+    /// --private, its pictures hidden until shown, and its media jobs' prompt helper used only on the user's own machines.
+    /// </summary>
+    public bool Private { get; set; }
 }
 
 public sealed class AiChatMessage
@@ -208,6 +213,8 @@ public sealed class ChatService : IAsyncDisposable
             Folder = request.WorkingDirectory ?? _ai.DefaultFolder, SystemPrompt = request.SystemPrompt, Draft = request.Draft,
             Owner = request.Owner,
         };
+        chat.Private = request.Private ?? PrivatePreset(provider, chat.Model);
+        if (chat.Private && request.Title is null) chat.Title = PrivateTitle;
         string? parent = null;
         foreach (var (role, text) in request.History)
         {
@@ -218,12 +225,30 @@ public sealed class ChatService : IAsyncDisposable
             chat.Selected[parent ?? ""] = m.Id;
             parent = m.Id;
         }
-        if (request.Title is null && request.History.FirstOrDefault(h => h.Role == "user").Text is { } first) chat.Title = TitleFrom(first);
+        if (request.Title is null && !chat.Private && request.History.FirstOrDefault(h => h.Role == "user").Text is { } first) chat.Title = TitleFrom(first);
         lock (_gate) _chats[chat.Id] = chat;
         SaveNow(chat.Id);
         Raise(null);
         if (request.Send is { Length: > 0 } send) _ = SendAsync(chat.Id, send);
         return chat;
+    }
+
+    public const string PrivateTitle = "Private chat";
+
+    /// <summary>A media chat on a private preset is private.</summary>
+    private bool PrivatePreset(string provider, string model) =>
+        provider == Media.MediaProvider.ProviderId && model.Length > 0 && _app.Media.Preset(model) is { Private: true };
+
+    /// <summary>Makes a chat private, or not; a private chat titled from its first message loses that title.</summary>
+    public void SetPrivate(string id, bool on)
+    {
+        var c = Get(id);
+        lock (c)
+        {
+            if (on && !c.Private && Thread(c).FirstOrDefault(m => m.Role == "user") is { } first && c.Title == TitleFrom(first.Text)) c.Title = PrivateTitle;
+            c.Private = on;
+        }
+        Touched(c, list: true);
     }
 
     private static string NewId() => Guid.NewGuid().ToString("N")[..12];
@@ -552,6 +577,7 @@ public sealed class ChatService : IAsyncDisposable
             if (folder is not null && folder != c.Folder) { c.Folder = folder; restart = true; }
             if (model is not null) c.Model = model;
             if (effort is not null) c.Effort = effort;
+            if (PrivatePreset(c.ProviderId, c.Model)) c.Private = true;
         }
         Live? live;
         lock (_gate) _live.TryGetValue(c.Id, out live);
@@ -612,7 +638,7 @@ public sealed class ChatService : IAsyncDisposable
             c.Selected[user.Id] = reply.Id;
             c.Updated = DateTime.Now;
             c.Draft = null;
-            if (c.Title is "New chat" or "" && parentId is null) c.Title = TitleFrom(text);
+            if (c.Title is "New chat" or "" && parentId is null) c.Title = c.Private ? PrivateTitle : TitleFrom(text);
         }
         Touched(c, list: true);
 

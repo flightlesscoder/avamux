@@ -14,13 +14,18 @@ internal static class MediaPack
     public static AiToolPack Create(IPluginContext context) => new()
     {
         Id = "media", Name = "Media", Category = AiToolCategories.Media,
-        Description = "Make pictures, videos and speech; transcribe recordings; read pictures and receipts — on avamux's workloads.",
+        Description = "Make and edit pictures, make videos and speech; transcribe recordings; read pictures and receipts — on avamux's workloads.",
         Tools =
         [
             Tool(context, "generate_image", "image", "Make a picture from a description, on the image model avamux runs (started if it is not running). Returns the picture. Optionally give a picture to change (path) and a preset (\"Chroma Fine\"; see avamux media presets).",
                 "Make a picture from a description", ("prompt", "string", "What the picture shows.", true), ("negative", "string", "What it should not have (optional).", false),
                 ("size", "string", "Width x height, e.g. 1024x1024 (optional).", false), ("steps", "number", "Sampling steps (optional).", false),
                 ("image", "string", "A picture to change (a path; optional).", false), ("preset", "string", "An image preset (optional).", false)),
+            Tool(context, "edit_image", "edit", "Change a picture (a path) on avamux's own models: by instruction (\"give him a red jacket\", \"make it night\"), only where a mask or found words mark (\"find\": \"the horse\"), removing things (\"remove the horse\"), or making it larger (\"expand\": 16:9, 1.5x, 256 or left,top,right,bottom). Returns the changed picture; the original is kept.",
+                "Change a picture", ("image", "string", "The picture to change (a path).", true), ("instruction", "string", "What to change, or what goes in the marked area.", true),
+                ("find", "string", "What to change, found by a vision model (\"the horse\"); optional.", false), ("mask", "string", "A mask picture, white where to change (a path); optional.", false),
+                ("expand", "string", "Make it larger: 16:9, 1.5x, 256, or left,top,right,bottom; optional.", false),
+                ("operation", "string", "auto (default), instruct, inpaint, remove, outpaint or vary.", false), ("preset", "string", "An edit preset (optional).", false)),
             Tool(context, "generate_video", "video", "Make a short video from a description (and from a first frame, a path), on the video model avamux runs. Slow: minutes. Returns the video's path.",
                 null, ("prompt", "string", "The scene.", true), ("frames", "number", "How many frames (optional).", false), ("image", "string", "A first frame (a path; optional).", false),
                 ("preset", "string", "A video preset (optional).", false)),
@@ -46,15 +51,16 @@ internal static class MediaPack
         Run = call => Guard(async () =>
         {
             var args = new JsonObject { ["preset"] = Str(call.Input, "preset") is { Length: > 0 } p ? p : mode };
-            var prompt = Str(call.Input, "prompt") ?? Str(call.Input, "text") ?? Str(call.Input, "question") ?? "";
+            var prompt = Str(call.Input, "prompt") ?? Str(call.Input, "instruction") ?? Str(call.Input, "text") ?? Str(call.Input, "question") ?? "";
             if (prompt.Length > 0) args["prompt"] = prompt;
             var files = new JsonArray();
             foreach (var key in new[] { "image", "path" })
                 if (Str(call.Input, key) is { Length: > 0 } f) files.Add((JsonNode)Resolve(call, f));
             if (files.Count > 0) args["file"] = files;
             var settings = new JsonArray();
-            foreach (var key in new[] { "negative", "size", "steps", "frames", "voice", "language" })
+            foreach (var key in new[] { "negative", "size", "steps", "frames", "voice", "language", "find", "expand", "operation" })
                 if (Str(call.Input, key) is { Length: > 0 } v) settings.Add((JsonNode)$"{key}={v}");
+            if (Str(call.Input, "mask") is { Length: > 0 } mask) settings.Add((JsonNode)$"mask={Resolve(call, mask)}");
             if (call.Input["timestamps"] is not null) settings.Add((JsonNode)$"timestamps={(Bool(call.Input, "timestamps") ? "yes" : "no")}");
             if (settings.Count > 0) args["setting"] = settings;
             args["out"] = Path.Combine(call.StateDirectory ?? Path.GetTempPath(), "media");

@@ -339,4 +339,21 @@ public class ImageEditingTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => app.Media.FindAsync(photo, "the horse", Settings(), _ => { }));
         Assert.Contains("it said: I won't help with that.", ex.Message);
     }
+
+    [Fact]
+    public async Task Private_work_skips_a_prompt_helper_that_runs_elsewhere()
+    {
+        await using var sd = SdServer(SKColors.Lime);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Workloads.PutProfile(Sd("Pony", sd.Url));
+        app.Ai.Put(new AiProviderConfig { Id = "web", Kind = Avamux.Core.Ai.HarnessProvider.KindId, Name = "web", Model = "url:https://llm.example.org/v1|qwen" });
+        var preset = new MediaPreset { Id = "mine", Name = "Mine", Mode = MediaModes.Edit, PromptHelper = "web", Private = true };
+        var photo = Picture(box.Root, 320, 240, SKColors.SteelBlue);
+        var mask = MaskFile(box.Root, 320, 240, new SKRectI(100, 100, 150, 150));
+        var progress = new List<MediaProgress>();
+        await app.Media.RunAsync(new MediaRequest(preset, "a red hat", [new AiAttachment(photo, "image/png", "photo.png")], Settings(("mask", mask)), Path.Combine(box.Root, "out")), progress.Add);
+        Assert.Contains(progress, p => p.Text.Contains("prompt helper is not used"));
+        Assert.Equal("a red hat", JsonNode.Parse(sd.Seen.Single(x => x.Path == "/sdcpp/v1/img_gen").Body)!["prompt"]!.ToString());
+    }
 }

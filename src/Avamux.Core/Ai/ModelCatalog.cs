@@ -414,6 +414,7 @@ public static class ModelCatalog
             }
         }
         if (family is { Length: > 0 } && !info.Tags.Any(t => t.Text == FamilyLabel(family))) info.Tag(FamilyLabel(family), TagKind.Attribute, "The model family.");
+        if (preset.Private) info.Tag("Private", TagKind.Attribute, "Its chats are private: not titled from what is in them, left out of `avamux ai chat`, pictures hidden until shown; a prompt helper only on your own machines.");
         info.Tag(preset.From switch { "avamux" => "avamux", null => "Yours", var f => f }, TagKind.Attribute, preset.From is null ? "A preset of yours." : $"Comes with {preset.From}.");
         foreach (var s in mode.Settings)
             if (preset.Settings.GetValueOrDefault(s.Key) is { Length: > 0 } v) info.Fact(s.Name, v);

@@ -515,6 +515,12 @@ public sealed partial class MediaService
     private async Task<string> HelpAsync(MediaRequest r, Action<MediaProgress> progress, CancellationToken ct)
     {
         if (r.Preset.PromptHelper is not { Length: > 0 } helper || r.Prompt.Trim().Length == 0) return r.Prompt;
+        // Private work goes to no model but the user's own.
+        if ((r.Preset.Private || S(r.Settings, "private") == "yes") && !_app.Ai.RunsOnOwnMachines(helper))
+        {
+            progress(new MediaProgress("The prompt helper is not used: this is private, and it runs elsewhere"));
+            return r.Prompt;
+        }
         progress(new MediaProgress("Writing the prompt…"));
         try
         {

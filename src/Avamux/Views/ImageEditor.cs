@@ -949,6 +949,7 @@ public sealed class ImageEditor : AppWindow
         if ((_finder.SelectedItem as ComboBoxItem)?.Tag is string { Length: > 0 } finder) s["finder"] = finder;
         if (maskFile is not null) s["mask"] = maskFile; else s.Remove("mask");
         if (_expand != (0, 0, 0, 0)) s["expand"] = $"{_expand.L},{_expand.T},{_expand.R},{_expand.B}"; else s.Remove("expand");
+        if (_chatId is not null && App.Services.Ai.Chats.Find(_chatId) is { Private: true }) s["private"] = "yes";
         return s;
     }
 

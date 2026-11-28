@@ -174,7 +174,7 @@ avamux media chat "Chroma Fine" "a fox in the snow"   # opens a media chat in AI
 
 ## For models
 
-With the [MCP tools](mcp.md) plugin, models get the **Media** pack: `generate_image`, `generate_video`, `speak`,
+With the [MCP tools](mcp.md) plugin, models get the **Media** pack: `generate_image`, `edit_image`, `generate_video`, `speak`,
 `transcribe_audio`, `describe_image` and `read_receipt`. Each runs a media job and hands back what it made (pictures as
 pictures). Making things asks first, by default; reading pictures and transcribing do not.
 

@@ -89,12 +89,14 @@ public sealed class MediaPreset
     public string? SystemPrompt { get; set; }
     /// <summary>Image and video: rewrite the description first with a chat model (an AI Chat provider id), as tags the image model knows.</summary>
     public string? PromptHelper { get; set; }
+    /// <summary>Its chats are private (see <c>AiChat.Private</c>), and its jobs use a prompt helper only on the user's own machines.</summary>
+    public bool Private { get; set; }
     /// <summary>Where it comes from when not the user: "avamux" for the plain modes, a plugin's name for its own.</summary>
     [JsonIgnore] public string? From { get; set; }
 
     public MediaPreset Clone() => new()
     {
         Id = Id, Name = Name, Mode = Mode, Description = Description, Profile = Profile, Settings = new(Settings), SystemPrompt = SystemPrompt,
-        PromptHelper = PromptHelper, From = From,
+        PromptHelper = PromptHelper, From = From, Private = Private,
     };
 }

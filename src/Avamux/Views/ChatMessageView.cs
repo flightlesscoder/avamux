@@ -438,8 +438,18 @@ public sealed partial class ChatMessageView : UserControl
         }
         corner.Children.Add(save);
         holder.Child = new Panel { Children = { image, corner } };
+        // In a private chat, hidden (blurred) until the chat's pictures are shown; a click on one shows them.
+        ChatPage? page = null;
+        void Hide() => image.Effect = page?.PicturesHidden == true ? new BlurEffect { Radius = Math.Max(16, maxWidth / 8) } : null;
+        holder.AttachedToVisualTree += (_, _) => { page = holder.FindAncestorOfType<ChatPage>(); if (page is not null) page.PicturesHiddenChanged += Hide; Hide(); };
+        holder.DetachedFromVisualTree += (_, _) => { if (page is not null) page.PicturesHiddenChanged -= Hide; page = null; };
         ToolTip.SetTip(holder, alt.Length > 0 ? $"{alt}\n{source}" : source);
-        holder.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Left && image.Source is Bitmap b) ImageWindow.Show(b, alt.Length > 0 ? alt : Path.GetFileName(source), holder); };
+        holder.PointerReleased += (_, e) =>
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+            if (holder.FindAncestorOfType<ChatPage>() is { PicturesHidden: true } p) { p.ShowPictures(true); return; }
+            if (image.Source is Bitmap b) ImageWindow.Show(b, alt.Length > 0 ? alt : Path.GetFileName(source), holder);
+        };
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("View", () => { if (image.Source is Bitmap b) ImageWindow.Show(b, alt, holder); }));
         if (!remote) menu.Items.Add(Ui.Item("Edit…", () => EditPicture(holder, source), icon: Icons.Pencil));

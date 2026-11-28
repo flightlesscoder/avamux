@@ -21,10 +21,18 @@ public sealed partial class CommandRegistry
             ["id"] = m.Id, ["role"] = m.Role, ["text"] = m.Text, ["thinking"] = m.Thinking, ["error"] = m.Error, ["edited"] = m.Edited, ["model"] = m.Model,
             ["tools"] = new JsonArray(m.Tools.Select(t => (JsonNode)new JsonObject { ["name"] = t.Name, ["summary"] = t.Summary, ["error"] = t.IsError }).ToArray()),
         };
+        var privateFlag = F("private", "It is a private chat, and you mean to use it.");
+        // A private chat is not shown or used by `ai chat` unless asked for by name with --private.
+        AiChat OpenChat(Args a)
+        {
+            var c = s.Ai.Chats.Get(a.Require("chat"));
+            if (c.Private && !a.Flag("private")) throw new InvalidOperationException("That chat is private: add --private if you mean to use it.");
+            return c;
+        }
         JsonObject Chat(AiChat c, bool full) => new()
         {
             ["id"] = c.Id, ["title"] = c.Title, ["provider"] = c.ProviderId, ["model"] = c.Model, ["effort"] = c.Effort, ["folder"] = c.Folder,
-            ["updated"] = c.Updated, ["pinned"] = c.Pinned, ["busy"] = s.Ai.Chats.IsBusy(c.Id), ["contextTokens"] = c.ContextTokens, ["contextWindow"] = c.ContextWindow,
+            ["updated"] = c.Updated, ["pinned"] = c.Pinned, ["private"] = c.Private ? true : null, ["busy"] = s.Ai.Chats.IsBusy(c.Id), ["contextTokens"] = c.ContextTokens, ["contextWindow"] = c.ContextWindow,
             ["messages"] = full ? new JsonArray(ChatService.Thread(c).Select(m => (JsonNode)Message(m)).ToArray()) : ChatService.Thread(c).Count,
         };
         var provider = O("provider", "A provider's id or name (see `ai providers`).");
@@ -120,8 +128,17 @@ public sealed partial class CommandRegistry
             if (error is not null) throw new InvalidOperationException(error);
             return "speaking";
         });
-        Add("ai chat list", "List AI Chat's conversations.", [], _ => new JsonArray(s.Ai.Chats.List().Select(c => (JsonNode)Chat(c, false)).ToArray()));
-        Add("ai chat show", "Show a conversation (the branch shown).", [P("chat", "Chat id or title.", true)], a => Chat(s.Ai.Chats.Get(a.Require("chat")), true));
+        Add("ai chat list", "List AI Chat's conversations (private ones only with --private).", [F("private", "Private chats too.")], a =>
+            new JsonArray(s.Ai.Chats.List().Where(c => !c.Private || a.Flag("private")).Select(c => (JsonNode)Chat(c, false)).ToArray()));
+        Add("ai chat private", "Makes a chat private, or not (on or off): not titled from what is in it, left out of `ai chat` unless asked for, pictures hidden until shown.",
+            [P("chat", "Chat id or title.", true), P("state", "on (the default) or off.")], a =>
+            {
+                var c = s.Ai.Chats.Get(a.Require("chat"));
+                var on = (a.Str("state") ?? "on").ToLowerInvariant() is not ("off" or "no" or "false");
+                s.Ai.Chats.SetPrivate(c.Id, on);
+                return on ? "private" : "not private";
+            });
+        Add("ai chat show", "Show a conversation (the branch shown).", [P("chat", "Chat id or title.", true), privateFlag], a => Chat(OpenChat(a), true));
         Add("ai chat new", "Start a conversation in AI Chat (and open it, unless --no-open).",
             [Rest("message", "A first message to send."), O("title", "Title."), provider, model, effort, O("folder", "Working folder (default: the wiki)."), F("no-open", "Do not open it in the window.")], async a =>
         {
@@ -135,27 +152,27 @@ public sealed partial class CommandRegistry
             else id = await s.Ai.ChatHost.OpenChatAsync(request);
             return id;
         });
-        Add("ai chat send", "Send a message in a conversation and print the reply.", [P("chat", "Chat id or title.", true), Rest("message", "The message.", true)], async a =>
+        Add("ai chat send", "Send a message in a conversation and print the reply.", [P("chat", "Chat id or title.", true), privateFlag, Rest("message", "The message.", true)], async a =>
         {
-            var chat = s.Ai.Chats.Get(a.Require("chat"));
+            var chat = OpenChat(a);
             await s.Ai.Chats.SendAsync(chat.Id, a.Require("message"));
             var reply = ChatService.Thread(chat).LastOrDefault();
             if (reply?.Error is { } err && reply.Text.Length == 0) throw new InvalidOperationException(err);
             return reply?.Text.Trim() ?? "";
         });
-        Add("ai chat requests", "What a conversation waits for: permission requests and questions.", [P("chat", "Chat id or title.", true)], a =>
-            new JsonArray(s.Ai.Chats.Requests(s.Ai.Chats.Get(a.Require("chat")).Id).Select(r => (JsonNode)(r.Request switch
+        Add("ai chat requests", "What a conversation waits for: permission requests and questions.", [P("chat", "Chat id or title.", true), privateFlag], a =>
+            new JsonArray(s.Ai.Chats.Requests(OpenChat(a).Id).Select(r => (JsonNode)(r.Request switch
             {
                 AiPermissionRequest p => new JsonObject { ["id"] = p.Id, ["kind"] = "permission", ["tool"] = p.Tool, ["summary"] = p.Summary },
                 AiQuestionRequest q => new JsonObject { ["id"] = q.Id, ["kind"] = "question", ["summary"] = string.Join(" / ", q.Questions.Select(x => x.Question)) },
                 _ => new JsonObject { ["id"] = r.Id },
             })).ToArray()));
         Add("ai chat answer", "Answer what a conversation waits for: a permission request (allow, allow-chat for the rest of the chat, or deny) or a question (its answer).",
-            [P("chat", "Chat id or title.", true), P("request", "The request's id (see `ai chat requests`).", true),
+            [P("chat", "Chat id or title.", true), privateFlag, P("request", "The request's id (see `ai chat requests`).", true),
              Rest("decision", "A permission request: allow, allow-chat or deny. A question: the answer (for several questions, use --answer for each)."),
              O("reason", "Why it was denied (the model is told)."), new CommandParam("answer", "A question's answer, once for each question in order.", Multi: true)], async a =>
         {
-            var chat = s.Ai.Chats.Get(a.Require("chat"));
+            var chat = OpenChat(a);
             var id = a.Require("request");
             if (s.Ai.Chats.Requests(chat.Id).FirstOrDefault(r => r.Id == id)?.Request is AiQuestionRequest q)
             {
@@ -176,8 +193,8 @@ public sealed partial class CommandRegistry
             await s.Ai.Chats.AnswerAsync(chat.Id, id, new AiAnswer { Decision = decision, Reason = a.Str("reason") });
             return "answered";
         });
-        Add("ai chat stop", "Stop the reply being written.", [P("chat", "Chat id or title.", true)], async a => { await s.Ai.Chats.StopAsync(s.Ai.Chats.Get(a.Require("chat")).Id); return "stopped"; });
-        Add("ai chat delete", "Delete a conversation.", [P("chat", "Chat id or title.", true)], async a => { await s.Ai.Chats.DeleteAsync(s.Ai.Chats.Get(a.Require("chat")).Id); return "deleted"; });
+        Add("ai chat stop", "Stop the reply being written.", [P("chat", "Chat id or title.", true), privateFlag], async a => { await s.Ai.Chats.StopAsync(OpenChat(a).Id); return "stopped"; });
+        Add("ai chat delete", "Delete a conversation.", [P("chat", "Chat id or title.", true), privateFlag], async a => { await s.Ai.Chats.DeleteAsync(OpenChat(a).Id); return "deleted"; });
     }
 
     /// <summary>A described model (or media preset) as the CLI prints it.</summary>

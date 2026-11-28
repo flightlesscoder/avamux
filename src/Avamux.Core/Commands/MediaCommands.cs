@@ -13,7 +13,7 @@ public sealed partial class CommandRegistry
         {
             ["id"] = p.Id, ["name"] = p.Name, ["mode"] = p.Mode, ["profile"] = p.Profile.Length > 0 ? p.Profile : "(best for the mode)",
             ["settings"] = p.Settings.Count == 0 ? null : string.Join(", ", p.Settings.Select(x => $"{x.Key}={x.Value}")),
-            ["promptHelper"] = p.PromptHelper, ["from"] = p.From ?? "you", ["description"] = p.Description,
+            ["promptHelper"] = p.PromptHelper, ["private"] = p.Private ? true : null, ["from"] = p.From ?? "you", ["description"] = p.Description,
         };
         static Dictionary<string, string> Pairs(IEnumerable<string> items) =>
             items.Select(x => x.Split('=', 2)).Where(x => x.Length == 2 && x[0].Trim().Length > 0).ToDictionary(x => x[0].Trim(), x => x[1].Trim());
@@ -39,6 +39,7 @@ public sealed partial class CommandRegistry
             M("setting", "A setting, key=value (size=1024x1024, steps=26, voice=af_nova …; see `media modes`); once for each."),
             O("description", "A line about it."), O("system-prompt", "Vision and receipts: what the model is told. Image: the prompt helper's instruction."),
             O("prompt-helper", "Image and video: an AI Chat provider whose model rewrites the description first (as tags); empty: none."),
+            O("private", "yes: its chats are private, and its prompt helper is used only on your own machines; no: not."),
         ];
         void Apply(MediaPreset p, Args a)
         {
@@ -48,6 +49,7 @@ public sealed partial class CommandRegistry
             if (a.Str("description") is { } d) p.Description = d;
             if (a.Str("system-prompt") is { } sp) p.SystemPrompt = sp.Length > 0 ? sp : null;
             if (a.Str("prompt-helper") is { } ph) p.PromptHelper = ph.Length > 0 ? ph : null;
+            if (a.Str("private") is { Length: > 0 } pv) p.Private = pv.ToLowerInvariant() is "yes" or "on" or "true";
         }
         Add("media preset add", "Adds a media preset: a mode with its own name, workload and settings (\"Chroma Fine\": image on Chroma, 30 steps).",
             [P("name", "Its name.", true), .. fields], a =>

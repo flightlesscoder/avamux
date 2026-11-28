@@ -130,6 +130,36 @@ public sealed class AiService : IAiService, IAsyncDisposable
 
     public IReadOnlyList<AiProviderConfig> Configs { get { lock (_gate) return _state.Providers.Select(p => p.Clone()).ToList(); } }
 
+    /// <summary>
+    /// Whether a provider's model runs on the user's own machines: avamux's harness on a local workload, another
+    /// machine a plugin adds, or a server at a local or private address. Hosted APIs and agents (whose models may be
+    /// anywhere) do not.
+    /// </summary>
+    public bool RunsOnOwnMachines(string providerId)
+    {
+        if (Config(providerId) is not { } config || config.Kind != HarnessProvider.KindId) return false;
+        try
+        {
+            var target = Harness.Resolve(config, null);
+            if (target.Remote is not null) return true;
+            if (target.Profile is { Kind: Workloads.WorkloadProfile.Api }) return false;
+            return Uri.TryCreate(target.BaseUrl, UriKind.Absolute, out var uri) && OwnHost(uri.Host);
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    /// <summary>This machine, or one on the local or a private network.</summary>
+    public static bool OwnHost(string host)
+    {
+        host = host.Trim('[', ']').ToLowerInvariant();
+        if (host is "localhost" || host.EndsWith(".local", StringComparison.Ordinal) || host.EndsWith(".lan", StringComparison.Ordinal) || host.EndsWith(".home.arpa", StringComparison.Ordinal)) return true;
+        if (!System.Net.IPAddress.TryParse(host, out var ip)) return false;
+        if (System.Net.IPAddress.IsLoopback(ip)) return true;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6) return ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal || ip.IsIPv6SiteLocal;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168 || b[0] == 100 && b[1] is >= 64 and <= 127 || b[0] == 169 && b[1] == 254;
+    }
+
     public AiProviderConfig? Config(string idOrName)
     {
         lock (_gate)

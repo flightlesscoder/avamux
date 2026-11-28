@@ -28,6 +28,32 @@ public sealed partial class ChatPage : UserControl, IPage
     private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     /// <summary>What the chat runs on (agent, model, effort; or media mode and preset): opens the picker.</summary>
     private readonly Button _choice = new() { Padding = new Thickness(10, 4), MaxWidth = 420 };
+    private readonly Button _privacy = new() { Padding = new Thickness(8, 4), IsVisible = false };
+    private readonly HashSet<string> _picturesShown = [];
+
+    /// <summary>The pictures of the chat shown are hidden (blurred) until shown: a private chat's are, at first.</summary>
+    internal bool PicturesHidden => Current is { Private: true } c && !_picturesShown.Contains(c.Id);
+    /// <summary>Told when pictures are hidden or shown.</summary>
+    internal event Action? PicturesHiddenChanged;
+
+    internal void ShowPictures(bool show)
+    {
+        if (Current is not { Private: true } c) return;
+        if (show) _picturesShown.Add(c.Id); else _picturesShown.Remove(c.Id);
+        RefreshPrivacy();
+        PicturesHiddenChanged?.Invoke();
+    }
+
+    private void RefreshPrivacy()
+    {
+        var c = Current;
+        _privacy.IsVisible = c is { Private: true };
+        var hidden = PicturesHidden;
+        _privacy.Content = Ui.Row(5, new PathIcon { Data = hidden ? Icons.EyeOff : Icons.Eye, Width = 13, Height = 13 },
+            new TextBlock { Text = hidden ? "Pictures hidden" : "Pictures shown", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        ToolTip.SetTip(_privacy, "A private chat: not titled from what is in it, left out of `avamux ai chat` unless asked for, its prompt helper only on your own machines.\n" +
+            (hidden ? "Its pictures are hidden: show them." : "Its pictures are shown: hide them."));
+    }
     private readonly PathIcon _choiceIcon = new() { Width = 14, Height = 14, Margin = new Thickness(0, 0, 7, 0) };
     private readonly TextBlock _choiceText = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     /// <summary>The provider, model and effort the header shows: the chat's, or those the next message starts a chat with.</summary>
@@ -145,6 +171,7 @@ public sealed partial class ChatPage : UserControl, IPage
             Children = { _choiceIcon, _choiceText, new PathIcon { Data = Icons.ChevronDown, Width = 10, Height = 10, Margin = new Thickness(7, 1, 0, 0), Foreground = Ui.Dim } },
         };
         _choice.Click += (_, _) => Later(ChooseAsync);
+        _privacy.Click += (_, _) => ShowPictures(PicturesHidden);
         // Ctrl+M opens it from anywhere on the page (the message box too).
         AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -158,7 +185,7 @@ public sealed partial class ChatPage : UserControl, IPage
             {
                 Children =
                 {
-                    Ui.Row(6, _choice, _mediaButton, _tools, _folder, _ring, _limits).Dock(Dock.Right),
+                    Ui.Row(6, _privacy, _choice, _mediaButton, _tools, _folder, _ring, _limits).Dock(Dock.Right),
                     // A dock, not a row: the title gets the room the controls leave, and is cut short in it.
                     new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 8, 0), Children = { rename.Dock(Dock.Right), _title.Dock(Dock.Left) } },
                 },
@@ -293,6 +320,7 @@ public sealed partial class ChatPage : UserControl, IPage
         var waiting = Chats.Requests(c.Id).Count > 0;
         var title = Ui.Row(5);
         if (c.Pinned) title.Children.Add(new PathIcon { Data = Icons.Pin, Width = 11, Height = 11, Foreground = Ui.Dim });
+        if (c.Private) title.Children.Add(new PathIcon { Data = Icons.Lock, Width = 11, Height = 11, Foreground = Ui.Dim });
         title.Children.Add(new TextBlock { Text = c.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 });
         if (waiting) title.Children.Add(Ui.Dot("warn", 8));
         else if (busy) title.Children.Add(Ui.Dot("info", 8));
@@ -309,6 +337,7 @@ public sealed partial class ChatPage : UserControl, IPage
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("Rename…", () => _ = RenameAsync(c.Id), icon: Icons.Pencil));
         menu.Items.Add(Ui.Item(c.Pinned ? "Unpin" : "Pin to the Top", () => Chats.Pin(c.Id, !c.Pinned), icon: Icons.Pin));
+        menu.Items.Add(Ui.Item(c.Private ? "Not Private" : "Make Private", () => { Chats.SetPrivate(c.Id, !c.Private); if (c.Id == _chatId) RefreshHeader(); }, icon: Icons.Lock));
         menu.Items.Add(Ui.Item("Show Its Folder", () => Avamux.Core.Shell.Open(Chats.FolderOf(c.Id))));
         menu.Items.Add(new Separator());
         menu.Items.Add(Ui.Item("Delete…", () => _ = DeleteAsync(c.Id), icon: Icons.Delete));
@@ -530,6 +559,8 @@ public sealed partial class ChatPage : UserControl, IPage
             ToolTip.SetTip(_folder, "Works in " + folder + " (click to change)");
             RefreshMediaControls(chat, media, _shownModel);
             RefreshChoice();
+            RefreshPrivacy();
+            PicturesHiddenChanged?.Invoke();
             if (chat is null) UpdateEmpty();
             ServerSoon();
         }

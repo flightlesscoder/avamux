@@ -271,6 +271,8 @@ public sealed class AiChatRequest
     public string? Resume { get; init; }
     /// <summary>A plugin that looks after the chat ("plugin:companion"): AI Chat leaves reading its replies aloud to it.</summary>
     public string? Owner { get; init; }
+    /// <summary>A private chat (see <c>AiChat.Private</c>); null: as its preset says.</summary>
+    public bool? Private { get; init; }
 }
 
 /// <summary>avamux's AI providers, for plugins.</summary>
