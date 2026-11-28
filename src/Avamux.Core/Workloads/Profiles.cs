@@ -151,4 +151,6 @@ public sealed class WorkloadFile
     public Dictionary<string, DateTime> Started { get; set; } = [];
     /// <summary>The profile last started on each port, offered first when something needs that port again.</summary>
     public Dictionary<int, string> LastOnPort { get; set; } = [];
+    /// <summary>How much of the card each profile's server used the last time it ran (MiB), by profile id.</summary>
+    public Dictionary<string, long> LastVramMiB { get; set; } = [];
 }

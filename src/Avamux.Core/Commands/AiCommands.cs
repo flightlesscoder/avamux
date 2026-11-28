@@ -34,8 +34,11 @@ public sealed partial class CommandRegistry
         Add("ai providers", "List the AI providers set up under Settings → AI Chat.", [], _ => new JsonArray(s.Ai.Configs.Select(c => (JsonNode)Provider(c)).ToArray()));
         Add("ai kinds", "List the kinds of provider avamux can drive (built in and from plugins).", [], _ =>
             new JsonArray(s.Ai.Kinds.Select(k => (JsonNode)new JsonObject { ["kind"] = k.Kind, ["name"] = k.DisplayName, ["description"] = k.Description }).ToArray()));
-        Add("ai models", "List a provider's models.", [P("provider", "Provider id or name.", true)], async a =>
+        Add("ai models", "List a provider's models (--details: what the model picker shows of each: tags, context, VRAM, where it runs, hints).",
+            [P("provider", "Provider id or name.", true), F("details", "Describe each.")], async a =>
         {
+            if (a.Flag("details"))
+                return new JsonArray((await ModelCatalog.ForProviderAsync(s, s.Ai.GetConfig(a.Require("provider")).Id)).Select(m => (JsonNode)ModelJson(m)).ToArray());
             var c = s.Ai.GetConfig(a.Require("provider"));
             var kind = s.Ai.Kind(c.Kind) ?? throw new InvalidOperationException($"Nothing provides the kind '{c.Kind}'.");
             return new JsonArray((await kind.ListModelsAsync(c)).Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["name"] = m.Name, ["context"] = m.ContextWindow, ["note"] = m.Note }).ToArray());
@@ -176,4 +179,14 @@ public sealed partial class CommandRegistry
         Add("ai chat stop", "Stop the reply being written.", [P("chat", "Chat id or title.", true)], async a => { await s.Ai.Chats.StopAsync(s.Ai.Chats.Get(a.Require("chat")).Id); return "stopped"; });
         Add("ai chat delete", "Delete a conversation.", [P("chat", "Chat id or title.", true)], async a => { await s.Ai.Chats.DeleteAsync(s.Ai.Chats.Get(a.Require("chat")).Id); return "deleted"; });
     }
+
+    /// <summary>A described model (or media preset) as the CLI prints it.</summary>
+    internal static JsonObject ModelJson(ModelInfo m) => new()
+    {
+        ["id"] = m.Id, ["name"] = m.Name, ["group"] = m.Group.Length > 0 ? m.Group : null, ["subtitle"] = m.Subtitle,
+        ["tags"] = string.Join(", ", m.Tags.Select(t => t.Text)), ["context"] = m.Context, ["contextMax"] = m.ContextMax,
+        ["vram"] = m.Vram, ["vramDetail"] = m.VramDetail, ["where"] = m.Where, ["state"] = m.State == ModelRunState.None ? null : m.State.ToString().ToLowerInvariant(),
+        ["stateText"] = m.StateText, ["startProfile"] = m.StartProfile, ["stopWorkload"] = m.StopWorkload, ["description"] = m.Description, ["hints"] = m.Hints,
+        ["facts"] = m.Facts.Count == 0 ? null : new JsonObject(m.Facts.GroupBy(f => f.Key).Select(g => KeyValuePair.Create(g.Key, (JsonNode?)string.Join("; ", g.Select(x => x.Value))))),
+    };
 }

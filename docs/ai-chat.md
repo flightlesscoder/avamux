@@ -63,7 +63,7 @@ Because avamux holds the conversation, it gives the model all of it on every tur
 
 - **Replies can be edited** and the model sees the edit. **Editing a message**, **Retry** and switching between
   versions each give the model exactly that branch.
-- Pictures are sent as pictures. Thinking is shown when the model streams it, and the effort list can switch it
+- Pictures are sent as pictures. Thinking is shown when the model streams it, and the effort setting can switch it
   **off** (llama.cpp's `enable_thinking`) or ask for **low**, **medium** or **high**.
 - llama-server keeps its prompt cache across turns, because the start of the conversation it is sent does not change.
 - The context ring uses the profile's context size, or what llama-server reports.
@@ -133,12 +133,36 @@ These are best effort and not tested by avamux.
 
 ## Media chats
 
-Beside **Agent**, at the top of a new chat, **Media** makes it a media chat: pictures, video, speech, transcription,
-vision or receipts, on your own models, with the chat's own settings for its mode. See [Media](media.md).
+On the **Media** side of the model picker (below), a new chat becomes a media chat: pictures, video, speech,
+transcription, vision or receipts, on your own models, with the chat's own settings for its mode. See [Media](media.md).
+
+## The model picker
+
+The button at the top of a chat says what it runs on ("pi · Qwen3.6 35B · high", "Image · Chroma Fine"). It, or
+**Ctrl+M**, opens the model picker:
+
+- **Left**: **Agents** (each provider: Claude Code, pi, avamux …) or **Media** (each mode). A chat keeps its kind once
+  it has begun; within it the agent can change.
+- **Middle**: the agent's models or the mode's presets, grouped (running ones first, then this PC, other machines,
+  APIs). Search by name or tag, or switch on a tag ("Running", "Vision", "Workstation") to see only those. A name that is not
+  listed can be typed and used as it is.
+- **Right**: the one selected, described:
+  - **tags**: running or not, what it can do (thinking, tools, vision, audio), what it is (size, quantization, mixture
+    of experts, experts in RAM, a draft model), where it runs;
+  - its **context** (and what the model itself can take);
+  - how much of the **card** it takes: measured while it runs, else what it used the last time it ran, else reckoned
+    from its files and arguments (the weights it puts on the card, its projector, the context's KV cache at its cache
+    type, `--n-cpu-moe`, `--max-vram`), with how that was reckoned beneath;
+  - where it runs and whether it runs now, with **Start it now** or **Stop**;
+  - hints: what it is good to know, and for media presets how to write prompts for its model family;
+  - details: its file, format, layers, experts, projector, the preset's settings.
+- **Bottom**: the effort or thinking level (for providers that have one), and **Use** (or double-click a row).
+
+`avamux ai models <provider> --details` and `avamux media preset info <preset>` print the same descriptions.
 
 ## Chats
 
-- **Per chat**: provider, model (from a list, or type any name), effort or thinking level, and the folder the agent
+- **Per chat**: provider, model (from the model picker, or type any name there), effort or thinking level, and the folder the agent
   works in: the wiki by default, or `ai.chatFolder`. New chats start with `ai.chatProvider` (empty: the first one).
 - **Context**: the ring in the header shows how full the context is.
 - **Usage limits**: beside it, how much of the account's limits is used, as Claude Code last said (`5 h 50% · week

@@ -22,8 +22,11 @@ another program are offered by themselves.
 
 ## Media chats
 
-In AI Chat, **Media** (beside **Agent** at the top) makes the next chat a media chat. The model list then lists the
-modes and presets, and **Settings** has the chat's own settings for its mode:
+In AI Chat, the button at the top (what the chat runs on) opens the model picker. Its **Media** side makes the next
+chat a media chat: choose a mode, then one of its presets. Beside the list, each preset says what it runs on (and
+whether that runs now, with **Start it now**), how much of the card it takes, its model family as a tag ("SDXL ·
+Pony"), and **how to write for it**: tags or sentences, quality tags and what to leave out for that family, its native
+sizes, and what the preset adds to every prompt. **Settings** has the chat's own settings for its mode:
 
 - **Runs on**: the best workload for the mode (one that is running first; whisper before audio models, since it keeps
   off the card), or one you choose.

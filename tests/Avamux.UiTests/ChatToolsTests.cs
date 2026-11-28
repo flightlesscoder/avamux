@@ -125,30 +125,24 @@ public class ChatServerBarTests
             foreach (var (id, name) in new[] { ("alpha", "Alpha 7B"), ("beta", "Beta 13B"), ("gamma", "Gamma 30B") })
                 x.Services.Workloads.PutProfile(new Avamux.Core.Workloads.WorkloadProfile { Id = id, Name = name, Kind = Avamux.Core.Workloads.WorkloadProfile.LlamaCpp, Binary = "/bin/true", Alias = id, Port = 1, Group = "" });
         });
-        var combos = h.Page.GetVisualDescendants().OfType<ComboBox>().ToList();
-        ComboBox Model() => h.Page.GetVisualDescendants().OfType<ComboBox>().First(c => ToolTip.GetTip(c) as string == "Model: pick one or type its name");
         ComboBox Bar() => h.Page.GetVisualDescendants().OfType<ComboBox>().First(c => c.Items.OfType<ComboBoxItem>().Any(i => (i.Content as string)?.StartsWith("Alpha 7B") == true) && ToolTip.GetTip(c) is null);
         string BarText() => h.Texts().First(t => t.StartsWith("Nothing answers on port 1"));
-        void Choose(ComboBox c, string startsWith)
-        {
-            c.SelectedItem = c.Items.OfType<ComboBoxItem>().First(i => (i.Content as string)?.StartsWith(startsWith) == true);
-            h.Settle(minMs: 50);
-        }
 
-        h.WaitFor(() => Model().Items.OfType<ComboBoxItem>().Any(i => (string?)i.Tag == "profile:beta"));
-        Choose(Model(), "Beta 13B");
+        h.Choose("h", "profile:beta");
         h.WaitFor(() => h.Texts().Any(t => t.StartsWith("Nothing answers on port 1 (Beta 13B)")));
         Assert.Equal("beta", (Bar().SelectedItem as ComboBoxItem)?.Tag);
+        Assert.Equal("avamux · Beta 13B", h.Choice);
 
-        // Changing quickly: the bar ends on the last choice, never one before it.
-        Choose(Model(), "Alpha 7B");
-        Choose(Model(), "Gamma 30B");
+        // Changing again: the bar ends on the last choice, never one before it.
+        h.Choose("h", "profile:alpha");
+        h.Choose("h", "profile:gamma");
         try { h.WaitFor(() => BarText().StartsWith("Nothing answers on port 1 (Gamma 30B)") && (Bar().SelectedItem as ComboBoxItem)?.Tag as string == "gamma", 5000); }
-        catch (TimeoutException) { Assert.Fail($"bar: {BarText()} | bar pick: {(Bar().SelectedItem as ComboBoxItem)?.Tag} | model: {(Model().SelectedItem as ComboBoxItem)?.Tag}"); }
+        catch (TimeoutException) { Assert.Fail($"bar: {BarText()} | bar pick: {(Bar().SelectedItem as ComboBoxItem)?.Tag} | header: {h.Choice}"); }
 
         // Picking another profile in the bar makes it the chat's model.
-        Choose(Bar(), "Alpha 7B");
-        h.WaitFor(() => (Model().SelectedItem as ComboBoxItem)?.Tag as string == "profile:alpha" && BarText().StartsWith("Nothing answers on port 1 (Alpha 7B)"));
+        Bar().SelectedItem = Bar().Items.OfType<ComboBoxItem>().First(i => (i.Content as string)?.StartsWith("Alpha 7B") == true);
+        h.Settle(minMs: 50);
+        h.WaitFor(() => h.Choice == "avamux · Alpha 7B" && BarText().StartsWith("Nothing answers on port 1 (Alpha 7B)"));
     }
 }
 

@@ -210,8 +210,29 @@ public sealed class WorkloadService : IAsyncDisposable
         if (described.Count > 0) items.RemoveAll(e => e.SourceId == LocalSourceId && e.Info.Id.StartsWith(LocalSource.PidPrefix, StringComparison.Ordinal) && described.Contains(e.Info.Pid ?? 0));
         var overview = new WorkloadOverview(items, problems, await gpuTask, DateTime.Now);
         _last = overview;
+        RememberVram(items);
         return overview;
     }
+
+    /// <summary>What running servers of profiles use of the card, kept for when they are not running (a big change is saved).</summary>
+    private void RememberVram(IEnumerable<WorkloadEntry> items)
+    {
+        lock (_gate)
+        {
+            var changed = false;
+            foreach (var e in items)
+                if (e.Info is { ProfileId: { Length: > 0 } id, VramMiB: > 0 and var mib, State: WorkloadState.Running or WorkloadState.Busy } && Profile(id) is not null)
+                    if (!_state.LastVramMiB.TryGetValue(id, out var had) || Math.Abs(had - mib) > Math.Max(256, had / 20))
+                    {
+                        _state.LastVramMiB[id] = mib;
+                        changed = true;
+                    }
+            if (changed) Save();
+        }
+    }
+
+    /// <summary>How much of the card a profile's server used the last time avamux saw it running.</summary>
+    public long? LastVramMiB(string profileId) { lock (_gate) return _state.LastVramMiB.TryGetValue(profileId, out var v) ? v : null; }
 
     /// <summary>The last overview, if one was taken in the last few seconds; else a fresh one.</summary>
     public async Task<WorkloadOverview> RecentAsync(TimeSpan maxAge, CancellationToken ct = default) =>

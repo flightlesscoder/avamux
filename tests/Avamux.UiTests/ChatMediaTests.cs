@@ -13,7 +13,7 @@ using Avamux.Views;
 
 namespace Avamux.UiTests;
 
-/// <summary>Media chats in AI Chat: the Agent | Media switch, the mode in the model list, its settings, and a reply's files.</summary>
+/// <summary>Media chats in AI Chat: the mode and preset in the model picker, its settings, and a reply's files.</summary>
 public class ChatMediaTests
 {
     private static byte[] Wav()
@@ -39,17 +39,19 @@ public class ChatMediaTests
         {
             Name = "Chatterbox", Kind = WorkloadProfile.CommandKind, Command = "true", Url = speech.Url, Capabilities = ["speech"], Group = "",
         }));
-        ToggleButton Kind(string name) => h.Page.GetVisualDescendants().OfType<ToggleButton>().First(b => b.Content as string == name);
         Button Settings() => h.Page.GetVisualDescendants().OfType<Button>().First(b => (ToolTip.GetTip(b) as string)?.StartsWith("This chat's settings", StringComparison.Ordinal) == true);
-        Assert.True(Kind("Agent").IsChecked);
         Assert.False(Settings().IsVisible);
 
-        Kind("Media").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-        h.WaitFor(() => Kind("Media").IsChecked == true && Settings().IsVisible, 5000);
-        var model = h.Page.GetVisualDescendants().OfType<ComboBox>().First(c => (ToolTip.GetTip(c) as string)?.StartsWith("The mode", StringComparison.Ordinal) == true);
-        h.WaitFor(() => model.Items.OfType<ComboBoxItem>().Any(i => i.Tag as string == "speech"), 5000);
-        model.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == "speech");
-        h.Settle(minMs: 200);
+        // The picker lists the mode's presets, each described: what it runs on and how to write for it.
+        var picker = h.OpenPicker();
+        picker.ShowSource(true, MediaModes.Speech);
+        h.WaitFor(() => picker.Loaded && picker.Listed.Count > 0, 5000);
+        var plain = picker.Listed.First(m => m.Id == "speech");
+        Assert.Contains("Chatterbox", plain.Subtitle);
+        Assert.NotNull(plain.Hints);
+        picker.Pick("speech");
+        h.WaitFor(() => !picker.IsVisible && Settings().IsVisible, 5000);
+        Assert.Equal("Media · Speech", h.Choice);
         Assert.Equal("What to say…", h.Input.PlaceholderText);
         Assert.Contains(h.Texts(), t => t.Contains("It runs on Chatterbox"));
 
@@ -72,7 +74,6 @@ public class ChatMediaTests
         Assert.Equal("/voices/calm.wav", JsonNode.Parse(asked.Body)!["voice"]!.ToString());
         h.WaitFor(() => h.Page.GetVisualDescendants().OfType<Slider>().Any(), 5000); // the reply plays here
         Assert.Contains(h.Texts(), t => t.Contains("0:01")); // its length, read from the file
-        Assert.False(Kind("Agent").IsEffectivelyEnabled); // a chat keeps its kind once it has begun
         if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } dir)
             h.Window.CaptureRenderedFrame()?.Save(Path.Combine(dir, "media-chat.png"));
     }

@@ -1,0 +1,102 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using Avamux.Core.Ai;
+using Avamux.Core.Media;
+using Avamux.Core.Workloads;
+using Avamux.Plugins;
+using Avamux.TestSupport;
+using Avamux.Views;
+
+namespace Avamux.UiTests;
+
+/// <summary>The model picker: each choice described beside the list, with what can start it.</summary>
+public class ModelPickerTests
+{
+    private sealed class Machine : IRemoteChatServer
+    {
+        public string Id => "box";
+        public string Name => "Workstation";
+        public string BaseUrl => "http://127.0.0.1:9";
+        public Task<IReadOnlyList<RemoteChatModel>> ListAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<RemoteChatModel>>(
+        [
+            new("phi", "Phi-4 mini", 32768, Heavy: false, Bytes: 2_500_000_000, Description: "A light model on the Workstation.", Loaded: false),
+            new("big", "Qwen3 30B-A3B", 32768, Heavy: true, Bytes: 18_600_000_000, Description: "Everything else there pauses while it answers."),
+        ]);
+        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
+    private static ChatHarness Harness() => new(x =>
+    {
+        x.Services.Ai.Put(new AiProviderConfig { Id = "h", Kind = HarnessProvider.KindId, Name = "avamux" });
+        x.Services.Config.Set("ai.chatProvider", System.Text.Json.Nodes.JsonValue.Create("h"));
+        var moe = Path.Combine(x.Root, "Moe-8x1B-Q4_K_M.gguf");
+        TestModels.MoeGguf(moe);
+        var projector = Path.Combine(x.Root, "mmproj-moe.gguf");
+        File.WriteAllBytes(projector, new byte[2_000_000]);
+        x.Services.Workloads.PutProfile(new WorkloadProfile { Id = "moe", Name = "Moe 8x1B", Kind = WorkloadProfile.LlamaCpp, Binary = "/bin/true", Model = moe, Port = 1, Context = 65536, Args = ["--mmproj", projector, "--n-cpu-moe", "16"], Group = "" });
+        x.Services.Workloads.PutProfile(new WorkloadProfile { Id = "small", Name = "Small 4B", Kind = WorkloadProfile.LlamaCpp, Binary = "/bin/true", Port = 2, Context = 8192, Group = "", Notes = "For quick questions." });
+        x.Services.Ai.RemoteChats.Add(new Machine());
+        var pony = Path.Combine(x.Root, "ponyDiffusionV6XL.safetensors");
+        File.WriteAllBytes(pony, new byte[3_000_000]);
+        x.Services.Workloads.PutProfile(new WorkloadProfile
+        {
+            Id = "pony", Name = "Pony XL", Kind = WorkloadProfile.CommandKind, Command = $"sd-server -m {pony} --max-vram 6", Model = pony, Url = "http://127.0.0.1:3", Capabilities = ["image"], Group = "",
+        });
+        x.Services.Media.SavePreset(new MediaPreset { Name = "Pony HQ", Mode = MediaModes.Image, Profile = "pony", Settings = { ["steps"] = "30", ["prefix"] = "score_9, score_8_up" } });
+    });
+
+    private static void Capture(Window w, string name)
+    {
+        if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } dir) w.CaptureRenderedFrame()?.Save(Path.Combine(dir, name + ".png"));
+    }
+
+    private static List<string> Texts(Control c) => c.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").Where(t => t.Length > 0).ToList();
+
+    [AvaloniaFact]
+    public void An_avamux_model_is_described_with_its_tags_card_and_a_way_to_start_it()
+    {
+        using var h = Harness();
+        var picker = h.OpenPicker();
+        h.WaitFor(() => picker.Listed.Any(m => m.Id == "profile:moe") && picker.Listed.Any(m => m.Id == "remote:box|phi"), 10000);
+        picker.Width = 1040; picker.Height = 660;
+        var list = picker.GetVisualDescendants().OfType<ListBox>().Last();
+        list.SelectedItem = list.Items.OfType<ListBoxItem>().First(i => i.Tag is ModelInfo { Id: "profile:moe" });
+        h.Settle(minMs: 100);
+        var shown = Texts(picker.Details);
+        foreach (var t in new[] { "Moe 8x1B", "Experts in RAM", "Thinking", "Tools", "Vision", "64k tokens (the model can take 128k)", "This PC" }) Assert.Contains(t, shown);
+        Assert.Contains(picker.Details.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Start it now");
+        Assert.Contains(picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(), b => (b.Content as string)?.StartsWith("Workstation") == true); // a filter
+        Capture(picker, "picker-agents");
+
+        list.SelectedItem = list.Items.OfType<ListBoxItem>().First(i => i.Tag is ModelInfo { Id: "remote:box|big" });
+        h.Settle(minMs: 100);
+        Assert.Contains("Takes all of Workstation", Texts(picker.Details));
+        picker.Pick("profile:moe");
+        h.WaitFor(() => !picker.IsVisible);
+        h.Settle(minMs: 200);
+        Assert.Equal("avamux · Moe 8x1B", h.Choice);
+    }
+
+    [AvaloniaFact]
+    public void A_media_preset_says_how_to_write_for_its_model()
+    {
+        using var h = Harness();
+        var picker = h.OpenPicker();
+        picker.ShowSource(true, MediaModes.Image);
+        h.WaitFor(() => picker.Loaded && picker.Listed.Any(m => m.Name == "Pony HQ"), 10000);
+        var list = picker.GetVisualDescendants().OfType<ListBox>().Last();
+        list.SelectedItem = list.Items.OfType<ListBoxItem>().First(i => i.Tag is ModelInfo { Name: "Pony HQ" });
+        h.Settle(minMs: 100);
+        var hints = picker.Details.GetVisualDescendants().OfType<SelectableTextBlock>().Select(t => t.Text ?? "").First(t => t.Contains("score_9"));
+        Assert.Contains("starts with “score_9, score_8_up”", hints);
+        Assert.Contains("SDXL · Pony", Texts(picker.Details));
+        Assert.Contains("at most 6 GB", Texts(picker.Details));
+        Capture(picker, "picker-media");
+        picker.Pick("Pony HQ");
+        h.WaitFor(() => !picker.IsVisible);
+        h.Settle(minMs: 200);
+        Assert.Equal("Image · Pony HQ", h.Choice);
+    }
+}

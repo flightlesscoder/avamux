@@ -44,6 +44,41 @@ public sealed class ChatHarness : IDisposable
     }
 
     public TextBox Input => Page.GetVisualDescendants().OfType<TextBox>().First(t => t.AcceptsReturn);
+
+    /// <summary>The header's button that opens the model picker.</summary>
+    public Button ChoiceButton => Page.GetVisualDescendants().OfType<Button>().First(b => (ToolTip.GetTip(b) as string)?.Contains("Click to", StringComparison.Ordinal) == true
+        || ToolTip.GetTip(b) as string == "No AI provider is set up yet: Settings → AI Chat.");
+
+    /// <summary>What the header's choice button says ("pi · Local/small · high").</summary>
+    public string Choice => ChoiceButton.GetVisualDescendants().OfType<TextBlock>().First().Text ?? "";
+
+    /// <summary>Opens the model picker as a click on the header's button would, and returns it once it shows.</summary>
+    public ModelPicker OpenPicker()
+    {
+        ModelPicker? opened = null;
+        void Seen(ModelPicker p) => opened = p;
+        ModelPicker.Opening += Seen;
+        try
+        {
+            ChoiceButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            WaitFor(() => opened is { IsVisible: true });
+        }
+        finally { ModelPicker.Opening -= Seen; }
+        WaitFor(() => opened!.Loaded, 10000);
+        return opened!;
+    }
+
+    /// <summary>Chooses in the picker: an agent and its model (and effort), or a media mode and preset.</summary>
+    public void Choose(string source, string? model = null, string? effort = null, bool media = false)
+    {
+        var picker = OpenPicker();
+        picker.ShowSource(media, source);
+        Settle(minMs: 50);
+        WaitFor(() => picker.Loaded, 10000);
+        picker.Pick(model, effort);
+        WaitFor(() => !picker.IsVisible);
+        Settle(minMs: 200);
+    }
     public List<ChatMessageView> Messages() => Page.GetVisualDescendants().OfType<ChatMessageView>().ToList();
     /// <summary>Every text shown, including text made of runs (markdown).</summary>
     public IEnumerable<string> Texts() => Page.GetVisualDescendants().OfType<TextBlock>()
@@ -178,8 +213,7 @@ public class ChatPageTests
         Assert.Contains(h.Texts(), t => t == "Older chat");
         Assert.Contains(h.Texts(), t => t.Contains("an old question"));
         Assert.Contains(h.Texts(), t => t == "js"); // the code block's language, beside its copy button
-        var provider = h.Page.GetVisualDescendants().OfType<ComboBox>().First();
-        Assert.Equal("pi", (provider.SelectedItem as ComboBoxItem)?.Content);
+        Assert.StartsWith("pi · ", h.Choice);
         h.Capture("chat-history");
     }
 

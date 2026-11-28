@@ -9,17 +9,13 @@ using Avamux.Core.Workloads;
 namespace Avamux.Views;
 
 /// <summary>
-/// Media chats in the chat page: the Agent | Media switch, the mode or preset (in the model dropdown, which lists
-/// presets for a media chat), and the chat's own settings for its mode.
+/// Media chats in the chat page: the mode or preset (chosen in the model picker, see <see cref="ModelPicker"/>), and the
+/// chat's own settings for its mode.
 /// </summary>
 public sealed partial class ChatPage
 {
-    private readonly ToggleButton _agentKind = new() { Content = "Agent", Padding = new Thickness(10, 3), FontSize = 12.5, CornerRadius = new CornerRadius(4, 0, 0, 4) };
-    private readonly ToggleButton _mediaKind = new() { Content = "Media", Padding = new Thickness(10, 3), FontSize = 12.5, CornerRadius = new CornerRadius(0, 4, 4, 0) };
-    private readonly StackPanel _kindSwitch = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _mediaButton = Ui.IconButton(Icons.Cog, "This chat's settings for its mode: size, steps, voice, the workload it runs on…", () => { }, "Settings");
     private readonly Dictionary<string, string> _pendingMedia = [];
-    private string? _lastAgent;
     private bool _mediaDraft;
 
     /// <summary>Whether the chat shown (or the one the next message starts) is a media chat.</summary>
@@ -32,21 +28,6 @@ public sealed partial class ChatPage
 
     private void BuildMediaControls()
     {
-        _kindSwitch.Children.Add(_agentKind);
-        _kindSwitch.Children.Add(_mediaKind);
-        ToolTip.SetTip(_agentKind, "A conversation with an agent: Claude Code, pi, avamux …");
-        ToolTip.SetTip(_mediaKind, "Media: pictures, video, speech, transcription, vision, receipts — on the workloads that serve them");
-        _agentKind.Click += (_, _) =>
-        {
-            if (!MediaChat) { _agentKind.IsChecked = true; return; }
-            var agent = _lastAgent is { } last && Ai.Config(last) is not null ? last : Ai.Providers.FirstOrDefault()?.Id;
-            if (agent is not null) Later(() => ConfigureAsync(provider: agent, model: ""));
-        };
-        _mediaKind.Click += (_, _) =>
-        {
-            if (MediaChat) { _mediaKind.IsChecked = true; return; }
-            Later(() => ConfigureAsync(provider: MediaProvider.ProviderId, model: MediaModes.Image));
-        };
         var flyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight };
         flyout.Opening += (_, _) => flyout.Content = MediaSettingsPanel();
         _mediaButton.Flyout = flyout;
@@ -56,25 +37,13 @@ public sealed partial class ChatPage
     private void RefreshMediaControls(AiChat? chat, bool media, string model)
     {
         if (chat is null) _mediaDraft = media;
-        _agentKind.IsChecked = !media;
-        _mediaKind.IsChecked = media;
-        // A chat keeps its kind: the switch is for the chat the next message starts.
-        _kindSwitch.IsEnabled = chat is null;
-        _kindSwitch.IsVisible = _only is null;
         if (media)
         {
-            _provider.IsVisible = false;
-            _effort.IsVisible = false;
             _tools.IsVisible = false;
             _folder.IsVisible = false;
         }
-        else
-        {
-            _provider.IsVisible = _only is null;
-            _folder.IsVisible = _only is null;
-        }
+        else _folder.IsVisible = _only is null;
         _mediaButton.IsVisible = media && _only is null;
-        ToolTip.SetTip(_model, media ? "The mode, or a preset of it (a mode with its own settings and workload)" : "Model: pick one or type its name");
         RefreshBusy();
     }
 
@@ -178,7 +147,6 @@ public sealed partial class ChatPage
             // The chat's own settings are now the preset's.
             foreach (var key in (Current?.MediaSettings ?? _pendingMedia).Keys.ToList()) SetMedia(key, null);
             await ConfigureAsync(model: saved.Id);
-            _modelsOf = null; // the list of presets changed
             RefreshHeader();
         }
         catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException) { Ui.Toast(this, "Could not save the preset", ex.Message); }

@@ -27,6 +27,12 @@ public sealed partial class CommandRegistry
         Add("media presets", "The media presets (modes with saved settings: their own name, workload and settings), the plain modes first.",
             [O("mode", "Only those of this mode.")], a =>
                 new JsonArray(s.Media.Presets.Where(p => a.Str("mode") is not { } m || p.Mode == m).Select(p => (JsonNode)Preset(p)).ToArray()));
+        Add("media preset info", "What the model picker shows of a preset: the workload it runs on, tags, VRAM, hints for writing prompts.",
+            [P("preset", "Its id or name.", true)], async a =>
+        {
+            var p = s.Media.GetPreset(a.Require("preset"));
+            return ModelJson((await ModelCatalog.ForMediaModeAsync(s, p.Mode)).First(m => m.Id == p.Id));
+        });
         CommandParam[] fields =
         [
             O("mode", "image, video, speech, transcription, vision, receipts or music."), O("profile", "The AI Workloads profile it runs on (kokoro for avamux's own voice); empty: the best for the mode."),

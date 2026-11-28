@@ -28,4 +28,8 @@ public interface IRemoteChatServer
 /// <param name="Heavy">It takes the whole machine while it answers (anything else it is doing pauses), so each turn may wait.</param>
 /// <param name="LlamaCpp">Served by llama.cpp, so it takes llama.cpp's own fields (turning thinking off, the prompt cache).</param>
 /// <param name="Images">It can look at pictures.</param>
-public sealed record RemoteChatModel(string Id, string Name, int? Context = null, bool Heavy = false, bool LlamaCpp = true, bool Images = false);
+/// <param name="Bytes">How big its files are, when known (about what it takes of that machine's card).</param>
+/// <param name="Description">A line about it.</param>
+/// <param name="Loaded">Whether it is loaded there now, when that machine says.</param>
+public sealed record RemoteChatModel(string Id, string Name, int? Context = null, bool Heavy = false, bool LlamaCpp = true, bool Images = false,
+    long? Bytes = null, string? Description = null, bool? Loaded = null);
