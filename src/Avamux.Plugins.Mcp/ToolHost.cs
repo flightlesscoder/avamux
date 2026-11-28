@@ -60,7 +60,49 @@ public sealed class ToolHost : IAiToolHost
         public Dictionary<string, string> ChatProfiles { get; set; } = [];
         /// <summary>What the tools themselves are set up with (<see cref="KnownOptions"/>): a search server's address …</summary>
         public Dictionary<string, string> Options { get; set; } = [];
+        /// <summary>External MCP servers, by id, with the tools each listed when last asked.</summary>
+        public Dictionary<string, External.ServerConfig> Servers { get; set; } = [];
+        /// <summary>Whether other agents get avamux's tools through <c>avamux mcp serve</c> (Claude Code chats with "Use avamux tools" among them).</summary>
+        public bool Clients { get; set; }
     }
+
+    /// <summary>Changes the external servers' settings and saves them.</summary>
+    public void EditServers(Action<Dictionary<string, External.ServerConfig>> edit)
+    {
+        lock (_gate) { edit(_settings.Servers); Save(); }
+        RaiseChanged();
+    }
+
+    public bool ClientsAllowed { get { lock (_gate) return _settings.Clients; } }
+
+    /// <summary>
+    /// Lets other agents have avamux's tools (or not). The first time, files, the shell and the conversation tools are
+    /// switched off for them (they have their own files and shell, and cannot be asked through avamux).
+    /// </summary>
+    public void SetClientsAllowed(bool on)
+    {
+        if (on) SeedClients();
+        lock (_gate) { _settings.Clients = on; Save(); }
+        RaiseChanged();
+    }
+
+    /// <summary>Other agents' switches, the first time they are needed: no files, shell or conversation (they have their own, and cannot be asked through avamux).</summary>
+    public void SeedClients()
+    {
+        lock (_gate)
+        {
+            if (_settings.Providers.ContainsKey(ClientsScope)) return;
+            _settings.Providers[ClientsScope] = new()
+            {
+                ["category:" + AiToolCategories.Files] = AiToolMode.Off, ["category:" + AiToolCategories.Shell] = AiToolMode.Off,
+                ["category:" + AiToolCategories.Conversation] = AiToolMode.Off,
+            };
+            Save();
+        }
+    }
+
+    /// <summary>The provider id other agents' tools are switched under (<c>avamux mcp set … --provider mcp-clients</c>).</summary>
+    public const string ClientsScope = "mcp-clients";
 
     /// <summary>The options the tools read, and what each is for.</summary>
     public static readonly IReadOnlyDictionary<string, string> KnownOptions = new Dictionary<string, string>
@@ -162,6 +204,8 @@ public sealed class ToolHost : IAiToolHost
         Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
         var tmp = _file + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(_settings, Json));
+        // It may hold servers' environment and headers (tokens): for the user alone.
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         File.Move(tmp, _file, overwrite: true);
     }
 
@@ -375,6 +419,9 @@ public sealed class ToolHost : IAiToolHost
             }
         return list;
     }
+
+    /// <summary>Every tool, by the name it is offered under, whatever its switches say.</summary>
+    public IReadOnlyList<(string Name, AiTool Tool, AiToolPack Pack)> Every() => Named().Select(n => (n.Name, n.Tool, n.Pack)).ToList();
 
     private AiToolMode ModeOf(AiToolScope scope, AiToolPack pack, AiTool tool, string name) =>
         Resolve(scope, tool.Risk, "tool:" + name, "pack:" + pack.Id, "category:" + pack.Category);

@@ -28,6 +28,7 @@ Each Claude Code provider can be given:
 | Tools it may never use | `--disallowedTools` |
 | Extra folders it may use | `--add-dir` |
 | Full access: no permission prompts at all | `--dangerously-skip-permissions` |
+| avamux's tools: its terminals, wiki, browser panes, AI workloads and the tools of avamux plugins (needs the [MCP tools](mcp.md#other-agents-avamux-mcp-serve) plugin) | `--mcp-config` with `avamux mcp serve` |
 
 ### pi
 

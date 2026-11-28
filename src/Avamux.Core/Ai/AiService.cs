@@ -400,6 +400,25 @@ public sealed class AiService : IAiService, IAsyncDisposable
         : path.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..]) : path;
 
     /// <summary>A short description of a tool call: its name and the argument that says what it does.</summary>
+    /// <summary>A Claude Code provider option: "true" gives its chats avamux's tools, through <c>avamux mcp serve</c>.</summary>
+    public const string AvamuxToolsOption = "avamuxTools";
+
+    /// <summary>How agents start avamux (for <c>avamux mcp serve</c>): this program, unless it is a test host.</summary>
+    public static string AvamuxCommand { get; set; } =
+        Environment.ProcessPath is { } exe && !Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            && !Path.GetFileName(exe).StartsWith("testhost", StringComparison.OrdinalIgnoreCase) ? exe : "avamux";
+
+    /// <summary>Claude Code's --mcp-config for avamux's tools, for the chat it runs in.</summary>
+    public static string AvamuxMcpConfig(string? chatId)
+    {
+        var args = new JsonArray("mcp", "serve");
+        if (chatId is { Length: > 0 }) { args.Add("--chat"); args.Add(chatId); }
+        return new JsonObject
+        {
+            ["mcpServers"] = new JsonObject { ["avamux"] = new JsonObject { ["type"] = "stdio", ["command"] = AvamuxCommand, ["args"] = args } },
+        }.ToJsonString();
+    }
+
     public static string ToolSummary(string tool, JsonObject input)
     {
         foreach (var key in new[] { "file_path", "path", "command", "pattern", "url", "query", "description", "prompt", "notebook_path", "skill", "profile", "workload", "target", "text", "question", "title" })

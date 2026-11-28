@@ -16,6 +16,20 @@ internal static class Cli
             Console.WriteLine("avamux " + typeof(AppServices).Assembly.GetName().Version?.ToString(3));
             return 0;
         }
+        // An MCP server on stdin/stdout for another agent; it talks to the running avamux for each request.
+        if (args is ["mcp", "serve", .. var serveArgs])
+        {
+            string? chat = null;
+            for (var i = 0; i < serveArgs.Length; i++)
+                if (serveArgs[i] is "--chat" && i + 1 < serveArgs.Length) chat = serveArgs[++i];
+                else if (serveArgs[i] is "-h" or "--help" or "/?")
+                {
+                    Console.WriteLine("avamux mcp serve [--chat <id>]\n\nAn MCP server on stdin and stdout, for another agent to start: it offers the tools the running avamux lets\nother agents have (avamux mcp clients on) and runs them there. Add it to an agent as a stdio server:\n  claude mcp add avamux -- avamux mcp serve");
+                    return 0;
+                }
+            await McpServe.RunConsoleAsync(new AppPaths().SocketPath, chat, typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "0");
+            return 0;
+        }
         var parsed = CliParser.Parse(registry, args);
         // A command or group avamux does not have may be a plugin's, which only the running app knows: ask it, then
         // parse again. Help over everything asks too, so it lists plugin commands.

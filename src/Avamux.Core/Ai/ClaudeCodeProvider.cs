@@ -85,6 +85,7 @@ internal sealed class ClaudeSession(AiSessionOptions options) : IAiSession
         if (p.AllowedTools.Count > 0) args.AddRange(["--allowedTools", string.Join(",", p.AllowedTools)]);
         if (p.DisallowedTools.Count > 0) args.AddRange(["--disallowedTools", string.Join(",", p.DisallowedTools)]);
         foreach (var dir in p.ExtraFolders.Where(d => !string.IsNullOrWhiteSpace(d))) args.AddRange(["--add-dir", AiService.ExpandHome(dir)]);
+        if (p.Option(AiService.AvamuxToolsOption) == "true") args.AddRange(["--mcp-config", AiService.AvamuxMcpConfig(options.ChatId)]);
         args.AddRange(p.Args);
         return args;
     }

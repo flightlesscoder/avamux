@@ -68,6 +68,7 @@ public sealed partial class CommandRegistry
             O("permission-mode", "Claude Code's permission mode (default, acceptEdits, plan …); empty for its own default."),
             O("allowed-tools", "Tools allowed without asking (comma separated); empty clears."), O("disallowed-tools", "Tools never allowed (comma separated); empty clears."),
             O("folders", "Extra folders the agent may use (comma separated); empty clears."), O("confirm-tools", "pi: tools to ask about before they run (comma separated, * for all)."),
+            O("avamux-tools", "Claude Code: true gives its chats avamux's tools (terminals, wiki, browser, workloads …) through `avamux mcp serve`; needs the MCP tools plugin."),
             .. harnessOptions,
         ], a =>
         {
@@ -84,6 +85,7 @@ public sealed partial class CommandRegistry
             if (a.Str("disallowed-tools") is { } dt) c.DisallowedTools = Split(dt);
             if (a.Str("folders") is { } f) c.ExtraFolders = Split(f);
             if (a.Str("confirm-tools") is { } ct) c.Options["confirmTools"] = ct;
+            if (a.Bool("avamux-tools") is { } avt) { if (avt) c.Options[AiService.AvamuxToolsOption] = "true"; else c.Options.Remove(AiService.AvamuxToolsOption); }
             SetHarnessOptions(a, c);
             return Provider(s.Ai.Put(c));
         });

@@ -12,6 +12,7 @@ public sealed class McpPlugin : IAvamuxPlugin
 {
     private IPluginContext? _context;
     private ToolHost? _host;
+    private External.ExternalServers? _servers;
 
     public string Id => "mcp";
     public string Name => "MCP tools";
@@ -22,7 +23,8 @@ public sealed class McpPlugin : IAvamuxPlugin
     public void Activate(IPluginContext context)
     {
         _context = context;
-        _host = new ToolHost(context.DataDirectory, () => context.ToolPacks);
+        _host = new ToolHost(context.DataDirectory, () => [.. context.ToolPacks, .. _servers?.Packs() ?? []]);
+        _servers = new External.ExternalServers(_host, context.Processes.Start, context.Version);
         context.ToolPacksChanged += _host.RaiseChanged;
         context.AddToolPack(FilesPack.Create());
         context.AddToolPack(ShellPack.Create());
@@ -33,13 +35,19 @@ public sealed class McpPlugin : IAvamuxPlugin
         context.AddToolPack(AvamuxPacks.Browser(context));
         context.AddToolPack(ConversationPack.Create(context));
         context.SetToolHost(_host);
-        context.AddSettingsView(() => new SettingsView(_host, context));
+        context.AddSettingsView(() => new SettingsView(_host, context, _servers));
         AddCommands(context, _host);
+        External.ServerCommands.Add(context, _host, _servers);
     }
+
+    internal External.ExternalServers? Servers => _servers;
 
     public void Deactivate()
     {
         if (_context is not null && _host is not null) _context.ToolPacksChanged -= _host.RaiseChanged;
+        // Its servers' programs are the plugin's, which avamux ends too; this says goodbye properly first.
+        try { _servers?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)); } catch (AggregateException) { }
+        _servers = null;
         _context = null;
         _host = null;
     }

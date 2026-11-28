@@ -54,7 +54,7 @@ allow-chat | deny [--reason …]` answers it.
 
 ## Which tools a chat gets, and how
 
-Tools come in **categories** (files, shell, web, media, workloads, avamux, conversation, network, external), each
+Tools come in **categories** (files, shell, web, media, workloads, avamux, conversation, network, external servers), each
 category in **packs**, and each pack has **tools**. Any of these can be set to on, ask or off at three levels:
 
 - **avamux-wide**: Settings → Plugins → MCP tools.
@@ -130,6 +130,62 @@ What the tools themselves are set up with: Settings → Plugins → MCP tools, o
 avamux mcp option                                   # every option and its value
 avamux mcp option searxngUrl http://localhost:8888
 avamux mcp option searxngUrl ""                     # back to DuckDuckGo
+```
+
+## External MCP servers
+
+Any MCP server can add its tools: a program that speaks MCP on stdin and stdout, or an address (MCP's streamable
+HTTP). Its tools are offered under **External**, as a pack of their own, and are on, ask or off like any other. Until
+the server says otherwise, each asks first; a tool it marks read-only is on, one it marks destructive is marked
+"cannot be undone".
+
+- avamux starts the server once when you add it, to learn its tools, and keeps the list.
+- After that it starts only when a chat calls one of its tools, and stops after 10 idle minutes, when it is removed or
+  switched off, and when the plugin is switched off.
+- It runs among the plugin's programs, so nothing outlives avamux.
+- Pictures it returns are shown to the model; other files are saved for the model's other tools.
+
+Add them in **Settings → Plugins → MCP tools → Add server…**, or:
+
+```sh
+avamux mcp server add Everything --command "npx -y @modelcontextprotocol/server-everything"
+avamux mcp server add GitHub --command "npx -y @modelcontextprotocol/server-github" --env 'GITHUB_TOKEN=${GITHUB_TOKEN}'
+avamux mcp server add Docs --url https://example.com/mcp --header 'Authorization=Bearer ${DOCS_TOKEN}'
+avamux mcp server import ~/.claude.json      # the servers an mcp.json lists ({"mcpServers": {…}})
+avamux mcp servers                           # each one, its tools, whether it runs now
+avamux mcp server refresh GitHub             # learn its tools again
+avamux mcp server set GitHub off             # or on
+avamux mcp server stop GitHub && avamux mcp server remove GitHub
+avamux mcp call echo '{"text":"hi"}'         # run any tool from the command line
+```
+
+`${NAME}` (or `${NAME:-default}`) takes the value from avamux's environment, so tokens need not be written into the
+settings. The settings file (`plugin-data/mcp/config.json`) is readable by you alone, and `mcp servers` shows only the
+names of a server's environment variables, never their values. The old SSE transport is not supported.
+
+## Other agents: avamux mcp serve
+
+`avamux mcp serve` is an MCP server on stdin and stdout, for another agent to start. It offers avamux's tools and runs
+them in the running avamux, through its socket, so avamux itself listens on nothing new.
+
+- **Claude Code chats in AI Chat**: tick **Use avamux's tools** in the provider's settings, or
+  `avamux ai provider set claude-code --avamux-tools true`. Its chats then get avamux's tools, and asks for them come up
+  as Claude Code's own permission cards.
+- **Any other agent**: switch it on with `avamux mcp clients on`, or **Let other agents use avamux's tools** in
+  Settings, then add it to the agent:
+
+```sh
+avamux mcp clients on
+claude mcp add avamux -- avamux mcp serve
+```
+
+Other agents get the tools switched on for the provider `mcp-clients`. They start without files, the shell and the
+conversation tools (they have their own files and shell, and avamux cannot ask you for them):
+
+```sh
+avamux mcp clients                                   # on or off, and how many tools
+avamux mcp set category:avamux on --provider mcp-clients
+avamux mcp set pack:browser off --provider mcp-clients
 ```
 
 ## Instructions and skills
