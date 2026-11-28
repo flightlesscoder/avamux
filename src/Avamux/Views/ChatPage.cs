@@ -21,7 +21,7 @@ namespace Avamux.Views;
 /// is; its messages; the questions and permission requests it waits on; and the message box (Enter sends, Shift+Enter
 /// is a new line; pictures and files can be pasted or dropped in).
 /// </summary>
-public sealed class ChatPage : UserControl, IPage
+public sealed partial class ChatPage : UserControl, IPage
 {
     private readonly ListBox _chats = new() { Background = Brushes.Transparent };
     private readonly TextBox _search = new() { PlaceholderText = "Search chats…", Margin = new Thickness(8, 4, 8, 6) };
@@ -131,6 +131,7 @@ public sealed class ChatPage : UserControl, IPage
         toolsFlyout.Opening += (_, _) => toolsFlyout.Content = ToolsList();
         _tools.Flyout = toolsFlyout;
         _tools.IsVisible = false;
+        BuildMediaControls();
         // The change is made after the dropdown has finished its own selection: the header is rebuilt by it.
         _provider.SelectionChanged += (_, _) => { if (!_loadingHeader && _provider.SelectedItem is ComboBoxItem { Tag: string id }) Later(() => ConfigureAsync(provider: id)); };
         _effort.SelectionChanged += (_, _) => { if (!_loadingHeader && _effort.SelectedItem is ComboBoxItem { Tag: string e }) Later(() => ConfigureAsync(effort: e)); };
@@ -148,7 +149,7 @@ public sealed class ChatPage : UserControl, IPage
             {
                 Children =
                 {
-                    Ui.Row(6, _provider, _model, _effort, _tools, _folder, _ring, _limits).Dock(Dock.Right),
+                    Ui.Row(6, _kindSwitch, _provider, _model, _effort, _mediaButton, _tools, _folder, _ring, _limits).Dock(Dock.Right),
                     // A dock, not a row: the title gets the room the controls leave, and is cut short in it.
                     new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 8, 0), Children = { rename.Dock(Dock.Right), _title.Dock(Dock.Left) } },
                 },
@@ -423,8 +424,9 @@ public sealed class ChatPage : UserControl, IPage
         _placeholder ??= _input.PlaceholderText;
         ToolTip.SetTip(_send, busy ? "Send now: steers the reply (Enter); Alt+Enter waits until it is done" : "Send (Enter)");
         _input.PlaceholderText = busy
-            ? "Enter steers the reply (it takes your message after the tools running now), Alt+Enter sends it after the reply, Esc stops"
-            : _placeholder;
+            ? (MediaChat ? "The job is running; Enter sends the next one after it, Esc stops it"
+                : "Enter steers the reply (it takes your message after the tools running now), Alt+Enter sends it after the reply, Esc stops")
+            : MediaPlaceholder ?? _placeholder;
         RefreshQueued();
     }
 
@@ -503,6 +505,8 @@ public sealed class ChatPage : UserControl, IPage
             var chat = Current;
             var providerId = chat?.ProviderId ?? (App.Services.Config.Settings.Ai.ChatProvider is { Length: > 0 } p && Ai.Config(p) is not null ? p : Ai.Providers.FirstOrDefault()?.Id);
             SetItems(_provider, Ai.Providers.Select(i => (i.Name, i.Id, (string?)null)).ToList(), providerId);
+            var media = providerId == Avamux.Core.Media.MediaProvider.ProviderId;
+            if (!media && providerId is not null) _lastAgent = providerId;
             var config = providerId is null ? null : Ai.Config(providerId);
             var kind = config is null ? null : Ai.Kind(config.Kind);
             var effort = chat?.Effort ?? _pendingEffort ?? config?.Effort ?? "";
@@ -519,6 +523,7 @@ public sealed class ChatPage : UserControl, IPage
             var folder = chat?.Folder ?? _pendingFolder ?? Ai.DefaultFolder;
             ((TextBlock)((StackPanel)_folder.Content!).Children.OfType<TextBlock>().FirstOrDefault()!)?.SetValue(TextBlock.TextProperty, System.IO.Path.GetFileName(folder.TrimEnd('/')));
             ToolTip.SetTip(_folder, "Works in " + folder + " (click to change)");
+            RefreshMediaControls(chat, media, model);
             if (chat is null) UpdateEmpty();
             ServerSoon();
         }
@@ -709,6 +714,11 @@ public sealed class ChatPage : UserControl, IPage
     private void UpdateEmpty()
     {
         if (_chatId is not null) return;
+        if (MediaChat)
+        {
+            _empty.Text = MediaEmptyText();
+            return;
+        }
         if (_provider.SelectedItem is not ComboBoxItem { Content: string provider })
         {
             _empty.Text = "No AI provider is set up. Add one under Settings → AI Chat (Claude Code and pi are there to start with).";
@@ -787,7 +797,7 @@ public sealed class ChatPage : UserControl, IPage
             _pendingEffort = effort ?? _pendingEffort;
             _pendingFolder = folder ?? _pendingFolder;
             if (provider is not null || folder is not null) RefreshHeader();
-            else UpdateEmpty();
+            else { UpdateEmpty(); RefreshBusy(); }
             // Another model may need another server: the bar that offers to start one follows.
             if (model is not null) ServerSoon();
             return;
@@ -822,12 +832,16 @@ public sealed class ChatPage : UserControl, IPage
         if (text.Length == 0 && _attachments.Count == 0 && _pendingFiles.Count == 0) return;
         if (_chatId is null)
         {
-            if (Ai.Providers.Count == 0) { Ui.Toast(this, "No AI provider is set up", "Add one under Settings → AI Chat."); return; }
+            if (Ai.Providers.Count == 0 && !MediaChat) { Ui.Toast(this, "No AI provider is set up", "Add one under Settings → AI Chat."); return; }
             var chat = Chats.Create(new AiChatRequest
             {
-                ProviderId = _provider.SelectedItem is ComboBoxItem { Tag: string p } ? p : null, Model = _pendingModel, Effort = _pendingEffort, WorkingDirectory = _pendingFolder,
+                ProviderId = MediaChat ? Avamux.Core.Media.MediaProvider.ProviderId : _provider.SelectedItem is ComboBoxItem { Tag: string p } ? p : null,
+                Model = _pendingModel ?? (MediaChat ? Avamux.Core.Media.MediaModes.Image : null), Effort = _pendingEffort, WorkingDirectory = _pendingFolder,
             });
             _pendingModel = _pendingEffort = _pendingFolder = null;
+            // Settings chosen before the first message become the chat's.
+            foreach (var (k, v) in _pendingMedia) Chats.SetMediaSetting(chat.Id, k, v);
+            _pendingMedia.Clear();
             // Tools chosen before the first message become the chat's.
             try { Ai.ToolHost?.MoveChat(_draftTools, chat.Id); } catch (Exception ex) { Avamux.Core.Logging.Log.Warn("ai", "Could not keep the chat's tools: " + ex.Message); }
             _draftTools = NewDraftTools();

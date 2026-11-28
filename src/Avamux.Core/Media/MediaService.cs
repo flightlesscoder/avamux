@@ -63,7 +63,12 @@ public sealed class MediaService
             {
                 IReadOnlyList<MediaPreset> list;
                 try { list = source(); } catch (Exception ex) { Log.Warn("media", "A plugin's presets failed: " + ex.Message); continue; }
-                foreach (var p in list) { var c = p.Clone(); c.From ??= "a plugin"; all[p.Id] = c; }
+                foreach (var p in list)
+                {
+                    // The plain modes stay what they are: a plugin's preset of the same id would hide one.
+                    if (MediaModes.All.Any(m => m.Id.Equals(p.Id, StringComparison.OrdinalIgnoreCase))) { Log.Warn("media", $"A plugin's preset '{p.Id}' has a mode's id; it is left out."); continue; }
+                    var c = p.Clone(); c.From ??= "a plugin"; all[p.Id] = c;
+                }
             }
             lock (_gate) foreach (var (id, p) in _own) { var c = p.Clone(); c.Id = id; c.From = null; all[id] = c; }
             return [.. all.Values];
@@ -206,6 +211,7 @@ public sealed class MediaService
             formats = c["output_formats_by_mode"]?[kind] as JsonArray ?? [];
         }
         var s = r.Settings;
+        if (S(s, "prefix") is { } prefix) prompt = $"{prefix.TrimEnd(',', ' ')}, {prompt}";
         body["prompt"] = prompt;
         if (S(s, "negative") is { } neg) body["negative_prompt"] = neg;
         if (S(s, "size") is { } size && size.Split('x', '×') is [var w, var h] && int.TryParse(w, out var wi) && int.TryParse(h, out var hi)) { body["width"] = wi; body["height"] = hi; }

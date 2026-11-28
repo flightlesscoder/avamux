@@ -172,6 +172,9 @@ public sealed partial class ChatMessageView : UserControl
                 column.Children.Add(wrap);
             }
         }
+        if (m.IsWriting && m.Progress is { Length: > 0 } progress)
+            column.Children.Add(new TextBlock { Text = "⏳ " + progress, Foreground = Ui.Dim, FontSize = 12.5, TextWrapping = TextWrapping.Wrap });
+        if (m.Attachments.Count > 0) column.Children.Add(ReplyFiles(m));
         foreach (var note in m.Notes) column.Children.Add(new TextBlock { Text = note, Foreground = Ui.Dim, FontSize = 11.5, FontStyle = FontStyle.Italic, TextWrapping = TextWrapping.Wrap });
         if (m.Error is { } error)
             column.Children.Add(new Border
@@ -196,6 +199,9 @@ public sealed partial class ChatMessageView : UserControl
                 ActionButton(speaking ? Icons.Stop : Icons.VolumeHigh, speaking ? "Stop speaking" : "Speak (Kokoro)", () => _ = SpeechUi.ToggleAsync(this, m.Text, m.Id)),
                 retry,
                 ActionButton(Icons.BookOpenVariant, "Insert into a wiki page…", () => _ = InsertIntoWikiAsync(m.Text)));
+            // A reply that is only files (a picture, a recording) has no text to copy, edit, speak or put in the wiki.
+            if (m.Text.Length == 0)
+                foreach (var b in actions.Children.Where(c => c != retry && c is not StackPanel)) b.IsVisible = false;
             if (!Chats.CanEditReplies(_row.ChatId))
             {
                 // pi and Claude Code keep their own copy of the conversation: an edited reply would never reach them.
@@ -378,6 +384,26 @@ public sealed partial class ChatMessageView : UserControl
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
     /// <summary>A picture, shown small: click to see it whole; right-click (or the download button) to save, copy or show it.</summary>
+    /// <summary>What a reply made: pictures shown, audio and video playable, other files to open or find.</summary>
+    private static Control ReplyFiles(AiChatMessage m)
+    {
+        var column = new StackPanel { Spacing = 8 };
+        var pictures = new WrapPanel();
+        foreach (var a in m.Attachments)
+        {
+            if (!File.Exists(a.Path)) { column.Children.Add(new TextBlock { Text = $"{a.Name} (no longer there)", Foreground = Ui.Dim, FontSize = 11.5 }); continue; }
+            if (a.IsImage) pictures.Children.Add(Ui.Apply(Picture(a.Path, a.Name, 420, 420), p => p.Margin = new Thickness(0, 0, 8, 8)));
+            else if (a.MimeType.StartsWith("audio/", StringComparison.Ordinal)) column.Children.Add(MediaPlayers.AudioRow(a.Path, a.Name));
+            else if (a.MimeType.StartsWith("video/", StringComparison.Ordinal)) column.Children.Add(MediaPlayers.VideoTile(a.Path, a.Name));
+            else column.Children.Add(Ui.Row(4,
+                new TextBlock { Text = "📄 " + a.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                Ui.IconButton(Icons.OpenInNew, "Open it", () => Avamux.Core.Shell.Open(a.Path)),
+                Ui.IconButton(Icons.FolderOpen, "Show it in the file manager", () => Avamux.Core.Shell.ShowInFolder(a.Path))));
+        }
+        if (pictures.Children.Count > 0) column.Children.Insert(0, pictures);
+        return column;
+    }
+
     public static Control Picture(string source, string alt, double maxWidth, double maxHeight)
     {
         var image = new Image { Stretch = Stretch.Uniform, MaxWidth = maxWidth, MaxHeight = maxHeight };

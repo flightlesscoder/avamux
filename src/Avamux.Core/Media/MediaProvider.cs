@@ -50,6 +50,8 @@ internal sealed class MediaSession(AppServices app, AiSessionOptions options) : 
             var settings = new Dictionary<string, string>(preset.Settings);
             if (options.ChatId is { } id && app.Ai.Chats.Find(id) is { } chat)
                 lock (chat) foreach (var (k, v) in chat.MediaSettings) settings[k] = v;
+            // The chat can pick another workload than its preset's.
+            if (settings.Remove("profile", out var profile) && profile.Length > 0) { preset = preset.Clone(); preset.Profile = profile; }
             var outDir = Path.Combine(options.StateDirectory ?? Path.Combine(Path.GetTempPath(), "avamux-media"), "media");
             var streamed = false;
             var result = await app.Media.RunAsync(new MediaRequest(preset, message.Text, message.Attachments, settings, outDir), p =>

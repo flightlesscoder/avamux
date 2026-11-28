@@ -127,6 +127,11 @@ reads the reply from standard output, as plain text or JSON lines. Presets:
 
 These are best effort and not tested by avamux.
 
+## Media chats
+
+Beside **Agent**, at the top of a new chat, **Media** makes it a media chat: pictures, video, speech, transcription,
+vision or receipts, on your own models, with the chat's own settings for its mode. See [Media](media.md).
+
 ## Chats
 
 - **Per chat**: provider, model (from a list, or type any name), effort or thinking level, and the folder the agent

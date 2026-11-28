@@ -1,0 +1,76 @@
+using System.Text.Json.Nodes;
+using Avamux.Plugins;
+using static Avamux.Plugins.Mcp.Packs.ToolKit;
+
+namespace Avamux.Plugins.Mcp.Packs;
+
+/// <summary>
+/// avamux's media work for models: making pictures, videos and speech, transcribing recordings, reading pictures and
+/// receipts. Each runs `avamux media run` on the workload that serves it (started when needed), and hands back the
+/// files it made (pictures as pictures).
+/// </summary>
+internal static class MediaPack
+{
+    public static AiToolPack Create(IPluginContext context) => new()
+    {
+        Id = "media", Name = "Media", Category = AiToolCategories.Media,
+        Description = "Make pictures, videos and speech; transcribe recordings; read pictures and receipts — on avamux's workloads.",
+        Tools =
+        [
+            Tool(context, "generate_image", "image", "Make a picture from a description, on the image model avamux runs (started if it is not running). Returns the picture. Optionally give a picture to change (path) and a preset (\"Chroma Fine\"; see avamux media presets).",
+                "Make a picture from a description", ("prompt", "string", "What the picture shows.", true), ("negative", "string", "What it should not have (optional).", false),
+                ("size", "string", "Width x height, e.g. 1024x1024 (optional).", false), ("steps", "number", "Sampling steps (optional).", false),
+                ("image", "string", "A picture to change (a path; optional).", false), ("preset", "string", "An image preset (optional).", false)),
+            Tool(context, "generate_video", "video", "Make a short video from a description (and from a first frame, a path), on the video model avamux runs. Slow: minutes. Returns the video's path.",
+                null, ("prompt", "string", "The scene.", true), ("frames", "number", "How many frames (optional).", false), ("image", "string", "A first frame (a path; optional).", false),
+                ("preset", "string", "A video preset (optional).", false)),
+            Tool(context, "speak", "speech", "Speak text into an audio file, in a voice (Kokoro's voice names, or a reference clip's path for Chatterbox and XTTS). Returns the file's path; it is not played aloud.",
+                "Speak text into an audio file", ("text", "string", "What to say.", true), ("voice", "string", "A voice name or a reference clip (optional).", false),
+                ("preset", "string", "A speech preset (optional).", false)),
+            Tool(context, "transcribe_audio", "transcription", "Transcribe the speech in an audio or video file (a path) into text, with whisper or an audio model. timestamps=true adds when each part was said.",
+                "Transcribe speech in an audio or video file", ("path", "string", "The recording.", true), ("language", "string", "A language code, or auto (default).", false),
+                ("timestamps", "boolean", "Write when each part was said.", false), ("preset", "string", "A transcription preset (optional).", false)),
+            Tool(context, "describe_image", "vision", "Describe a picture (a path), read the text in it, or answer a question about it, with a vision model.",
+                "Describe or ask about a picture", ("path", "string", "The picture.", true), ("question", "string", "What to ask (default: describe it).", false),
+                ("preset", "string", "A vision preset (optional).", false)),
+            Tool(context, "read_receipt", "receipts", "Read a receipt (a picture's path): the shop, the date, every item and price, the total, also as JSON.",
+                null, ("path", "string", "The receipt picture.", true)),
+        ],
+    };
+
+    private static AiTool Tool(IPluginContext context, string name, string mode, string description, string? snippet, params (string Name, string Type, string Description, bool Required)[] input) => new()
+    {
+        Name = name, Description = description, Snippet = snippet, InputSchema = Schema(input),
+        // Making things on this machine's card: ask by default, as anything that runs a workload does.
+        Risk = mode is "vision" or "receipts" or "transcription" ? AiToolRisk.Read : AiToolRisk.Execute,
+        Run = call => Guard(async () =>
+        {
+            var args = new JsonObject { ["preset"] = Str(call.Input, "preset") is { Length: > 0 } p ? p : mode };
+            var prompt = Str(call.Input, "prompt") ?? Str(call.Input, "text") ?? Str(call.Input, "question") ?? "";
+            if (prompt.Length > 0) args["prompt"] = prompt;
+            var files = new JsonArray();
+            foreach (var key in new[] { "image", "path" })
+                if (Str(call.Input, key) is { Length: > 0 } f) files.Add((JsonNode)Resolve(call, f));
+            if (files.Count > 0) args["file"] = files;
+            var settings = new JsonArray();
+            foreach (var key in new[] { "negative", "size", "steps", "frames", "voice", "language" })
+                if (Str(call.Input, key) is { Length: > 0 } v) settings.Add((JsonNode)$"{key}={v}");
+            if (call.Input["timestamps"] is not null) settings.Add((JsonNode)$"timestamps={(Bool(call.Input, "timestamps") ? "yes" : "no")}");
+            if (settings.Count > 0) args["setting"] = settings;
+            args["out"] = Path.Combine(call.StateDirectory ?? Path.GetTempPath(), "media");
+            JsonNode? result;
+            try { result = await context.CommandAsync("media run", args).WaitAsync(call.Cancel); }
+            catch (OperationCanceledException) when (call.Cancel.IsCancellationRequested) { throw; }
+            catch (Exception ex) { return AiToolResult.Error(ex.Message); }
+            var made = (result?["files"] as JsonArray ?? []).OfType<JsonObject>()
+                .Select(f => new AiAttachment(f["path"]!.ToString(), f["mimeType"]?.ToString() ?? "application/octet-stream", Path.GetFileName(f["path"]!.ToString()))).ToList();
+            var text = result?["text"]?.ToString() ?? "";
+            var lines = made.Select(f => $"[{f.MimeType}: {f.Path}]");
+            return new AiToolResult
+            {
+                Text = string.Join('\n', new[] { text }.Concat(lines).Where(l => l.Length > 0)) is { Length: > 0 } all ? all : "Done.",
+                Files = made.Where(f => f.IsImage).ToList(),
+            };
+        }),
+    };
+}

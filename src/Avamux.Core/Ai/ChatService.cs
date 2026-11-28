@@ -527,6 +527,14 @@ public sealed class ChatService : IAsyncDisposable
     }
 
     /// <summary>Changes a chat's provider, model, effort or folder. Model and effort apply to the live conversation; the others start a new one (given what was said so far).</summary>
+    /// <summary>Sets (or, with an empty value, clears) one of a media chat's own settings: size, steps, voice, the workload …</summary>
+    public void SetMediaSetting(string chatId, string key, string? value)
+    {
+        var c = Get(chatId);
+        lock (c) { if (string.IsNullOrWhiteSpace(value)) c.MediaSettings.Remove(key); else c.MediaSettings[key] = value.Trim(); }
+        Touched(c);
+    }
+
     public async Task ConfigureAsync(string chatId, string? provider = null, string? model = null, string? effort = null, string? folder = null)
     {
         var c = Get(chatId);

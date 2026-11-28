@@ -65,7 +65,7 @@ internal static class Cli
         foreach (var key in new[] { "cwd", "file", "out", "dir" })
             if (a[key] is JsonValue v && v.TryGetValue<string>(out var p)) a[key] = Path.GetFullPath(p);
         if (cmd.Name is "media run" && a["file"] is JsonArray mediaFiles)
-            a["file"] = new JsonArray(mediaFiles.Select(f => (JsonNode)Path.GetFullPath(f!.GetValue<string>())).ToArray());
+            a["file"] = new JsonArray(mediaFiles.Select(f => f!.GetValue<string>()).Where(f => f.Length > 0).Select(f => (JsonNode)Path.GetFullPath(f)).ToArray());
         if (cmd.Name is "browser upload" && a["files"] is JsonArray files)
             a["files"] = new JsonArray(files.Select(f => (JsonNode)Path.GetFullPath(f!.GetValue<string>())).ToArray());
         // The terminal tab this runs in, so browser commands act on the pane beside it.
@@ -80,7 +80,9 @@ internal static class Cli
 
         var paths = new AppPaths();
         JsonObject? response;
-        try { response = await IpcClient.SendAsync(paths.SocketPath, cmd.Name, a); }
+        // Media jobs, starts and agent runs can take far longer than the usual five minutes.
+        var wait = cmd.Name is "media run" or "ai workloads start" or "ai workloads swap" or "mcp call" or "ai run" or "ai chat send" ? TimeSpan.FromHours(6) : (TimeSpan?)null;
+        try { response = await IpcClient.SendAsync(paths.SocketPath, cmd.Name, a, wait); }
         catch (Exception ex)
         {
             Console.Error.WriteLine("Could not talk to avamux: " + ex.Message);

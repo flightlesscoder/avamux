@@ -18,6 +18,7 @@ public static class MediaModes
 
     private static readonly MediaSetting Seed = new("seed", "Seed", "-1 for a new one each time.", "-1");
     private static readonly MediaSetting Negative = new("negative", "Leave out", "What the picture should not have (negative prompt).");
+    private static readonly MediaSetting Prefix = new("prefix", "Always starts with", "Words every prompt starts with (quality tags a model wants, say).");
 
     public static readonly IReadOnlyList<MediaMode> All =
     [
@@ -26,14 +27,14 @@ public static class MediaModes
             new("size", "Size", "Width × height.", "", ["512x512", "768x768", "1024x1024", "832x1216", "1216x832", "896x1152", "1152x896"]),
             new("steps", "Steps", "More is slower and usually finer.", ""), new("cfg", "Guidance", "How closely it follows the description (CFG).", ""),
             new("sampler", "Sampler", "", "", ["euler_a", "euler", "dpm++2m", "dpm++2mv2", "lcm", "ddim_trailing"]),
-            Negative, Seed, new("count", "Pictures", "How many at once.", "1", ["1", "2", "3", "4"]),
+            Prefix, Negative, Seed, new("count", "Pictures", "How many at once.", "1", ["1", "2", "3", "4"]),
             new("strength", "Change", "With a picture attached: how much of it to change (0 to 1).", "0.75"),
         ]),
         new(Video, "Video", WorkloadCapabilities.Video, "Short videos from a description (and from a first frame you attach).", "Describe the scene…",
         [
             new("size", "Size", "Width × height.", "", ["704x384", "832x480", "480x832", "1280x704"]),
             new("frames", "Frames", "How many frames.", "", ["17", "33", "49", "81"]), new("fps", "Frames a second", "", "16"),
-            new("steps", "Steps", "", ""), new("cfg", "Guidance", "", ""), Negative, Seed,
+            new("steps", "Steps", "", ""), new("cfg", "Guidance", "", ""), Prefix, Negative, Seed,
         ]),
         new(Speech, "Speech", WorkloadCapabilities.Speech, "Speaks text in a voice (and copies a voice from a clip you attach, where the engine can).", "What to say…",
         [new("voice", "Voice", "Kokoro: its voice name; Chatterbox and XTTS: a reference clip (a path), or attach one.", ""), new("speed", "Speed", "", "1.0"), new("language", "Language", "", "en")]),

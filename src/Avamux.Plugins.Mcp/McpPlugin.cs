@@ -30,6 +30,7 @@ public sealed class McpPlugin : IAvamuxPlugin
         context.AddToolPack(ShellPack.Create());
         context.AddToolPack(WebPack.Create(_host.Option));
         context.AddToolPack(WorkloadsPack.Create(context));
+        context.AddToolPack(MediaPack.Create(context));
         context.AddToolPack(AvamuxPacks.Terminals(context));
         context.AddToolPack(AvamuxPacks.Wiki(context));
         context.AddToolPack(AvamuxPacks.Browser(context));
