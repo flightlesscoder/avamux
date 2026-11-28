@@ -14,7 +14,8 @@ namespace Avamux.Core.Ai;
 /// the server, and an unchanged prefix keeps llama-server's prompt cache warm.
 /// <para>
 /// Models are named by where they run: <c>profile:&lt;id&gt;</c> for an AI Workloads profile (its server, started from
-/// the bar AI Chat shows when it is not running), <c>url:&lt;base&gt;|&lt;model&gt;</c> for any server, or a bare model
+/// the bar AI Chat shows when it is not running), <c>url:&lt;base&gt;|&lt;model&gt;</c> for any server,
+/// <c>remote:&lt;machine&gt;|&lt;model&gt;</c> for another machine's (see <see cref="IRemoteChatServer"/>), or a bare model
 /// name on the provider's own <c>url</c> option.
 /// </para>
 /// </summary>
@@ -33,6 +34,8 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
     };
 
     private (DateTime At, IReadOnlyList<AiModel> Models)? _cache;
+    /// <summary>What other machines serve, asked again after a minute (they keep queues of their own; asking is not free).</summary>
+    private readonly Dictionary<string, (DateTime At, IReadOnlyList<RemoteChatModel> Models)> _remote = [];
     private readonly SemaphoreSlim _listing = new(1, 1);
 
     /// <summary>
@@ -75,6 +78,10 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
                 models.Add(new AiModel($"url:{url}|{model}", $"{(model.Length > 0 ? model : e.Info.Name)} ({PortOf(url)})",
                     e.Info.Context is > 0 ? (int)Math.Min(e.Info.Context.Value, int.MaxValue) : null, Note: "running"));
             }
+            foreach (var server in app.Ai.RemoteChats.Items)
+                foreach (var m in await RemoteModelsAsync(server, ct))
+                    models.Add(new AiModel($"remote:{server.Id}|{m.Id}", $"{m.Name} ({server.Name})", m.Context, Images: m.Images,
+                        Note: m.Heavy ? $"{server.Name}, takes the whole machine" : server.Name));
             foreach (var endpoint in config.Option("endpoints").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var url = Trim(endpoint);
@@ -85,11 +92,32 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
                         models.Add(new AiModel($"url:{url}|{id}", $"{id} ({new Uri(url).Host})"));
             }
             // Running servers first: with no model chosen, a chat uses the first one (see Resolve), as the list shows.
-            models = [.. models.OrderBy(m => m.Note == "running" ? 0 : m.Note == "API" ? 2 : 1)];
+            models = [.. models.OrderBy(m => m.Note == "running" ? 0 : m.Note == "API" ? 3 : m.Id.StartsWith("remote:", StringComparison.Ordinal) ? 2 : 1)];
             _cache = (DateTime.UtcNow, models);
             return models;
         }
         finally { _listing.Release(); }
+    }
+
+    /// <summary>What another machine serves (from the last minute); nothing when it does not answer.</summary>
+    private async Task<IReadOnlyList<RemoteChatModel>> RemoteModelsAsync(IRemoteChatServer server, CancellationToken ct)
+    {
+        lock (_remote)
+            if (_remote.TryGetValue(server.Id, out var known) && DateTime.UtcNow - known.At < TimeSpan.FromMinutes(1)) return known.Models;
+        IReadOnlyList<RemoteChatModel> models;
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(8));
+            models = await server.ListAsync(cts.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Log.Warn("ai", $"{server.Name} did not say what chat models it has: {ex.Message}");
+            models = [];
+        }
+        lock (_remote) _remote[server.Id] = (DateTime.UtcNow, models);
+        return models;
     }
 
     /// <summary>Profiles that serve a chat model: llama.cpp, scripts, commands and APIs; not RPC servers, whisper or image servers.</summary>
@@ -121,7 +149,8 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
     private static string PortOf(string url) { try { return ":" + new Uri(url).Port; } catch (UriFormatException) { return url; } }
 
     /// <summary>Where a model id points: the server's base URL, the model name to send, and the profile it comes from.</summary>
-    public sealed record Target(string BaseUrl, string Model, WorkloadProfile? Profile, string Name);
+    /// <param name="Remote">Another machine's server, which sends the requests itself; <paramref name="RemoteModel"/> is what it says of the model.</param>
+    public sealed record Target(string BaseUrl, string Model, WorkloadProfile? Profile, string Name, IRemoteChatServer? Remote = null, RemoteChatModel? RemoteModel = null);
 
     public Target Resolve(AiProviderConfig config, string? model)
     {
@@ -136,6 +165,15 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
             var name = p.Kind == WorkloadProfile.Api ? p.Model : p.EffectiveAlias;
             return new Target(Trim(url), name, p, p.Name);
         }
+        if (model.StartsWith("remote:", StringComparison.Ordinal))
+        {
+            var (machine, name) = SplitRemote(model);
+            var server = app.Ai.RemoteChats.Items.FirstOrDefault(r => r.Id == machine)
+                ?? throw new InvalidOperationException($"avamux cannot reach '{machine}' any more (was the plugin that adds it switched off?). Choose another model.");
+            RemoteChatModel? said;
+            lock (_remote) said = _remote.TryGetValue(server.Id, out var r) ? r.Models.FirstOrDefault(m => m.Id == name) : null;
+            return new Target(server.BaseUrl.TrimEnd('/'), name, null, $"{said?.Name ?? name} on {server.Name}", server, said ?? new RemoteChatModel(name, name));
+        }
         if (model.StartsWith("url:", StringComparison.Ordinal))
         {
             var rest = model["url:".Length..];
@@ -148,9 +186,35 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
         return new Target(baseUrl, model, null, model.Length > 0 ? model : baseUrl);
     }
 
-    /// <summary>A model id as people read it: a profile's name, or the model and server of a <c>url:</c> id.</summary>
+    private static (string Machine, string Model) SplitRemote(string id)
+    {
+        var rest = id["remote:".Length..];
+        var bar = rest.IndexOf('|');
+        return bar < 0 ? (rest, "") : (rest[..bar], rest[(bar + 1)..]);
+    }
+
+    /// <summary>As <see cref="Resolve"/>, asking another machine what it has first when that is not known yet (avamux just started).</summary>
+    public async Task<Target> ResolveAsync(AiProviderConfig config, string? model, CancellationToken ct = default)
+    {
+        var t = Resolve(config, model);
+        if (t.Remote is not { } server) return t;
+        bool known;
+        lock (_remote) known = _remote.ContainsKey(server.Id);
+        if (!known) await RemoteModelsAsync(server, ct);
+        return known ? t : Resolve(config, model);
+    }
+
+    /// <summary>A model id as people read it: a profile's name, the model and server of a <c>url:</c> id, or the model and machine of a <c>remote:</c> one.</summary>
     public string Label(string model)
     {
+        if (model.StartsWith("remote:", StringComparison.Ordinal))
+        {
+            var (machine, name) = SplitRemote(model);
+            var server = app.Ai.RemoteChats.Items.FirstOrDefault(r => r.Id == machine);
+            RemoteChatModel? known;
+            lock (_remote) known = _remote.TryGetValue(machine, out var r) ? r.Models.FirstOrDefault(m => m.Id == name) : null;
+            return $"{known?.Name ?? name} ({server?.Name ?? machine})";
+        }
         if (model.StartsWith("profile:", StringComparison.Ordinal))
             return app.Workloads.Profile(model["profile:".Length..])?.Name ?? model["profile:".Length..];
         if (model.StartsWith("url:", StringComparison.Ordinal))
@@ -172,7 +236,7 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
         try
         {
             var t = Resolve(config, model);
-            if (t.Profile is { Kind: WorkloadProfile.Api }) return null;
+            if (t.Profile is { Kind: WorkloadProfile.Api } || t.Remote is not null) return null;
             var uri = new Uri(t.BaseUrl);
             if (uri.Host is not ("127.0.0.1" or "localhost" or "::1" or "[::1]")) return null;
             return new LocalEndpoint(uri.Port, t.Profile?.Name, t.Profile is { } p ? ServedName(p) : null);

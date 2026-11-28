@@ -288,6 +288,62 @@ public class HarnessTests
         Assert.Contains(models, m => m.Id == $"url:{b.Server.Url}|fake-b");
     }
 
+    /// <summary>Another machine's chat models, reached through its own client (as a plugin's gateway would, with its token).</summary>
+    private sealed class FakeMachine(string url) : IRemoteChatServer, IDisposable
+    {
+        private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
+        public int Sent;
+        public int Listed;
+        public string Id => "box";
+        public string Name => "Fake box";
+        public string BaseUrl => url;
+        public Task<IReadOnlyList<RemoteChatModel>> ListAsync(CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref Listed);
+            return Task.FromResult<IReadOnlyList<RemoteChatModel>>([new("big", "Big", 4096, Heavy: true), new("small", "Small")]);
+        }
+        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref Sent);
+            request.Headers.Add("X-Token", "secret");
+            return _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+        public void Dispose() => _http.Dispose();
+    }
+
+    [Fact]
+    public async Task Another_machines_chat_models_are_listed_and_talked_to_through_it()
+    {
+        await using var b = new Box();
+        using var machine = new FakeMachine(b.Server.Url);
+        using var hook = b.App.Ai.RemoteChats.Add(machine);
+        var models = await b.App.Ai.ModelsAsync("h");
+        var big = Assert.Single(models, m => m.Id == "remote:box|big");
+        Assert.Equal("Big (Fake box)", big.Name);
+        Assert.Equal(4096, big.ContextWindow);
+        Assert.Contains("whole machine", big.Note);
+        Assert.Contains(models, m => m.Id == "remote:box|small");
+        Assert.Equal("Big (Fake box)", b.App.Ai.ModelLabel("h", "remote:box|big"));
+        await b.App.Ai.ModelsAsync("h");
+        Assert.Equal(1, machine.Listed); // asked once a minute, not each time the list is shown
+
+        var chat = b.Chats.Create(new AiChatRequest { ProviderId = "h", Model = "remote:box|big" });
+        await b.Chats.SendAsync(chat.Id, "hello").WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("Echo: hello", ChatService.Thread(chat)[1].Text);
+        Assert.Equal(1, machine.Sent);
+        Assert.Equal("big", b.Server.Requests[^1]["model"]!.ToString());
+        Assert.Equal(4096, chat.ContextWindow); // what the machine said, not this machine's /props
+    }
+
+    [Fact]
+    public async Task A_chat_on_a_machine_that_is_gone_says_so()
+    {
+        await using var b = new Box();
+        var chat = b.Chats.Create(new AiChatRequest { ProviderId = "h", Model = "remote:nowhere|big" });
+        await b.Chats.SendAsync(chat.Id, "hello").WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Contains("cannot reach 'nowhere'", ChatService.Thread(chat)[1].Error);
+    }
+
     [Fact]
     public async Task A_profile_whose_port_serves_another_model_is_not_running()
     {

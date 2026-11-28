@@ -37,6 +37,8 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
     private bool _announced;
     private long? _window;
     private string? _windowFor;
+    /// <summary>The heavy model on another machine the chat was last told about (each reply waits its turn there).</summary>
+    private string? _toldHeavy;
     private (string Key, string Prompt)? _system;
     private (List<HarnessPrompt.ContextFile> Context, List<HarnessPrompt.Skill> Skills)? _project;
     /// <summary>The summary the conversation goes on from, once it was compacted (it is the first message then).</summary>
@@ -197,7 +199,7 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
         var partial = new StringBuilder();
         try
         {
-            var target = _provider.Resolve(_options.Provider, _model);
+            var target = await _provider.ResolveAsync(_options.Provider, _model, cts.Token);
             if (!_announced) { _announced = true; Emit(new AiSessionStarted(_id, _model)); }
             if (IsCompact(message.Text, out var focus))
             {
@@ -407,7 +409,7 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
 
     /// <summary>A local llama.cpp server takes fields of its own that hosted APIs would refuse.</summary>
     private static bool IsLlamaCpp(HarnessProvider.Target t) =>
-        t.Profile is { Kind: WorkloadProfile.LlamaCpp or WorkloadProfile.ScriptKind }
+        t.RemoteModel is { } remote ? remote.LlamaCpp : t.Profile is { Kind: WorkloadProfile.LlamaCpp or WorkloadProfile.ScriptKind }
         || t.Profile is null && Uri.TryCreate(t.BaseUrl, UriKind.Absolute, out var u) && u.Host is "127.0.0.1" or "localhost";
 
     private async Task<Reply> StreamAsync(HarnessProvider.Target target, IReadOnlyList<AiOfferedTool> tools, string system, StringBuilder reply, CancellationToken ct)
@@ -427,15 +429,18 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
         };
-        var keyEnv = target.Profile?.ApiKeyEnv is { Length: > 0 } pe ? pe : _options.Provider.Option("apiKeyEnv");
-        var key = keyEnv.Length > 0 ? _options.Provider.Env.GetValueOrDefault(keyEnv) ?? Environment.GetEnvironmentVariable(keyEnv) : null;
-        if (!string.IsNullOrEmpty(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        if (target is { Remote: { } machine, RemoteModel.Heavy: true } && _toldHeavy != target.Model)
+        {
+            _toldHeavy = target.Model;
+            Emit(new AiStatus($"{target.Name}: it takes the whole machine while it answers, so each reply waits its turn in {machine.Name}'s queue."));
+        }
 
         HttpResponseMessage response;
-        try { response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct); }
+        try { response = await SendAsync(target, request, streamed: true, ct); }
         catch (HttpRequestException ex)
         {
-            throw new InvalidOperationException(target.Profile is { } p && p.Kind != WorkloadProfile.Api
+            throw new InvalidOperationException(target.Remote is { } r ? $"{r.Name} is not answering: {ex.Message}"
+                : target.Profile is { } p && p.Kind != WorkloadProfile.Api
                 ? $"{p.Name} is not running (nothing answers on {target.BaseUrl}). Start it from the bar above the message box, or from AI Workloads."
                 : $"Nothing answers on {target.BaseUrl}: {ex.Message}");
         }
@@ -505,12 +510,26 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
         }
     }
 
+    /// <summary>
+    /// Sends a request to the model's server: another machine's sends it itself (with what it needs added); a server of
+    /// this machine's or an API gets the provider's or the profile's key.
+    /// </summary>
+    private Task<HttpResponseMessage> SendAsync(HarnessProvider.Target target, HttpRequestMessage request, bool streamed, CancellationToken ct)
+    {
+        if (target.Remote is { } remote) return remote.SendAsync(request, ct);
+        var keyEnv = target.Profile?.ApiKeyEnv is { Length: > 0 } pe ? pe : _options.Provider.Option("apiKeyEnv");
+        var key = keyEnv.Length > 0 ? _options.Provider.Env.GetValueOrDefault(keyEnv) ?? Environment.GetEnvironmentVariable(keyEnv) : null;
+        if (!string.IsNullOrEmpty(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        return Http.SendAsync(request, streamed ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
+    }
+
     /// <summary>How big the context window is: the profile says, or a llama.cpp server's /props does.</summary>
     private async Task LearnWindowAsync(HarnessProvider.Target target, CancellationToken ct)
     {
         if (_windowFor == target.BaseUrl) return;
         _windowFor = target.BaseUrl;
-        _window = target.Profile is { Context: > 0 } p ? p.Context : null;
+        _window = target.Profile is { Context: > 0 } p ? p.Context : target.RemoteModel?.Context;
+        if (target.Remote is not null) return; // not this machine's to ask
         if (_window is null && IsLlamaCpp(target))
         {
             var props = await ServerProbe.GetJsonAsync(target.BaseUrl + "/props", ct);
@@ -583,10 +602,7 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
         if (target.Model.Length > 0) body["model"] = target.Model;
         if (IsLlamaCpp(target)) body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
         using var message = new HttpRequestMessage(HttpMethod.Post, target.BaseUrl + "/v1/chat/completions") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
-        var keyEnv = target.Profile?.ApiKeyEnv is { Length: > 0 } pe ? pe : _options.Provider.Option("apiKeyEnv");
-        var key = keyEnv.Length > 0 ? _options.Provider.Env.GetValueOrDefault(keyEnv) ?? Environment.GetEnvironmentVariable(keyEnv) : null;
-        if (!string.IsNullOrEmpty(key)) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var response = await Http.SendAsync(message, ct);
+        using var response = await SendAsync(target, message, streamed: false, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Could not compact the conversation: HTTP {(int)response.StatusCode} {Short(text)}");
         var reply = JsonNode.Parse(text)?["choices"]?[0]?["message"];

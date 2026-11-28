@@ -260,6 +260,9 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// </summary>
     public HookList<Func<AiProviderConfig, string?, IReadOnlyDictionary<string, string>?>> SessionEnvironment { get; } = new();
 
+    /// <summary>Other machines whose chat models the avamux harness can talk to, added by plugins.</summary>
+    public HookList<IRemoteChatServer> RemoteChats { get; } = new();
+
     /// <summary>Starts a conversation with a configured provider.</summary>
     public IAiSession Start(string providerId, string? model, string? effort, string? folder, string? systemPrompt = null,
         string? resume = null, bool fork = false, string? forkAt = null, bool noTools = false, bool ephemeral = false, string? stateDirectory = null,

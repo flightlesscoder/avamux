@@ -50,6 +50,10 @@ The model list shows what avamux knows about, running ones first:
 - **Other servers that are running** on this computer.
 - **The models of any server** listed in the provider's `endpoints` option (comma separated base URLs, such as
   `http://my-box:8080`).
+- **Other machines' models**, when a plugin adds a machine (`Ai.RemoteChats`): "Gemma 3 12B (Workstation)". The plugin
+  reaches the machine its own way (a certificate of its own, a token), and each reply may wait its turn in that
+  machine's queue. A model that takes the whole machine while it answers says so in the list, and the chat says it once
+  when it starts waiting. The machine's model list is asked for once a minute at most.
 
 With no model chosen, a chat uses the first one in the list. The provider's `url` option sets a server of its own
 instead (a bare model name typed in the list is then sent to it). For a hosted API, give the name of the environment
