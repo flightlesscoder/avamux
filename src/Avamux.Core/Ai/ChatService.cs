@@ -52,6 +52,8 @@ public sealed class AiChatMessage
     /// <summary>The text was changed by hand after it was written.</summary>
     public bool Edited { get; set; }
     public string? Error { get; set; }
+    /// <summary>User messages: a summary of everything before this message on its branch (the conversation was compacted here).</summary>
+    public string? CompactedSummary { get; set; }
     /// <summary>Status lines the provider sent while writing (retries, compaction).</summary>
     public List<string> Notes { get; set; } = [];
     public bool Stopped { get; set; }
@@ -483,7 +485,7 @@ public sealed class ChatService : IAsyncDisposable
     private static AiHistoryMessage ToHistory(AiChatMessage m) =>
         new(m.Role, m.Text, m.Attachments.Select(a => a.ToAi()).ToList(),
             m.Tools.Select(t => new AiHistoryTool(t.Id, t.Name, t.Input, t.Output, t.IsError)).ToList(), m.Thinking, m.ProviderId, m.Model,
-            Incomplete: m.Role == "assistant" && m.Error is not null && m.Text.Length == 0 && m.Tools.Count == 0);
+            Incomplete: m.Role == "assistant" && m.Error is not null && m.Text.Length == 0 && m.Tools.Count == 0, Id: m.Id, CompactedBefore: m.CompactedSummary);
 
     /// <summary>The transcript of a branch, for a provider that cannot continue the conversation itself.</summary>
     private static string Transcript(IEnumerable<AiChatMessage> messages)
@@ -556,7 +558,7 @@ public sealed class ChatService : IAsyncDisposable
             lock (_gate) _live[c.Id] = live;
         }
         live.Writing = reply;
-        try { await live.Session.SendAsync(new AiUserMessage { Text = text, Attachments = attachments.Select(a => a.ToAi()).ToList() }); }
+        try { await live.Session.SendAsync(new AiUserMessage { Id = user.Id, Text = text, Attachments = attachments.Select(a => a.ToAi()).ToList() }); }
         catch (Exception ex) { lock (c) reply.Error ??= ex.Message; }
         finally
         {
@@ -639,6 +641,10 @@ public sealed class ChatService : IAsyncDisposable
                     if (u.CostUsd is { } cost) c.CostUsd = cost;
                     break;
                 case AiStatus s: m.Notes.Add(s.Text); break;
+                case AiCompacted compacted:
+                    if (compacted.KeptFromMessageId is { } kept && c.Messages.FirstOrDefault(x => x.Id == kept) is { } from) from.CompactedSummary = compacted.Summary;
+                    m.Notes.Add($"Compacted the conversation: {compacted.MessagesSummarized} earlier messages are now a summary.");
+                    break;
                 case AiError err: m.Error = m.Error is null ? err.Message : m.Error + "\n" + err.Message; break;
                 case AiTurnFinished f:
                     if (live.ThinkingSince is { } s3) { m.ThinkingSeconds = (m.ThinkingSeconds ?? 0) + (DateTime.Now - s3).TotalSeconds; live.ThinkingSince = null; }

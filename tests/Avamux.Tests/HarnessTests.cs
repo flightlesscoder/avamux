@@ -30,6 +30,10 @@ public class HarnessTests
         /// <summary>Replies to give instead of the echo, in order: text, or a call of a tool with its arguments.</summary>
         public Queue<(string? Text, string? Tool, string? Args)> Script { get; } = new();
         public int Status { get; set; } = 200;
+        /// <summary>The next chat request is refused as too big for the context window (once).</summary>
+        public bool OverflowOnce { get; set; }
+        /// <summary>Summaries asked for (requests with stream false).</summary>
+        public List<JsonObject> Summaries { get; } = [];
 
         public FakeServer()
         {
@@ -76,6 +80,18 @@ public class HarnessTests
                 if (path == "/v1/models") { await Json(200, """{"data":[{"id":"fake-a"},{"id":"fake-b"}]}"""); return; }
                 if (path != "/v1/chat/completions") { await Json(404, "{}"); return; }
                 var body = JsonNode.Parse(new string(buffer, 0, read))!.AsObject();
+                if (body["stream"]?.GetValue<bool>() == false)
+                {
+                    lock (Summaries) Summaries.Add(body);
+                    await Json(200, System.Text.Json.JsonSerializer.Serialize(new { choices = new[] { new { message = new { role = "assistant", content = $"<think>hm</think>SUMMARY {Summaries.Count}" } } } }));
+                    return;
+                }
+                if (OverflowOnce)
+                {
+                    OverflowOnce = false;
+                    await Json(400, "{\"error\":{\"message\":\"the request exceeds the available context size, try increasing it\"}}");
+                    return;
+                }
                 lock (Requests) Requests.Add(body);
                 if (Status != 200) { await Json(Status, """{"error":{"message":"Loading model"}}"""); return; }
                 var last = ((JsonArray)body["messages"]!).Last()!;

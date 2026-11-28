@@ -112,8 +112,10 @@ public sealed class AiSessionOptions
 /// <param name="Role">user or assistant.</param>
 /// <param name="ProviderId">Assistant messages: the provider that wrote it (it may not be this one).</param>
 /// <param name="Incomplete">Assistant messages: it failed (or was stopped) before it said or did anything.</param>
+/// <param name="Id">avamux's id for the message.</param>
+/// <param name="CompactedBefore">A summary of everything before this message, when the conversation was compacted here (<see cref="AiCompacted"/>).</param>
 public sealed record AiHistoryMessage(string Role, string Text, IReadOnlyList<AiAttachment> Attachments, IReadOnlyList<AiHistoryTool> Tools,
-    string? Thinking = null, string? ProviderId = null, string? Model = null, bool Incomplete = false);
+    string? Thinking = null, string? ProviderId = null, string? Model = null, bool Incomplete = false, string? Id = null, string? CompactedBefore = null);
 
 /// <summary>A tool call an assistant message made, with what it gave back.</summary>
 public sealed record AiHistoryTool(string Id, string Name, string? InputJson, string? Output, bool IsError);
@@ -137,6 +139,8 @@ public interface IAiSession : IAsyncDisposable
 
 public sealed class AiUserMessage
 {
+    /// <summary>avamux's id for the message (AI Chat sets it), for providers that note things about it (compaction).</summary>
+    public string? Id { get; init; }
     public string Text { get; init; } = "";
     public List<AiAttachment> Attachments { get; init; } = [];
 }
@@ -183,6 +187,11 @@ public sealed record AiQuestionRequest(string Id, IReadOnlyList<AiQuestion> Ques
 /// <summary>The request was answered elsewhere or withdrawn (the turn was stopped).</summary>
 public sealed record AiRequestClosed(string Id) : AiEvent;
 public sealed record AiStatus(string Text) : AiEvent;
+/// <summary>
+/// The conversation was compacted: what came before <paramref name="KeptFromMessageId"/> (an <see cref="AiUserMessage.Id"/>)
+/// is now <paramref name="Summary"/>. avamux keeps it with that message, so a session started again goes on from it.
+/// </summary>
+public sealed record AiCompacted(string Summary, string? KeptFromMessageId, int MessagesSummarized) : AiEvent;
 /// <summary>How much of the account's usage limits is used (Claude Code's five-hour and weekly windows, say), as the provider last said.</summary>
 public sealed record AiRateLimits(IReadOnlyList<AiRateLimit> Windows) : AiEvent;
 /// <param name="Window">The provider's name for it: "five_hour", "seven_day" …</param>

@@ -35,6 +35,11 @@ internal sealed class HarnessSession : IAiSession
     private string? _windowFor;
     private (string Key, string Prompt)? _system;
     private (List<HarnessPrompt.ContextFile> Context, List<HarnessPrompt.Skill> Skills)? _project;
+    /// <summary>The summary the conversation goes on from, once it was compacted (it is the first message then).</summary>
+    private string? _summary;
+    /// <summary>Tokens per character of what was last sent, from the server's count: to tell when it is getting full.</summary>
+    private double _tokensPerChar = 0.3;
+    private long _lastSentChars;
 
     public HarnessSession(HarnessProvider provider, AiSessionOptions options)
     {
@@ -42,7 +47,42 @@ internal sealed class HarnessSession : IAiSession
         _options = options;
         _model = options.Model;
         _effort = options.Effort;
-        foreach (var m in Answered(options.History)) _messages.AddRange(FromHistory(m));
+        // Compacted before: go on from the last summary, as the session that made it did.
+        var history = Answered(options.History).ToList();
+        var from = history.FindLastIndex(m => m.CompactedBefore is not null);
+        if (from >= 0)
+        {
+            _summary = history[from].CompactedBefore;
+            _messages.Add(Tagged(HarnessCompaction.SummaryMessage(_summary!), kind: "summary"));
+            history = history.Skip(from).ToList();
+        }
+        for (var i = 0; i < history.Count; i++)
+        {
+            // A /compact and what it said are not part of the conversation.
+            if (history[i].Role == "user" && IsCompact(history[i].Text, out _)) { if (i + 1 < history.Count && history[i + 1].Role == "assistant") i++; continue; }
+            _messages.AddRange(FromHistory(history[i]));
+        }
+    }
+
+    /// <summary>Marks a message for the session's own use (taken off before it is sent): avamux's id, or what kind of message it is.</summary>
+    private static JsonObject Tagged(JsonObject m, string? id = null, string? kind = null)
+    {
+        if (id is not null) m["_id"] = id;
+        if (kind is not null) m["_kind"] = kind;
+        return m;
+    }
+
+    /// <summary>A message the user wrote (not a summary, not pictures a tool returned).</summary>
+    private static bool IsUserTurn(JsonObject m) => m["role"]?.ToString() == "user" && m["_kind"] is null;
+
+    /// <summary>"/compact" or "/compact what to focus on".</summary>
+    internal static bool IsCompact(string text, out string? focus)
+    {
+        var t = text.Trim();
+        focus = null;
+        if (!t.StartsWith("/compact", StringComparison.Ordinal) || t.Length > 8 && !char.IsWhiteSpace(t[8])) return false;
+        focus = t[8..].Trim() is { Length: > 0 } f ? f : null;
+        return true;
     }
 
     public string? ProviderSessionId => _id;
@@ -61,7 +101,7 @@ internal sealed class HarnessSession : IAiSession
     {
         if (m.Role == "user")
         {
-            yield return UserMessage(m.Text, m.Attachments.Where(a => File.Exists(a.Path)).ToList());
+            yield return Tagged(UserMessage(m.Text, m.Attachments.Where(a => File.Exists(a.Path)).ToList()), id: m.Id);
             yield break;
         }
         if (m.Tools.Count > 0)
@@ -148,13 +188,35 @@ internal sealed class HarnessSession : IAiSession
         {
             var target = _provider.Resolve(_options.Provider, _model);
             if (!_announced) { _announced = true; Emit(new AiSessionStarted(_id, _model)); }
-            _messages.Add(UserMessage(message.Text, message.Attachments));
+            if (IsCompact(message.Text, out var focus))
+            {
+                produced = true;
+                var before = _messages.Count(m => m["_kind"]?.ToString() != "summary");
+                if (before == 0) Emit(new AiTextDelta("There is nothing to compact yet."));
+                else
+                {
+                    await CompactAsync(target, focus, keepFrom: _messages.Count, keptFromId: message.Id, cts.Token);
+                    Emit(new AiTextDelta($"Compacted {before} messages. The conversation goes on from this summary:\n\n{_summary}"));
+                }
+                Emit(new AiTurnFinished(true, "compacted"));
+                return;
+            }
+            _messages.Add(Tagged(UserMessage(message.Text, message.Attachments), id: message.Id));
             for (var step = 0; ; step++)
             {
                 if (step >= MaxSteps) { Emit(new AiStatus($"Stopped after {MaxSteps} steps.")); break; }
                 var tools = ToolsNow();
                 partial.Clear();
-                var reply = await StreamAsync(target, tools, SystemFor(tools), partial, cts.Token);
+                var system = SystemFor(tools);
+                if (NearlyFull(system)) await AutoCompactAsync(target, cts.Token);
+                Reply reply;
+                try { reply = await StreamAsync(target, tools, system, partial, cts.Token); }
+                catch (ContextOverflowException) when (partial.Length == 0 && Compacting)
+                {
+                    // The server says it does not fit: compact, and ask again once.
+                    if (!await AutoCompactAsync(target, cts.Token)) throw;
+                    reply = await StreamAsync(target, tools, system, partial, cts.Token);
+                }
                 if (reply.Text.Length > 0 || reply.Calls.Count > 0) produced = true;
                 var assistant = new JsonObject { ["role"] = "assistant", ["content"] = reply.Text };
                 if (reply.Calls.Count > 0) assistant["tool_calls"] = new JsonArray(reply.Calls.Select(c => (JsonNode)Call(c.Id, c.Name, c.Arguments)).ToArray());
@@ -173,7 +235,7 @@ internal sealed class HarnessSession : IAiSession
                 {
                     var parts = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = "[Pictures the tools returned]" } };
                     foreach (var p in pictures) parts.Add(ImagePart(p));
-                    _messages.Add(new JsonObject { ["role"] = "user", ["content"] = parts });
+                    _messages.Add(Tagged(new JsonObject { ["role"] = "user", ["content"] = parts }, kind: "pictures"));
                 }
             }
             Emit(new AiTurnFinished(true, "max_steps"));
@@ -280,7 +342,13 @@ internal sealed class HarnessSession : IAiSession
     {
         var messages = new JsonArray();
         if (system.Length > 0) messages.Add(new JsonObject { ["role"] = "system", ["content"] = system });
-        foreach (var m in _messages) messages.Add(m.DeepClone());
+        foreach (var m in _messages)
+        {
+            var copy = m.DeepClone().AsObject();
+            copy.Remove("_id");
+            copy.Remove("_kind");
+            messages.Add(copy);
+        }
         var body = new JsonObject { ["messages"] = messages, ["stream"] = true, ["stream_options"] = new JsonObject { ["include_usage"] = true } };
         if (target.Model.Length > 0) body["model"] = target.Model;
         if (tools.Count > 0)
@@ -315,9 +383,11 @@ internal sealed class HarnessSession : IAiSession
                 throw new InvalidOperationException($"{profile.Name} is not running: {target.BaseUrl} is serving {Path.GetFileName(serving)}. Start {profile.Name} from the bar above the message box (it stops what is there), or choose that model.");
         }
         await LearnWindowAsync(target, ct);
+        var json = Body(target, tools, system).ToJsonString();
+        _lastSentChars = json.Length;
         using var request = new HttpRequestMessage(HttpMethod.Post, target.BaseUrl + "/v1/chat/completions")
         {
-            Content = new StringContent(Body(target, tools, system).ToJsonString(), Encoding.UTF8, "application/json"),
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
         };
         var keyEnv = target.Profile?.ApiKeyEnv is { Length: > 0 } pe ? pe : _options.Provider.Option("apiKeyEnv");
         var key = keyEnv.Length > 0 ? _options.Provider.Env.GetValueOrDefault(keyEnv) ?? Environment.GetEnvironmentVariable(keyEnv) : null;
@@ -339,6 +409,7 @@ internal sealed class HarnessSession : IAiSession
                 string? message = null;
                 try { message = JsonNode.Parse(text)?["error"]?["message"]?.ToString(); } catch { /* not JSON */ }
                 if (response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable && message is null) message = "The server is still loading its model. Try again in a moment.";
+                if ((int)response.StatusCode is 400 or 413 && HarnessCompaction.IsOverflow(message ?? text)) throw new ContextOverflowException($"{target.Name}: {message ?? Short(text)}");
                 throw new InvalidOperationException($"{target.Name}: {message ?? $"HTTP {(int)response.StatusCode} {Short(text)}"}");
             }
             string? finish = null;
@@ -385,6 +456,7 @@ internal sealed class HarnessSession : IAiSession
                 {
                     var input = ServerProbe.Long(usage["prompt_tokens"]);
                     var output = ServerProbe.Long(usage["completion_tokens"]);
+                    if (input is > 0 && _lastSentChars > 0) _tokensPerChar = Math.Clamp((double)input.Value / _lastSentChars, 0.05, 1.5);
                     Emit(new AiUsage(input + output ?? input, _window, input, output, null));
                 }
             }
@@ -409,6 +481,81 @@ internal sealed class HarnessSession : IAiSession
     }
 
     private static string Short(string s) => s.Length > 300 ? s[..300] + "…" : s;
+
+    // ---- compaction ----
+
+    private sealed class ContextOverflowException(string message) : InvalidOperationException(message);
+
+    /// <summary>Compaction is on unless the provider's <c>compaction</c> option says off.</summary>
+    private bool Compacting => _options.Provider.Option("compaction") != "off";
+    /// <summary>Room kept free for the reply: the provider's setting, else pi's 16k, but at most a quarter of a small window.</summary>
+    private int Reserve => int.TryParse(_options.Provider.Option("compactReserve"), out var r) && r > 0 ? r
+        : _window is > 0 ? (int)Math.Min(HarnessCompaction.ReserveTokens, _window.Value / 4) : HarnessCompaction.ReserveTokens;
+    private int KeepRecent => int.TryParse(_options.Provider.Option("compactKeep"), out var k) && k > 0 ? k : HarnessCompaction.KeepRecentTokens;
+
+    /// <summary>How many tokens the next request would take, going by what the server counted last time.</summary>
+    private long Estimate(string system) => (long)((system.Length + _messages.Sum(m => m.ToJsonString().Length)) * _tokensPerChar);
+
+    private bool NearlyFull(string system) => Compacting && _window is > 0 && Estimate(system) > _window.Value - Reserve;
+
+    /// <summary>Compacts all but the most recent part (about <see cref="KeepRecent"/> tokens, starting at a message the user wrote).</summary>
+    private async Task<bool> AutoCompactAsync(HarnessProvider.Target target, CancellationToken ct)
+    {
+        var keepChars = KeepRecent / _tokensPerChar;
+        var cut = _messages.Count;
+        double kept = 0;
+        for (var i = _messages.Count - 1; i >= 0 && kept < keepChars; i--) { kept += _messages[i].ToJsonString().Length; cut = i; }
+        // Start what is kept at a message the user wrote, so calls and their results stay together.
+        while (cut < _messages.Count && !IsUserTurn(_messages[cut])) cut++;
+        if (cut >= _messages.Count) cut = _messages.FindLastIndex(IsUserTurn);
+        var start = _summary is null ? 0 : 1;
+        if (cut <= start) return false;
+        await CompactAsync(target, null, cut, _messages[cut]["_id"]?.ToString(), ct);
+        return true;
+    }
+
+    /// <summary>Summarizes the messages before <paramref name="keepFrom"/> (with the summary so far) and goes on from the summary.</summary>
+    private async Task CompactAsync(HarnessProvider.Target target, string? focus, int keepFrom, string? keptFromId, CancellationToken ct)
+    {
+        var start = _summary is null ? 0 : 1;
+        var old = _messages.Skip(start).Take(keepFrom - start).ToList();
+        if (old.Count == 0) return;
+        Emit(new AiStatus($"Compacting the conversation ({old.Count} messages)…"));
+        var summary = await SummarizeAsync(target, HarnessCompaction.Request(HarnessCompaction.Serialize(old), _summary, focus), ct);
+        var rest = _messages.Skip(keepFrom).ToList();
+        _messages.Clear();
+        _messages.Add(Tagged(HarnessCompaction.SummaryMessage(summary), kind: "summary"));
+        _messages.AddRange(rest);
+        _summary = summary;
+        Emit(new AiCompacted(summary, keptFromId, old.Count));
+    }
+
+    private async Task<string> SummarizeAsync(HarnessProvider.Target target, string request, CancellationToken ct)
+    {
+        var body = new JsonObject
+        {
+            ["messages"] = new JsonArray
+            {
+                new JsonObject { ["role"] = "system", ["content"] = HarnessCompaction.SystemPrompt },
+                new JsonObject { ["role"] = "user", ["content"] = request },
+            },
+            ["stream"] = false,
+            ["max_tokens"] = (int)(Reserve * 0.8),
+        };
+        if (target.Model.Length > 0) body["model"] = target.Model;
+        if (IsLlamaCpp(target)) body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
+        using var message = new HttpRequestMessage(HttpMethod.Post, target.BaseUrl + "/v1/chat/completions") { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+        var keyEnv = target.Profile?.ApiKeyEnv is { Length: > 0 } pe ? pe : _options.Provider.Option("apiKeyEnv");
+        var key = keyEnv.Length > 0 ? _options.Provider.Env.GetValueOrDefault(keyEnv) ?? Environment.GetEnvironmentVariable(keyEnv) : null;
+        if (!string.IsNullOrEmpty(key)) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        using var response = await Http.SendAsync(message, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Could not compact the conversation: HTTP {(int)response.StatusCode} {Short(text)}");
+        var reply = JsonNode.Parse(text)?["choices"]?[0]?["message"];
+        var summary = HarnessCompaction.Clean(HarnessCompaction.Text(reply?["content"]));
+        if (summary.Length == 0) throw new InvalidOperationException("Could not compact the conversation: the model wrote no summary.");
+        return summary;
+    }
 
     public Task AbortAsync() { try { _cts?.Cancel(); } catch (ObjectDisposedException) { } return Task.CompletedTask; }
     public Task SetModelAsync(string model) { _model = model; _windowFor = null; return Task.CompletedTask; }
