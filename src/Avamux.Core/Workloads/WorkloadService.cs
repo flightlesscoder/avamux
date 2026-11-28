@@ -92,6 +92,53 @@ public sealed class WorkloadService : IAsyncDisposable
     /// </summary>
     public HookList<ProfileImporter> Importers { get; } = new();
 
+    /// <summary>
+    /// Others that run things on this computer's card and should hold off while avamux uses it (another queue's worker):
+    /// each is asked with what avamux is about to do, may report what it is still finishing, and is given back when done.
+    /// </summary>
+    public HookList<Func<string, Action<string>, CancellationToken, Task<IAsyncDisposable?>>> CardHolds { get; } = new();
+
+    /// <summary>Asks every <see cref="CardHolds"/> to hold off; the result gives them all back.</summary>
+    public async Task<IAsyncDisposable> HoldCardAsync(string label, Action<string> progress, CancellationToken ct = default)
+    {
+        var held = new List<IAsyncDisposable>();
+        foreach (var hold in CardHolds.Items)
+        {
+            try { if (await hold(label, progress, ct) is { } h) held.Add(h); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { foreach (var h in held) await h.DisposeAsync(); throw; }
+            catch (Exception ex) { Log.Warn("workloads", "A card hold failed: " + ex.Message); }
+        }
+        return new Holds(held);
+    }
+
+    private sealed class Holds(List<IAsyncDisposable> held) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var h in held)
+                try { await h.DisposeAsync(); } catch (Exception ex) { Log.Warn("workloads", "Giving a card hold back failed: " + ex.Message); }
+        }
+    }
+
+    /// <summary>
+    /// Something that is not AI work holding the card (a game), by name; null when there is none. A program holding more
+    /// than <paramref name="minMiB"/> that avamux does not know as an AI program counts.
+    /// </summary>
+    public async Task<string?> GameOnCardAsync(long minMiB = 1500, CancellationToken ct = default)
+    {
+        var gpu = await Gpu.ReadAsync(ct);
+        var procs = ProcessScanner.List().ToDictionary(p => p.Pid);
+        foreach (var (pid, mib) in gpu.UsedByPid.OrderByDescending(kv => kv.Value))
+        {
+            if (mib < minMiB || !procs.TryGetValue(pid, out var p)) continue;
+            if (ProcessScanner.Classify(p) is not null) continue;
+            var name = p.Name.ToLowerInvariant();
+            if (name.Contains("python") || name.Contains("llama") || name.Contains("whisper") || name.Contains("sd-server") || name.Contains("node")) continue;
+            return p.Name;
+        }
+        return null;
+    }
+
     /// <summary>Notes what context the server on a port of this computer was seen with.</summary>
     public void SeenContext(int port, long context) => _contexts[port] = context;
 
@@ -464,6 +511,9 @@ public sealed class WorkloadService : IAsyncDisposable
             op = Begin(p.Id, WorkloadState.Starting, "Starting");
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, op.Cts.Token);
             var token = linked.Token;
+            // Others that use the card hold off while it loads (it then holds the card itself).
+            var starting = op;
+            await using var hold = p.Group.Length > 0 ? await HoldCardAsync($"avamux: starting {p.Name}", d => { starting.Detail = d; Changed?.Invoke(); }, token) : null;
             foreach (var c in check.Conflicts)
             {
                 op.Detail = $"Stopping {c.Info.Name}";

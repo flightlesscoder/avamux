@@ -38,6 +38,31 @@ What a job makes is kept with the chat (in its folder, under `media/`) and shown
 audio with a player (play, pause, drag to move), video as its first frame that opens a player, transcripts and receipts
 as text with their files.
 
+## This PC's card, and other machines
+
+**One job at a time on the card.** Media jobs on workloads that use this PC's graphics card take turns; one on the CPU
+(whisper, Kokoro) never waits. While a job has the card, others that use it hold off: a plugin can add such a queue
+(`Workloads.CardHolds`), which finishes what it is running and starts nothing new until the job is done. Starting a
+server on the card holds them off too, while it loads. A game on the card makes a job wait (or go elsewhere, below).
+
+**Other machines.** A plugin can add another machine that runs media work (`Media.Runners`): its offers are presets
+too (`<machine>-<id>`, "Music (Workstation)"), and a job sent there waits its turn in that machine's own queue. Where a
+mode runs is the **placement**: avamux's (`ai.placement`), a preset's or a chat's own (the setting `placement`, or
+**Where** in a chat's Settings):
+
+| Placement | Where a job runs |
+|---|---|
+| `local-first` (the default) | Here when something here serves the mode; there when nothing does, when a game is on the card, or when what it needs here is busy. |
+| `remote-first` | There when the other machine offers the mode, else here. |
+| `local-only` | Here, never elsewhere. |
+| `remote-only` | There, never here. |
+
+```sh
+avamux media runners --fresh                 # the other machines and what each offers now
+avamux settings set ai.placement remote-first
+avamux media run music "a sea shanty about a lost sock" --setting seconds=60
+```
+
 ## Presets
 
 A preset is a mode with its own name, workload and settings: "Chroma Fine" is Image on Chroma at 30 steps. The plain

@@ -43,6 +43,58 @@ public sealed class MediaService
 
     public event Action? Changed;
 
+    /// <summary>Other machines that run media work (a plugin adds one): their offers are presets too, and placement decides.</summary>
+    public HookList<IRemoteMediaRunner> Runners { get; } = new();
+
+    private readonly Dictionary<string, (DateTime At, IReadOnlyList<RemoteMedia> List, string? Error)> _offers = [];
+    private int _refreshing;
+    private readonly SemaphoreSlim _card = new(1, 1);
+
+    /// <summary>What the other machines offer, as last asked (asked again after a minute; a machine that does not answer offers nothing).</summary>
+    public async Task<List<(IRemoteMediaRunner Runner, RemoteMedia Offer)>> OffersAsync(bool fresh = false, CancellationToken ct = default)
+    {
+        var all = new List<(IRemoteMediaRunner, RemoteMedia)>();
+        foreach (var runner in Runners.Items)
+        {
+            (DateTime At, IReadOnlyList<RemoteMedia> List, string? Error) known;
+            lock (_offers) _offers.TryGetValue(runner.Id, out known);
+            if (fresh || known.List is null || DateTime.UtcNow - known.At > TimeSpan.FromMinutes(1))
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(8));
+                try { known = (DateTime.UtcNow, await runner.ListAsync(cts.Token), null); }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { known = (DateTime.UtcNow, [], ex.Message); }
+                lock (_offers) _offers[runner.Id] = known;
+                Changed?.Invoke();
+            }
+            all.AddRange(known.List.Select(o => (runner, o)));
+        }
+        return all;
+    }
+
+    /// <summary>Why a machine offers nothing now (it did not answer), by its name; empty when all answered.</summary>
+    public IReadOnlyDictionary<string, string> RunnerProblems
+    {
+        get { lock (_offers) return Runners.Items.Where(r => _offers.TryGetValue(r.Id, out var o) && o.Error is not null).ToDictionary(r => r.Name, r => _offers[r.Id].Error!); }
+    }
+
+    private IEnumerable<(IRemoteMediaRunner Runner, RemoteMedia Offer)> KnownOffers()
+    {
+        var stale = false;
+        var list = new List<(IRemoteMediaRunner, RemoteMedia)>();
+        foreach (var runner in Runners.Items)
+            lock (_offers)
+            {
+                if (_offers.TryGetValue(runner.Id, out var o)) { list.AddRange(o.List.Select(x => (runner, x))); stale |= DateTime.UtcNow - o.At > TimeSpan.FromMinutes(1); }
+                else stale = true;
+            }
+        if (stale && Interlocked.Exchange(ref _refreshing, 1) == 0)
+            _ = Task.Run(async () => { try { await OffersAsync(); } finally { Volatile.Write(ref _refreshing, 0); } });
+        return list;
+    }
+
+    public const string RemotePrefix = "remote:";
+
     public MediaService(AppServices app)
     {
         _app = app;
@@ -70,6 +122,13 @@ public sealed class MediaService
                     var c = p.Clone(); c.From ??= "a plugin"; all[p.Id] = c;
                 }
             }
+            // What other machines offer, each as a preset of its own ("FLUX (Workstation)").
+            foreach (var (runner, offer) in KnownOffers())
+                all[$"{runner.Id}-{offer.Id}"] = new MediaPreset
+                {
+                    Id = $"{runner.Id}-{offer.Id}", Name = $"{offer.Name} ({runner.Name})", Mode = offer.Mode, Description = offer.Description,
+                    Profile = $"{RemotePrefix}{runner.Id}:{offer.Id}", From = runner.Name,
+                };
             lock (_gate) foreach (var (id, p) in _own) { var c = p.Clone(); c.Id = id; c.From = null; all[id] = c; }
             return [.. all.Values];
         }
@@ -86,7 +145,7 @@ public sealed class MediaService
         MediaModes.Get(preset.Mode);
         var p = preset.Clone();
         if (p.Id.Length == 0) p.Id = string.Concat(p.Name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-')).Trim('-');
-        if (p.Profile.Length > 0) p.Profile = _app.Workloads.GetProfile(p.Profile).Id;
+        if (p.Profile.Length > 0 && p.Profile != Kokoro && !p.Profile.StartsWith(RemotePrefix, StringComparison.Ordinal)) p.Profile = _app.Workloads.GetProfile(p.Profile).Id;
         lock (_gate) { _own[p.Id] = p; Save(); }
         Changed?.Invoke();
         return GetPreset(p.Id);
@@ -117,6 +176,7 @@ public sealed class MediaService
     /// </summary>
     public async Task<List<WorkloadProfile>> CandidatesAsync(MediaPreset preset, CancellationToken ct = default)
     {
+        if (preset.Profile.StartsWith(RemotePrefix, StringComparison.Ordinal)) return [];
         if (preset.Profile is { Length: > 0 } named && named != Kokoro) return [_app.Workloads.GetProfile(named)];
         var mode = MediaModes.Get(preset.Mode);
         var list = _app.Workloads.ProfilesFor(mode.Capability).Where(p => p.BaseUrl is not null).ToList();
@@ -148,25 +208,110 @@ public sealed class MediaService
         Directory.CreateDirectory(request.OutDir);
         var preset = request.Preset;
         var mode = MediaModes.Get(preset.Mode);
+        var placement = Placement.Parse(S(request.Settings, "placement") ?? _app.Config.Settings.Ai.Placement);
+
+        // A preset of another machine's runs there (unless this machine only is wanted).
+        if (preset.Profile.StartsWith(RemotePrefix, StringComparison.Ordinal))
+        {
+            if (placement == Placement.LocalOnly) throw new InvalidOperationException($"{preset.Name} runs on another machine, and this chat runs on this PC only.");
+            var key = preset.Profile[RemotePrefix.Length..].Split(':', 2);
+            var offer = (await OffersAsync(ct: ct)).FirstOrDefault(o => o.Runner.Id == key[0] && o.Offer.Id == key[^1]);
+            if (offer.Runner is null) throw new InvalidOperationException($"{preset.Name} is not offered now: {RunnerProblems.Values.FirstOrDefault() ?? "the machine does not list it"}.");
+            return await RemoteAsync(offer.Runner, offer.Offer, request, progress, ct);
+        }
+
         var candidates = await CandidatesAsync(preset, ct);
-        if (UsesKokoro(preset, candidates)) return await SpeakKokoroAsync(request, progress, ct);
+        var kokoro = UsesKokoro(preset, candidates);
+        var remote = placement == Placement.LocalOnly ? [] : (await OffersAsync(ct: ct)).Where(o => o.Offer.Mode == preset.Mode && o.Offer.Ready).ToList();
+        var local = kokoro || candidates.Count > 0;
+        if (placement == Placement.RemoteOnly || placement == Placement.RemoteFirst && remote.Count > 0 || !local && remote.Count > 0)
+        {
+            if (remote.Count == 0) throw new InvalidOperationException($"No other machine offers {mode.Name.ToLowerInvariant()} now" + (RunnerProblems.Count > 0 ? $" ({string.Join("; ", RunnerProblems.Select(p => $"{p.Key}: {p.Value}"))})." : "."));
+            return await RemoteAsync(remote[0].Runner, remote[0].Offer, request, progress, ct);
+        }
+        if (kokoro) return await SpeakKokoroAsync(request, progress, ct);
         var profile = candidates.FirstOrDefault()
             ?? throw new InvalidOperationException($"Nothing here serves {mode.Name.ToLowerInvariant()}: no AI Workloads profile does ({mode.Capability}). Add one, or let a plugin import some from another program.");
-        await EnsureRunningAsync(profile, progress, ct);
-        var result = WorkloadCapabilities.ApiOf(profile) switch
+
+        // This PC's card: one job at a time, while a game is not on it. On the CPU, nothing waits.
+        IAsyncDisposable? card = null;
+        if (profile.Group.Length > 0)
         {
-            WorkloadCapabilities.SdServer => await DiffuseAsync(profile, request, progress, ct),
-            WorkloadCapabilities.Whisper => await WhisperAsync(profile, request, progress, ct),
-            WorkloadCapabilities.OpenAiSpeech => await SpeakOpenAiAsync(profile, request, progress, ct),
-            _ => preset.Mode switch
+            if (await _app.Workloads.GameOnCardAsync(ct: ct) is { } game)
             {
-                MediaModes.Transcription => await TranscribeChatAsync(profile, request, progress, ct),
-                MediaModes.Vision or MediaModes.Receipts => await LookAsync(profile, request, progress, ct),
-                _ => throw new InvalidOperationException($"{profile.Name} speaks {WorkloadCapabilities.ApiOf(profile)}, which cannot do {mode.Name.ToLowerInvariant()}."),
-            },
-        };
-        result.RanOn ??= profile.Name;
+                if (placement == Placement.LocalFirst && remote.Count > 0)
+                {
+                    progress(new MediaProgress($"{game} is using this PC's card: running on {remote[0].Runner.Name}"));
+                    return await RemoteAsync(remote[0].Runner, remote[0].Offer, request, progress, ct);
+                }
+                while (await _app.Workloads.GameOnCardAsync(ct: ct) is { } still)
+                {
+                    progress(new MediaProgress($"Waiting: {still} is using the card"));
+                    await Task.Delay(TimeSpan.FromSeconds(15), ct);
+                }
+            }
+            card = await TakeCardAsync($"avamux: {preset.Name}", progress, ct);
+        }
+        try
+        {
+            try { await EnsureRunningAsync(profile, progress, ct); }
+            catch (InvalidOperationException ex) when (placement == Placement.LocalFirst && remote.Count > 0)
+            {
+                // Busy here (someone is answered, something is in the way): the other machine instead.
+                progress(new MediaProgress($"Not here ({ex.Message.Split('.')[0]}): running on {remote[0].Runner.Name}"));
+                if (card is not null) { await card.DisposeAsync(); card = null; }
+                return await RemoteAsync(remote[0].Runner, remote[0].Offer, request, progress, ct);
+            }
+            var result = WorkloadCapabilities.ApiOf(profile) switch
+            {
+                WorkloadCapabilities.SdServer => await DiffuseAsync(profile, request, progress, ct),
+                WorkloadCapabilities.Whisper => await WhisperAsync(profile, request, progress, ct),
+                WorkloadCapabilities.OpenAiSpeech => await SpeakOpenAiAsync(profile, request, progress, ct),
+                _ => preset.Mode switch
+                {
+                    MediaModes.Transcription => await TranscribeChatAsync(profile, request, progress, ct),
+                    MediaModes.Vision or MediaModes.Receipts => await LookAsync(profile, request, progress, ct),
+                    _ => throw new InvalidOperationException($"{profile.Name} speaks {WorkloadCapabilities.ApiOf(profile)}, which cannot do {mode.Name.ToLowerInvariant()}."),
+                },
+            };
+            result.RanOn ??= profile.Name;
+            return result;
+        }
+        finally { if (card is not null) await card.DisposeAsync(); }
+    }
+
+    private async Task<MediaResult> RemoteAsync(IRemoteMediaRunner runner, RemoteMedia offer, MediaRequest request, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        progress(new MediaProgress($"Sending it to {runner.Name}…"));
+        var result = await runner.RunAsync(offer, request, progress, ct);
+        result.RanOn ??= $"{offer.Name} on {runner.Name}";
         return result;
+    }
+
+    /// <summary>The card, for one media job at a time; others that use it (another queue's worker) hold off meanwhile.</summary>
+    private async Task<IAsyncDisposable> TakeCardAsync(string label, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        if (!await _card.WaitAsync(0, ct))
+        {
+            progress(new MediaProgress("Waiting for the card: another media job is using it"));
+            await _card.WaitAsync(ct);
+        }
+        try
+        {
+            var holds = await _app.Workloads.HoldCardAsync(label, d => progress(new MediaProgress(d)), ct);
+            return new Card(this, holds);
+        }
+        catch { _card.Release(); throw; }
+    }
+
+    private sealed class Card(MediaService owner, IAsyncDisposable holds) : IAsyncDisposable
+    {
+        private int _done;
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _done, 1) != 0) return;
+            try { await holds.DisposeAsync(); } finally { owner._card.Release(); }
+        }
     }
 
     private async Task EnsureRunningAsync(WorkloadProfile profile, Action<MediaProgress> progress, CancellationToken ct)

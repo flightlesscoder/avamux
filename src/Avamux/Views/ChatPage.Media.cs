@@ -119,6 +119,18 @@ public sealed partial class ChatPage
         workloads.SelectionChanged += (_, _) => { if (workloads.SelectedItem is ComboBoxItem { Tag: string id }) SetMedia("profile", id); };
         panel.Children.Add(Ui.Field("Runs on", workloads));
 
+        // Where it runs, when another machine can run it too.
+        if (App.Services.Media.Runners.Items.FirstOrDefault() is { } runner)
+        {
+            var where = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            var dflt = App.Services.Config.Settings.Ai.Placement;
+            where.Items.Add(new ComboBoxItem { Content = $"As avamux is set ({Placement.Label(Placement.Parse(dflt), runner.Name)})", Tag = "" });
+            foreach (var p in Placement.All) where.Items.Add(new ComboBoxItem { Content = Placement.Label(p, runner.Name), Tag = p });
+            where.SelectedItem = where.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag! == (MediaValue("placement") ?? "")) ?? where.Items[0];
+            where.SelectionChanged += (_, _) => { if (where.SelectedItem is ComboBoxItem { Tag: string v }) SetMedia("placement", v); };
+            panel.Children.Add(Ui.Field("Where", where, $"This PC or {runner.Name}: when this PC's card is busy (a game, another job), \"first\" goes to the other."));
+        }
+
         foreach (var setting in mode.Settings)
         {
             var own = MediaValue(setting.Key);

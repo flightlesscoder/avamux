@@ -168,6 +168,7 @@ plugin and not in avamux:
 | `Workloads.ContainerPatterns` | Container names that are AI workloads. |
 | `Workloads.StartHooks` | Something to do after a server starts. |
 | `Workloads.EndpointResolvers` | Which local server an AI Chat provider talks to. A chat whose server is not answering then shows a bar that starts a profile for that port. |
+| `Workloads.CardHolds` | Another queue that uses this PC's card and should hold off while avamux uses it (asked before media jobs and before a server on the card loads; given back after). |
 | `Workloads.Importers` | Profiles another program keeps (a `ProfileImporter`: its id, name, and a function that reads them; ids start with `import:`). |
 | `Ai.SessionEnvironment` | Variables AI sessions need. |
 

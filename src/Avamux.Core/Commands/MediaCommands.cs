@@ -79,6 +79,17 @@ public sealed partial class CommandRegistry
                 ["files"] = new JsonArray(result.Files.Select(f => (JsonNode)new JsonObject { ["path"] = f.Path, ["mimeType"] = f.MimeType }).ToArray()),
             };
         });
+        Add("media runners", "Other machines that run media work, and what each offers now (they are presets too: <machine>-<id>).", [F("fresh", "Ask them again now.")], async a =>
+        {
+            var offers = await s.Media.OffersAsync(a.Flag("fresh"));
+            var list = new JsonArray(offers.Select(o => (JsonNode)new JsonObject
+            {
+                ["preset"] = $"{o.Runner.Id}-{o.Offer.Id}", ["machine"] = o.Runner.Name, ["name"] = o.Offer.Name, ["mode"] = o.Offer.Mode, ["ready"] = o.Offer.Ready,
+                ["heavy"] = o.Offer.Heavy, ["detail"] = o.Offer.Detail,
+            }).ToArray());
+            foreach (var (machine, why) in s.Media.RunnerProblems) list.Add((JsonNode)new JsonObject { ["machine"] = machine, ["detail"] = "not answering: " + why });
+            return list;
+        });
         Add("media chat", "Opens a media chat in AI Chat: a mode or preset instead of an agent.",
             [P("preset", "A preset or mode (default image)."), Rest("message", "A first message to send."), O("title", "Title.")], async a =>
         {

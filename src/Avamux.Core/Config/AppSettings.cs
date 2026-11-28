@@ -209,6 +209,8 @@ public sealed class AiSettings
     public string WorkloadScripts { get; set; } = "";
     /// <summary>Folders AI Workloads searches for model files, besides the usual places (comma separated).</summary>
     public string WorkloadModels { get; set; } = "";
+    /// <summary>Where media work runs when another machine can run it too: local-first, remote-first, local-only or remote-only.</summary>
+    public string Placement { get; set; } = "local-first";
     /// <summary>The provider new chats start with (an id from Settings → AI Chat). Empty: the first one.</summary>
     public string ChatProvider { get; set; } = "";
     /// <summary>The agent's working folder for chats and actions. Empty: the wiki folder.</summary>
