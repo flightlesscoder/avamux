@@ -38,6 +38,8 @@ public sealed class WorkloadProfile
     public string StopScript { get; set; } = "";
     /// <summary>Arguments for the start script.</summary>
     public List<string> StartArgs { get; set; } = [];
+    /// <summary>Arguments for the stop script (a runner that takes "stop &lt;id&gt;").</summary>
+    public List<string> StopArgs { get; set; } = [];
     /// <summary>The script's first argument is the context size, so a context can be chosen when starting it.</summary>
     public bool ContextArg { get; set; }
     /// <summary>The script's pid file, when known.</summary>
@@ -87,6 +89,13 @@ public sealed class WorkloadProfile
     /// <summary>How long to wait for it to be ready.</summary>
     public double StartMinutes { get; set; } = 15;
 
+    /// <summary>What it serves (see <see cref="WorkloadCapabilities"/>). Empty: worked out from what it runs.</summary>
+    public List<string> Capabilities { get; set; } = [];
+    /// <summary>The API it speaks: openai, sd-server, whisper, openai-speech or kokoro. Empty: worked out.</summary>
+    public string ServerApi { get; set; } = "";
+    /// <summary>Where it came from, when an importer made it (the importer's name).</summary>
+    [JsonIgnore] public string? ImportedFrom { get; set; }
+
     /// <summary>Found in a script folder rather than made by the user.</summary>
     [JsonIgnore] public bool Discovered { get; set; }
 
@@ -105,10 +114,14 @@ public sealed class WorkloadProfile
 
     private WorkloadProfile Fix(WorkloadProfile c)
     {
-        c.Args = [.. Args]; c.Env = new(Env); c.StartArgs = [.. StartArgs]; c.NeedsRpc = [.. NeedsRpc]; c.Leases = [.. Leases];
+        c.Args = [.. Args]; c.Env = new(Env); c.StartArgs = [.. StartArgs]; c.StopArgs = [.. StopArgs]; c.NeedsRpc = [.. NeedsRpc]; c.Leases = [.. Leases]; c.Capabilities = [.. Capabilities];
         return c;
     }
 }
+
+/// <summary>A source of profiles another program keeps (see <see cref="WorkloadService.Importers"/>).</summary>
+/// <param name="Read">Its profiles now; their ids start with "import:". Called often: keep what was read until the source changes.</param>
+public sealed record ProfileImporter(string Id, string Name, Func<IReadOnlyList<WorkloadProfile>> Read);
 
 /// <summary>What the user changed about a discovered script profile.</summary>
 public sealed class ScriptOverride
@@ -121,6 +134,8 @@ public sealed class ScriptOverride
     public List<string>? NeedsRpc { get; set; }
     public List<string>? Leases { get; set; }
     public string? Notes { get; set; }
+    public List<string>? Capabilities { get; set; }
+    public string? ServerApi { get; set; }
 }
 
 /// <summary>ai-workloads.json.</summary>

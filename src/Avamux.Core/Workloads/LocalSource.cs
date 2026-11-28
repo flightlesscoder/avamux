@@ -570,7 +570,7 @@ internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
         var before = Match(p, (await ScanAsync(ct)).Found, []);
         if (p.Kind == WorkloadProfile.ScriptKind)
         {
-            var r = await Shell.RunAsync("/bin/bash", [p.StopScript], p.Folder, timeout: TimeSpan.FromMinutes(2), ct: ct);
+            var r = await Shell.RunAsync("/bin/bash", [p.StopScript, .. p.StopArgs], p.Folder, timeout: TimeSpan.FromMinutes(2), ct: ct);
             NoteLaunchLog(p, $"\n[avamux] {DateTime.Now:yyyy-MM-dd HH:mm:ss} stopping\n{r.Stdout}{r.Stderr}" + (r.ExitCode != 0 ? $"[avamux] exit code {r.ExitCode}\n" : ""));
             var script = Path.GetFileName(p.StopScript);
             // Even a script that failed may have begun the stop: a few seconds before what is left is noted (and offered to end).

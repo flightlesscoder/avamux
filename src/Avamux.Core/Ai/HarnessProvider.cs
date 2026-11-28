@@ -68,7 +68,9 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
             foreach (var e in running)
             {
                 var url = Trim(e.Info.Endpoint!);
-                if (!urls.Add(url) || LooksLikeNonChat(e.Info.Type) || LooksLikeNonChat(e.Info.Name)) continue;
+                // Not what a profile that serves something else (images, transcription) runs, nor something that looks like it.
+                if (!urls.Add(url) || app.Workloads.Profiles.Any(o => o.BaseUrl is { } ou && SameServer(ou, url) && !WorkloadCapabilities.Serves(o, WorkloadCapabilities.Chat))
+                    || !WorkloadCapabilities.Serves(new WorkloadProfile { ServerType = e.Info.Type ?? "", Name = e.Info.Name }, WorkloadCapabilities.Chat)) continue;
                 var model = e.Info.Model ?? "";
                 models.Add(new AiModel($"url:{url}|{model}", $"{(model.Length > 0 ? model : e.Info.Name)} ({PortOf(url)})",
                     e.Info.Context is > 0 ? (int)Math.Min(e.Info.Context.Value, int.MaxValue) : null, Note: "running"));
@@ -93,15 +95,11 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
     /// <summary>Profiles that serve a chat model: llama.cpp, scripts, commands and APIs; not RPC servers, whisper or image servers.</summary>
     public static bool IsChatProfile(WorkloadProfile p) =>
         !p.Hidden && p.BaseUrl is not null && p.Kind is WorkloadProfile.LlamaCpp or WorkloadProfile.ScriptKind or WorkloadProfile.CommandKind or WorkloadProfile.Api
-        && !LooksLikeNonChat(p.Binary) && !LooksLikeNonChat(p.ServerType) && !LooksLikeNonChat(p.Command);
+        && WorkloadCapabilities.Serves(p, WorkloadCapabilities.Chat);
 
     /// <summary>The name a profile's server answers with: its alias, else its model file's name; null when unknown (a script that says neither).</summary>
     public static string? ServedName(WorkloadProfile p) =>
         p.Alias.Length > 0 ? p.Alias : p.Model.Length > 0 ? Path.GetFileNameWithoutExtension(p.Model) : null;
-
-    private static bool LooksLikeNonChat(string? s) =>
-        s is { Length: > 0 } && (s.Contains("whisper", StringComparison.OrdinalIgnoreCase) || s.Contains("sd-server", StringComparison.OrdinalIgnoreCase)
-            || s.Contains("rpc-server", StringComparison.OrdinalIgnoreCase) || s.Contains("kokoro", StringComparison.OrdinalIgnoreCase));
 
     private static string Trim(string url)
     {

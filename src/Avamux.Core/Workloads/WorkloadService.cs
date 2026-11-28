@@ -86,6 +86,12 @@ public sealed class WorkloadService : IAsyncDisposable
     /// </summary>
     public HookList<Func<AiProviderConfig, string?, LocalEndpoint?>> EndpointResolvers { get; } = new();
 
+    /// <summary>
+    /// Profiles other programs keep (another launcher's servers, a stack's models.conf …). They are offered like found scripts:
+    /// read from where they are each time, changed only by what the user overrides (name, hidden, group, capabilities …).
+    /// </summary>
+    public HookList<ProfileImporter> Importers { get; } = new();
+
     /// <summary>Notes what context the server on a port of this computer was seen with.</summary>
     public void SeenContext(int port, long context) => _contexts[port] = context;
 
@@ -246,6 +252,19 @@ public sealed class WorkloadService : IAsyncDisposable
             Dictionary<string, ScriptOverride> overrides;
             lock (_gate) { own = _state.Profiles.Select(p => p.Clone()).ToList(); overrides = new(_state.Scripts); }
             var scripts = ScriptCatalog.Discover(ScriptFolders, ScriptConventions.Items);
+            foreach (var importer in Importers.Items)
+            {
+                IReadOnlyList<WorkloadProfile> list;
+                try { list = importer.Read(); }
+                catch (Exception ex) { Log.Warn("workloads", $"Could not read {importer.Name}'s profiles: {ex.Message}"); continue; }
+                foreach (var imported in list.Select(x => x.Clone()))
+                {
+                    if (imported.Id.Length == 0 || scripts.Any(x => x.Id == imported.Id)) continue;
+                    imported.Discovered = true;
+                    imported.ImportedFrom ??= importer.Name;
+                    scripts.Add(imported);
+                }
+            }
             foreach (var s in scripts)
             {
                 if (!overrides.TryGetValue(s.Id, out var o)) continue;
@@ -257,6 +276,8 @@ public sealed class WorkloadService : IAsyncDisposable
                 if (o.NeedsRpc is { } r) s.NeedsRpc = r;
                 if (o.Leases is { } l) s.Leases = l;
                 if (o.Notes is { } t) s.Notes = t;
+                if (o.Capabilities is { } caps) s.Capabilities = caps;
+                if (o.ServerApi is { } api) s.ServerApi = api;
             }
             // A script that talks to an RPC server needs the rpc profile with that address, when there is one.
             foreach (var s in scripts.Where(s => s.RpcAddress.Length > 0 && s.NeedsRpc.Count == 0))
@@ -264,6 +285,10 @@ public sealed class WorkloadService : IAsyncDisposable
             return [.. own, .. scripts.Where(s => own.All(o => o.Id != s.Id))];
         }
     }
+
+    /// <summary>The profiles that serve something (image, transcription …), not hidden, running ones first.</summary>
+    public IReadOnlyList<WorkloadProfile> ProfilesFor(string capability) =>
+        Profiles.Where(p => !p.Hidden && WorkloadCapabilities.Serves(p, capability)).ToList();
 
     public WorkloadProfile? Profile(string idOrName) =>
         Profiles.FirstOrDefault(p => p.Id == idOrName) ?? Profiles.FirstOrDefault(p => string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase))
@@ -279,12 +304,13 @@ public sealed class WorkloadService : IAsyncDisposable
             throw new ArgumentException($"Unknown profile kind '{profile.Kind}' (llama.cpp, script, command, rpc or api).");
         lock (_gate)
         {
-            if (profile.Id.StartsWith("script:", StringComparison.Ordinal) && _state.Profiles.All(p => p.Id != profile.Id))
+            if ((profile.Id.StartsWith("script:", StringComparison.Ordinal) || profile.Id.StartsWith("import:", StringComparison.Ordinal)) && _state.Profiles.All(p => p.Id != profile.Id))
             {
                 _state.Scripts[profile.Id] = new ScriptOverride
                 {
                     Name = profile.Name, Hidden = profile.Hidden, StartArgs = profile.StartArgs, Group = profile.Group, IdleMinutes = profile.IdleMinutes,
                     NeedsRpc = profile.NeedsRpc, Leases = profile.Leases, Notes = profile.Notes,
+                    Capabilities = profile.Capabilities.Count > 0 ? profile.Capabilities : null, ServerApi = profile.ServerApi.Length > 0 ? profile.ServerApi : null,
                 };
             }
             else

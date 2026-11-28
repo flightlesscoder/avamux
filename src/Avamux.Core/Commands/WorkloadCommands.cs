@@ -35,6 +35,9 @@ public sealed partial class CommandRegistry
         {
             var o = (JsonObject)JsonUtil.ToNode(p)!;
             o["discovered"] = p.Discovered;
+            o["serves"] = new JsonArray(WorkloadCapabilities.Of(p).Select(c => (JsonNode)c).ToArray());
+            o["speaks"] = WorkloadCapabilities.ApiOf(p);
+            if (p.ImportedFrom is { } from) o["importedFrom"] = from;
             return o;
         }
         var all = F("all", "Also what is stopped or finished.");
@@ -103,10 +106,13 @@ public sealed partial class CommandRegistry
 
         // ---- profiles ----
         Add("ai workloads profiles", "List the profiles: llama.cpp servers avamux starts, start/stop scripts it found, commands, RPC servers, APIs.",
-            [F("all", "Also hidden ones.")], a => new JsonArray(s.Workloads.Profiles.Where(p => a.Flag("all") || !p.Hidden).Select(p => (JsonNode)new JsonObject
+            [F("all", "Also hidden ones."), O("capability", "Only those that serve this: " + string.Join(", ", WorkloadCapabilities.All) + ".")], a =>
+                new JsonArray(s.Workloads.Profiles.Where(p => a.Flag("all") || !p.Hidden)
+                    .Where(p => a.Str("capability") is not { Length: > 0 } c || WorkloadCapabilities.Serves(p, c)).Select(p => (JsonNode)new JsonObject
             {
-                ["id"] = p.Id, ["name"] = p.Name, ["kind"] = p.Kind, ["port"] = p.Port > 0 ? p.Port : null, ["context"] = p.Context > 0 ? p.Context : null,
-                ["model"] = p.Model.Length > 0 ? Path.GetFileName(p.Model) : null, ["group"] = p.Group, ["hidden"] = p.Hidden,
+                ["id"] = p.Id, ["name"] = p.Name, ["kind"] = p.Kind, ["serves"] = string.Join(", ", WorkloadCapabilities.Of(p)), ["port"] = p.Port > 0 ? p.Port : null,
+                ["context"] = p.Context > 0 ? p.Context : null, ["model"] = p.Model.Length > 0 ? Path.GetFileName(p.Model) : null, ["group"] = p.Group,
+                ["from"] = p.ImportedFrom, ["hidden"] = p.Hidden,
             }).ToArray()));
         Add("ai workloads profile show", "Everything about a profile.", [P("profile", "A profile's id or name.", true)], a => Profile(s.Workloads.GetProfile(a.Require("profile"))));
         CommandParam[] fields =
@@ -122,6 +128,8 @@ public sealed partial class CommandRegistry
             O("needs-rpc", "RPC profiles it uses (comma separated)."), O("leases", "Lease providers that must agree first (comma separated)."),
             O("idle", "Stop it after this many idle minutes, when avamux started it (0: never)."), O("start-minutes", "How long to wait for it to be ready."),
             O("hidden", "true or false."), O("notes", "Notes."),
+            O("capabilities", "What it serves, comma separated (" + string.Join(", ", WorkloadCapabilities.All) + "); empty: worked out from what it runs."),
+            O("api", "The API it speaks: " + string.Join(", ", WorkloadCapabilities.Apis) + "; empty: worked out."),
         ];
         static List<string> Split(string v) => v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         void Apply(WorkloadProfile p, Args a)
@@ -157,6 +165,9 @@ public sealed partial class CommandRegistry
             if (a.Num("start-minutes") is { } sm) p.StartMinutes = sm;
             if (a.Bool("hidden") is { } hid) p.Hidden = hid;
             if (a.Str("notes") is { } notes) p.Notes = notes;
+            if (a.Str("capabilities") is { } caps) p.Capabilities = WorkloadCapabilities.Parse(caps);
+            if (a.Str("api") is { } api)
+                p.ServerApi = api.Length == 0 || WorkloadCapabilities.Apis.Contains(api) ? api : throw new ArgumentException($"'{api}' is not one of {string.Join(", ", WorkloadCapabilities.Apis)}.");
             if (p.Kind is WorkloadProfile.Rpc or WorkloadProfile.Api && !a.Has("group")) p.Group = "";
         }
         Add("ai workloads profile add", "Add a profile.", [P("name", "Name to show.", true), .. fields.Where(x => x.Name != "name")], a =>
@@ -186,15 +197,25 @@ public sealed partial class CommandRegistry
         });
 
         // ---- models ----
-        Add("ai workloads models", "Model files on disk (GGUF ones with what their header says), and which profiles use each.",
-            [O("folder", "Only this folder (default: the model folders)."), F("projectors", "Also vision/audio projectors (mmproj).")], a =>
+        Add("ai workloads models", "Model files on disk, with what each is (chat, projector, image, video, VAE, text encoder, LoRA, transcription, speech …), its family, the projectors that go with it, and which profiles use it.",
+            [O("folder", "Only this folder (default: the model folders)."), F("projectors", "Also vision/audio projectors (mmproj)."),
+             O("kind", "Only this kind: chat, embedding, projector, image, video, vae, text-encoder, lora, upscaler, transcription, speech, other."),
+             F("duplicates", "Only files that are the same file in more than one place (same size and fingerprint).")], a =>
         {
             var folders = a.Str("folder") is { } f ? [f] : s.Workloads.ModelFolders;
             var usedBy = s.Workloads.ModelUse();
-            return new JsonArray(s.Workloads.Models.Scan(folders).Where(m => a.Flag("projectors") || !m.Projector).Select(m => (JsonNode)new JsonObject
+            var models = s.Workloads.Models.Scan(folders);
+            IEnumerable<ModelFile> shown = models;
+            if (a.Flag("duplicates")) shown = s.Workloads.Models.FindDuplicates(models).SelectMany(g => g);
+            else if (a.Str("kind") is { Length: > 0 } kind) shown = shown.Where(m => string.Equals(m.Kind, kind, StringComparison.OrdinalIgnoreCase));
+            else if (!a.Flag("projectors")) shown = shown.Where(m => !m.Projector);
+            return new JsonArray(shown.Select(m => (JsonNode)new JsonObject
             {
-                ["name"] = m.Name, ["size"] = $"{m.Bytes / 1073741824.0:0.0} GB", ["arch"] = m.Architecture, ["params"] = m.Size, ["quant"] = m.Quant,
-                ["context"] = m.ContextLength, ["usedBy"] = usedBy.TryGetValue(m.Path, out var u) ? string.Join(", ", u) : null, ["path"] = m.Path,
+                ["name"] = m.Name, ["kind"] = m.Kind, ["family"] = m.Family, ["size"] = $"{m.Bytes / 1073741824.0:0.0} GB", ["params"] = m.Size, ["quant"] = m.Quant,
+                ["context"] = m.ContextLength, ["projects"] = m.Projects,
+                ["pairedWith"] = m.PairedWith.Count == 0 ? null : string.Join(", ", m.PairedWith.Select(Path.GetFileName)),
+                ["sameAs"] = m.SameAs.Count == 0 ? null : string.Join(", ", m.SameAs),
+                ["usedBy"] = usedBy.TryGetValue(m.Path, out var u) ? string.Join(", ", u) : null, ["path"] = m.Path,
             }).ToArray());
         });
     }

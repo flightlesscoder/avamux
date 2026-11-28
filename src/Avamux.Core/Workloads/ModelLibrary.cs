@@ -27,6 +27,24 @@ public sealed class ModelFile
     /// <summary>A vision/audio projector (mmproj) rather than a model on its own.</summary>
     public bool Projector { get; set; }
     public string? Error { get; set; }
+    /// <summary>What it is (see <see cref="ModelKinds"/>): chat, projector, image, video, vae, text-encoder, lora …</summary>
+    public string? Kind { get; set; }
+    /// <summary>Its family: an architecture for chat models (qwen3, gemma3 …), sdxl, flux, wan, whisper … for the rest.</summary>
+    public string? Family { get; set; }
+    /// <summary>For a projector: what it lets its model take in (vision, audio, vision+audio).</summary>
+    public string? Projects { get; set; }
+    /// <summary>The diffusers pipeline folder it is a part of, when it is one.</summary>
+    public string? Pipeline { get; set; }
+    /// <summary>See <see cref="ModelKinds.PartialHash"/>; worked out only for files that might be copies of one another.</summary>
+    public string? PartialHash { get; set; }
+    /// <summary>How it was read; entries read by an older avamux are read again.</summary>
+    public int Version { get; set; }
+    public const int CurrentVersion = 4;
+
+    /// <summary>For a model: the projectors beside it (its mmproj files). For a projector: the models it goes with.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public List<string> PairedWith { get; set; } = [];
+    /// <summary>Other files that are the same file (same size and fingerprint), when <see cref="ModelLibrary.FindDuplicates"/> looked.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public List<string> SameAs { get; set; } = [];
 
     internal ModelFile Copy() => (ModelFile)MemberwiseClone();
 }
@@ -53,17 +71,17 @@ public sealed partial class ModelLibrary(string cacheFile)
         return candidates.Where(Directory.Exists);
     }
 
-    [GeneratedRegex(@"-(\d{5})-of-(\d{5})\.gguf$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"-(\d{5})-of-(\d{5})\.(gguf|safetensors)$", RegexOptions.IgnoreCase)]
     private static partial Regex Shard();
 
-    private static readonly string[] Extensions = [".gguf", ".onnx", ".safetensors", ".bin"];
+    private static readonly string[] Extensions = [".gguf", ".onnx", ".safetensors", ".bin", ".ckpt"];
 
     /// <summary>Scans the folders (recursively, following no links into themselves) and returns the models, biggest first.</summary>
     public List<ModelFile> Scan(IEnumerable<string> folders, CancellationToken ct = default)
     {
         LoadCache();
         var found = new Dictionary<string, ModelFile>();
-        var shards = new Dictionary<string, List<FileInfo>>();
+        var shards = new Dictionary<string, List<(FileInfo Info, string SeenAs)>>();
         var seen = new HashSet<string>();
         foreach (var root in folders.Select(Ai.AiService.ExpandHome).Where(Directory.Exists))
         {
@@ -80,47 +98,144 @@ public sealed partial class ModelLibrary(string cacheFile)
                 if (!info.Exists || !seen.Add(info.FullName)) continue;
                 if (info.Length < 1_000_000) continue; // configs, tokenizers, tiny test files
                 if (ext == ".bin" && !System.IO.Path.GetFileName(path).StartsWith("ggml-", StringComparison.OrdinalIgnoreCase)) continue;
-                if (ext == ".gguf" && Shard().Match(info.Name) is { Success: true } sm)
+                if (ext is ".gguf" or ".safetensors" && Shard().Match(System.IO.Path.GetFileName(path)) is { Success: true } sm)
                 {
-                    var key = System.IO.Path.Combine(info.DirectoryName!, info.Name[..sm.Index]);
+                    var key = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, System.IO.Path.GetFileName(path)[..sm.Index]);
                     if (!shards.TryGetValue(key, out var list)) shards[key] = list = [];
-                    list.Add(info);
+                    list.Add((info, path));
                     continue;
                 }
-                found[info.FullName] = Describe(info);
+                found[info.FullName] = Describe(info, path);
             }
         }
         foreach (var (_, parts) in shards)
         {
-            var first = parts.OrderBy(p => p.Name, StringComparer.Ordinal).First();
+            var (first, seenAs) = parts.OrderBy(p => System.IO.Path.GetFileName(p.SeenAs), StringComparer.Ordinal).First();
             // A copy: the cache keeps what the first shard's own header and size say, so the next scan finds it there.
-            var m = Describe(first).Copy();
-            m.Name = Shard().Replace(first.Name, "");
-            m.Bytes = parts.Sum(p => p.Length);
+            var m = Describe(first, seenAs).Copy();
+            m.Name = Shard().Replace(System.IO.Path.GetFileName(seenAs), "");
+            m.PairedWith = [];
+            m.Bytes = parts.Sum(p => p.Info.Length);
             m.Shards = parts.Count;
             found[first.FullName] = m;
         }
         SaveCache();
-        return found.Values.OrderByDescending(m => m.Bytes).ToList();
+        var models = found.Values.OrderByDescending(m => m.Bytes).ToList();
+        Pair(models);
+        return models;
     }
 
-    private ModelFile Describe(FileInfo info)
+    /// <summary>
+    /// Each projector with the models beside it (in the same folder; when there are several, the one whose name is
+    /// most like the projector's first), and each model with its projectors.
+    /// </summary>
+    internal static void Pair(List<ModelFile> models)
+    {
+        foreach (var m in models) m.PairedWith = [];
+        var byDir = models.GroupBy(m => System.IO.Path.GetDirectoryName(m.Path) ?? "");
+        foreach (var dir in byDir)
+        {
+            var projectors = dir.Where(m => m.Projector).ToList();
+            var chats = dir.Where(m => !m.Projector && m.Kind is ModelKinds.Chat or null && m.Format == "gguf").ToList();
+            if (projectors.Count == 0 || chats.Count == 0) continue;
+            foreach (var p in projectors)
+            {
+                var stem = Stem(p.Name.Replace("mmproj", "", StringComparison.OrdinalIgnoreCase));
+                var best = chats.OrderByDescending(c => Common(Stem(c.Name), stem)).ToList();
+                // With one model in the folder it is the one; with several, those that share the most of the name.
+                var top = Common(Stem(best[0].Name), stem);
+                foreach (var c in best.Where(c => chats.Count == 1 || Common(Stem(c.Name), stem) == top && top >= 4))
+                {
+                    c.PairedWith.Add(p.Path);
+                    p.PairedWith.Add(c.Path);
+                }
+            }
+        }
+    }
+
+    private static string Stem(string name) =>
+        Regex.Replace(name.ToLowerInvariant(), @"[-_.](i?q\d[\w]*|f16|bf16|f32|ud|gguf)\b", "").Trim('-', '_', '.');
+
+    private static int Common(string a, string b)
+    {
+        var n = 0;
+        while (n < a.Length && n < b.Length && a[n] == b[n]) n++;
+        return n;
+    }
+
+    /// <summary>
+    /// Files that are the same file in more than one place: the same size, then the same fingerprint (see
+    /// <see cref="ModelKinds.PartialHash"/>, kept with the file's entry). Sets <see cref="ModelFile.SameAs"/>; returns the groups.
+    /// </summary>
+    public List<List<ModelFile>> FindDuplicates(IReadOnlyList<ModelFile> models, CancellationToken ct = default)
+    {
+        LoadCache();
+        var groups = new List<List<ModelFile>>();
+        foreach (var bySize in models.Where(m => m.Bytes >= 16_000_000).GroupBy(m => m.Bytes).Where(g => g.Count() > 1))
+        {
+            foreach (var m in bySize)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (m.PartialHash is not null) continue;
+                try { m.PartialHash = ModelKinds.PartialHash(m.Path); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                lock (_gate) if (_cache!.TryGetValue(m.Path, out var cached)) cached.PartialHash = m.PartialHash;
+            }
+            foreach (var same in bySize.Where(m => m.PartialHash is not null).GroupBy(m => m.PartialHash).Where(g => g.Count() > 1))
+            {
+                var list = same.ToList();
+                foreach (var m in list) m.SameAs = list.Where(o => o != m).Select(o => o.Path).ToList();
+                groups.Add(list);
+            }
+        }
+        SaveCache();
+        return groups;
+    }
+
+    /// <param name="seenAs">The path it was found at: a link's own name (a Hugging Face snapshot's) says what the file is; the file it points at is named by its hash.</param>
+    private ModelFile Describe(FileInfo info, string seenAs)
     {
         lock (_gate)
-            if (_cache!.TryGetValue(info.FullName, out var cached) && cached.Bytes == info.Length && cached.Modified == info.LastWriteTimeUtc)
+            if (_cache!.TryGetValue(info.FullName, out var cached) && cached.Bytes == info.Length && cached.Modified == info.LastWriteTimeUtc && cached.Version == ModelFile.CurrentVersion)
                 return cached;
-        var ext = info.Extension.ToLowerInvariant();
+        var ext = System.IO.Path.GetExtension(seenAs).ToLowerInvariant();
         var m = new ModelFile
         {
-            Path = info.FullName, Name = System.IO.Path.GetFileNameWithoutExtension(info.Name), Bytes = info.Length, Modified = info.LastWriteTimeUtc,
+            Path = info.FullName, Name = System.IO.Path.GetFileNameWithoutExtension(seenAs), Bytes = info.Length, Modified = info.LastWriteTimeUtc,
             Format = ext switch { ".gguf" => "gguf", ".bin" => "ggml", _ => ext.TrimStart('.') },
         };
-        if (ext == ".gguf")
+        m.Version = ModelFile.CurrentVersion;
+        // The folders it sits in say a lot (…/tts/chatterbox/, …/ltx-video/transformer/), when the file is only "model".
+        var parts = seenAs.Split(System.IO.Path.DirectorySeparatorChar);
+        var hint = string.Join('/', parts.Skip(Math.Max(0, parts.Length - 4))).ToLowerInvariant();
+        try
         {
-            try { Gguf.Fill(info.FullName, m); }
-            catch (Exception ex) { m.Error = ex.Message; }
+            switch (ext)
+            {
+                case ".gguf": Gguf.Fill(info.FullName, m); break;
+                case ".safetensors" or ".ckpt":
+                    if (ModelKinds.Diffusers(seenAs) is { } pipeline)
+                    {
+                        (m.Kind, m.Family) = ModelKinds.FromDiffusers(pipeline.Pipeline, pipeline.Part);
+                        m.Pipeline = pipeline.Folder;
+                    }
+                    else if (ext == ".safetensors") (m.Kind, m.Family) = ModelKinds.FromSafetensors(info.FullName, hint);
+                    else (m.Kind, m.Family, _) = ModelKinds.FromName(hint);
+                    break;
+                case ".bin": (m.Kind, m.Family) = (ModelKinds.Transcription, "whisper"); break;
+                default:
+                    (m.Kind, m.Family, _) = ModelKinds.FromName(hint);
+                    if (File.Exists(info.FullName + ".json") && m.Kind == ModelKinds.Other) (m.Kind, m.Family) = (ModelKinds.Speech, "piper");
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException or System.Text.Json.JsonException or UnauthorizedAccessException or OverflowException)
+        {
+            m.Error = ex.Message;
+            (m.Kind, m.Family, m.Projects) = ModelKinds.FromName(hint);
         }
         if (m.Name.Contains("mmproj", StringComparison.OrdinalIgnoreCase)) m.Projector = true;
+        if (m.Projector) { m.Kind = ModelKinds.Projector; m.Projects ??= "vision"; }
         lock (_gate) _cache![info.FullName] = m;
         return m;
     }
@@ -161,29 +276,42 @@ public static class Gguf
         [31] = "IQ1_M", [32] = "BF16", [36] = "TQ1_0", [37] = "TQ2_0", [38] = "MXFP4",
     };
 
-    public static Dictionary<string, object> ReadMetadata(string path, int maxKeys = 4096)
+    public static Dictionary<string, object> ReadMetadata(string path, int maxKeys = 4096) => Read(path, maxKeys, 0).Meta;
+
+    /// <summary>The metadata, and the names of the first <paramref name="tensorNames"/> tensors (what kind of model it is, when the metadata does not say).</summary>
+    public static (Dictionary<string, object> Meta, List<string> Tensors) Read(string path, int maxKeys, int tensorNames)
     {
         using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16);
         using var r = new BinaryReader(f, Encoding.UTF8);
         if (r.ReadUInt32() != 0x46554747) throw new InvalidDataException("not a GGUF file");
         var version = r.ReadUInt32();
         if (version < 2) throw new InvalidDataException($"GGUF version {version} is too old to read");
-        r.ReadUInt64(); // tensors
+        var tensorCount = r.ReadUInt64();
         var count = r.ReadUInt64();
         var meta = new Dictionary<string, object>();
-        for (ulong i = 0; i < count && i < (ulong)maxKeys; i++)
+        var names = new List<string>();
+        for (ulong i = 0; i < count; i++)
         {
+            if (i >= (ulong)maxKeys && tensorNames == 0) break;
             var key = Str(r);
             var type = r.ReadUInt32();
             var value = Value(r, type, keep: !key.StartsWith("tokenizer.", StringComparison.Ordinal));
-            if (value is not null) meta[key] = value;
+            if (value is not null && i < (ulong)maxKeys) meta[key] = value;
         }
-        return meta;
+        for (ulong i = 0; i < tensorCount && names.Count < tensorNames; i++)
+        {
+            names.Add(Str(r));
+            var dims = r.ReadUInt32();
+            if (dims > 8) throw new InvalidDataException("bad tensor dimensions");
+            r.BaseStream.Seek(dims * 8L + 4 + 8, SeekOrigin.Current); // the dimensions, the type, the offset
+        }
+        return (meta, names);
     }
 
     public static void Fill(string path, ModelFile m)
     {
-        var meta = ReadMetadata(path);
+        var (meta, tensors) = Read(path, 4096, 64);
+        (m.Kind, m.Family, m.Projects) = ModelKinds.FromGguf(meta, tensors, m.Name);
         string? S(string k) => meta.TryGetValue(k, out var v) ? v as string : null;
         long? L(string k) => meta.TryGetValue(k, out var v) ? v switch { long l => l, int i => i, uint u => u, ulong ul => (long)ul, _ => null } : null;
         var arch = S("general.architecture");
@@ -197,7 +325,7 @@ public static class Gguf
             m.Layers = L($"{arch}.block_count");
             m.Experts = L($"{arch}.expert_count");
         }
-        if (arch == "clip" || S("general.type") is "mmproj" or "projector") m.Projector = true;
+        if (m.Kind == ModelKinds.Projector || S("general.type") is "mmproj" or "projector") { m.Projector = true; m.Kind = ModelKinds.Projector; }
     }
 
     private static string Str(BinaryReader r)
