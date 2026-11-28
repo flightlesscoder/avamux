@@ -60,9 +60,15 @@ internal sealed class HarnessSession : IAiSession
         {
             // A /compact and what it said are not part of the conversation.
             if (history[i].Role == "user" && IsCompact(history[i].Text, out _)) { if (i + 1 < history.Count && history[i + 1].Role == "assistant") i++; continue; }
-            _messages.AddRange(FromHistory(history[i]));
+            _messages.AddRange(FromHistory(history[i] with { Text = Expand(history[i].Text) }));
         }
     }
+
+    private List<HarnessTemplates.Template>? _templates;
+
+    /// <summary>A "/name …" message as the template it names (read once per session, so the prompt cache keeps its prefix).</summary>
+    private string Expand(string text) =>
+        text.StartsWith('/') ? HarnessTemplates.Expand(text, _templates ??= HarnessTemplates.Load(_options.WorkingDirectory, _provider.App.Ai.Dir)) : text;
 
     /// <summary>Marks a message for the session's own use (taken off before it is sent): avamux's id, or what kind of message it is.</summary>
     private static JsonObject Tagged(JsonObject m, string? id = null, string? kind = null)
@@ -201,7 +207,7 @@ internal sealed class HarnessSession : IAiSession
                 Emit(new AiTurnFinished(true, "compacted"));
                 return;
             }
-            _messages.Add(Tagged(UserMessage(message.Text, message.Attachments), id: message.Id));
+            _messages.Add(Tagged(UserMessage(Expand(message.Text), message.Attachments), id: message.Id));
             for (var step = 0; ; step++)
             {
                 if (step >= MaxSteps) { Emit(new AiStatus($"Stopped after {MaxSteps} steps.")); break; }

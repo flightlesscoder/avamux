@@ -139,3 +139,37 @@ public class ChatServerBarTests
         h.WaitFor(() => (Model().SelectedItem as ComboBoxItem)?.Tag as string == "profile:alpha" && BarText().StartsWith("Nothing answers on port 1 (Alpha 7B)"));
     }
 }
+
+/// <summary>Typing "/" in an avamux chat offers the prompt templates and /compact.</summary>
+public class ChatSlashTests
+{
+    [AvaloniaFact]
+    public void Typing_a_slash_offers_templates_and_tab_takes_the_first()
+    {
+        using var h = new ChatHarness(x =>
+        {
+            x.Services.Ai.Put(new AiProviderConfig { Id = "h", Kind = HarnessProvider.KindId, Name = "avamux", Model = "url:http://127.0.0.1:9|m" });
+            x.Services.Config.Set("ai.chatProvider", System.Text.Json.Nodes.JsonValue.Create("h"));
+            var prompts = Directory.CreateDirectory(Path.Combine(x.Services.Ai.Dir, "prompts")).FullName;
+            File.WriteAllText(Path.Combine(prompts, "review.md"), "---\ndescription: Review staged changes\n---\nReview it.");
+            File.WriteAllText(Path.Combine(prompts, "rename.md"), "Rename $1.");
+        });
+        h.Input.Text = "/re";
+        h.Settle(minMs: 50);
+        var offered = h.Texts().Where(t => t.StartsWith('/')).ToList();
+        Assert.Contains(offered, t => t.StartsWith("/rename"));
+        Assert.Contains(offered, t => t.StartsWith("/review  —  Review staged changes"));
+        Assert.DoesNotContain(offered, t => t.StartsWith("/compact"));
+
+        h.Input.Text = "/";
+        h.Settle(minMs: 50);
+        Assert.Contains(h.Texts(), t => t.StartsWith("/compact  [what to focus on]"));
+
+        h.Input.Text = "/rev";
+        h.Settle(minMs: 50);
+        h.Input.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Tab });
+        h.Settle(minMs: 50);
+        Assert.Equal("/review ", h.Input.Text);
+        Assert.DoesNotContain(h.Texts(), t => t.StartsWith("/rename"));
+    }
+}

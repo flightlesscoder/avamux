@@ -56,6 +56,8 @@ public sealed class ChatPage : UserControl, IPage
         PlaceholderText = "Message… (Enter sends, Shift+Enter for a new line; paste or drop pictures and files)",
     };
     private readonly WrapPanel _chips = new() { Margin = new Thickness(0, 0, 0, 6) };
+    /// <summary>Prompt templates matching what is typed after "/" (avamux chats).</summary>
+    private readonly StackPanel _slash = new() { Spacing = 0, Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
     private readonly List<AiChatAttachment> _attachments = [];
     private readonly List<string> _pendingFiles = []; // attached before a chat exists
     private readonly Button _send, _stop;
@@ -168,7 +170,7 @@ public sealed class ChatPage : UserControl, IPage
         _stop.IsVisible = false;
         var attach = Ui.IconButton(Icons.Paperclip, "Attach pictures or files", () => _ = PickFilesAsync());
         _input.AddHandler(KeyDownEvent, OnInputKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _input.TextChanged += (_, _) => { if (_chatId is { } id && !_loadingHeader) Chats.SetDraft(id, _input.Text); };
+        _input.TextChanged += (_, _) => { if (_chatId is { } id && !_loadingHeader) Chats.SetDraft(id, _input.Text); ShowSlash(); };
         var composer = new Border
         {
             Padding = new Thickness(18, 8, 18, 12), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0),
@@ -176,6 +178,7 @@ public sealed class ChatPage : UserControl, IPage
             {
                 Children =
                 {
+                    _slash.Dock(Dock.Top),
                     _chips.Dock(Dock.Top),
                     Ui.Apply(Ui.Row(4, attach, _stop, _send), r => { r.VerticalAlignment = VerticalAlignment.Bottom; r.Margin = new Thickness(8, 0, 0, 0); }).Dock(Dock.Right),
                     _input,
@@ -783,6 +786,13 @@ public sealed class ChatPage : UserControl, IPage
 
     private void OnInputKey(object? sender, KeyEventArgs e)
     {
+        // Tab takes the first prompt template offered.
+        if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && _slash.IsVisible && _slashFirst is { } first)
+        {
+            e.Handled = true;
+            UseSlash(first);
+            return;
+        }
         if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
             e.Handled = true;
@@ -793,6 +803,57 @@ public sealed class ChatPage : UserControl, IPage
         if (!paste) return;
         e.Handled = true;
         _ = PasteAsync();
+    }
+
+    // ---- prompt templates ----
+
+    private (string Folder, DateTime At, List<HarnessTemplates.Template> List)? _templates;
+    private string? _slashFirst;
+
+    private List<HarnessTemplates.Template> Templates(string folder)
+    {
+        if (_templates is { } t && t.Folder == folder && DateTime.UtcNow - t.At < TimeSpan.FromSeconds(10)) return t.List;
+        var list = HarnessTemplates.Load(folder, Ai.Dir);
+        _templates = (folder, DateTime.UtcNow, list);
+        return list;
+    }
+
+    /// <summary>While "/name" is being typed in an avamux chat: the prompt templates (and /compact) it could be, to click or Tab to.</summary>
+    private void ShowSlash()
+    {
+        var text = _input.Text ?? "";
+        var providerId = Current?.ProviderId ?? (_provider.SelectedItem as ComboBoxItem)?.Tag as string;
+        var harness = providerId is not null && Ai.Config(providerId) is { } cfg && Ai.Kind(cfg.Kind) is HarnessProvider;
+        _slashFirst = null;
+        if (!harness || !text.StartsWith('/') || text.Any(char.IsWhiteSpace)) { _slash.IsVisible = false; return; }
+        var typed = text[1..];
+        var offers = new List<(string Name, string? Hint, string Description)> { ("compact", "[what to focus on]", "Summarize the conversation so far, and go on from the summary") };
+        offers.AddRange(Templates(Current?.Folder ?? _pendingFolder ?? Ai.DefaultFolder).Select(t => (t.Name, t.Hint, t.Description)));
+        var matches = offers.Where(o => o.Name.StartsWith(typed, StringComparison.OrdinalIgnoreCase)).Take(8).ToList();
+        _slash.Children.Clear();
+        if (matches.Count == 0 || matches.Count == 1 && matches[0].Name == typed) { _slash.IsVisible = false; return; }
+        _slashFirst = matches[0].Name;
+        foreach (var (name, hint, description) in matches)
+        {
+            var line = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
+            line.Inlines!.Add(new Avalonia.Controls.Documents.Run("/" + name) { FontWeight = FontWeight.SemiBold });
+            if (hint is { Length: > 0 }) line.Inlines.Add(new Avalonia.Controls.Documents.Run("  " + hint) { Foreground = Ui.Dim });
+            if (description.Length > 0) line.Inlines.Add(new Avalonia.Controls.Documents.Run("  —  " + description) { Foreground = Ui.Dim });
+            var button = new Button { Content = line, Classes = { "flat" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 3) };
+            var n = name;
+            button.Click += (_, _) => UseSlash(n);
+            _slash.Children.Add(button);
+        }
+        ToolTip.SetTip(_slash, "Tab takes the first");
+        _slash.IsVisible = true;
+    }
+
+    private void UseSlash(string name)
+    {
+        _input.Text = "/" + name + " ";
+        _input.CaretIndex = _input.Text.Length;
+        _slash.IsVisible = false;
+        _input.Focus();
     }
 
     /// <summary>Paste: copied files and pictures become attachments; text goes into the box.</summary>
