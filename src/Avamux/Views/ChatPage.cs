@@ -35,7 +35,7 @@ public sealed class ChatPage : UserControl, IPage
     private readonly ComboBox _serverProfiles = new() { MinWidth = 220, FontSize = 12.5 };
     private readonly Button _serverStart = new() { Content = "Start", Padding = new Thickness(12, 4), FontSize = 12.5 };
     private readonly DispatcherTimer _serverTimer = new() { Interval = TimeSpan.FromSeconds(15) };
-    private bool _serverChecking, _serverStarting;
+    private bool _serverChecking, _serverStarting, _serverAgain, _fillingServer;
     private Action? _serverSoon;
     private readonly Button _folder;
     private readonly ContextRing _ring = new();
@@ -197,6 +197,13 @@ public sealed class ChatPage : UserControl, IPage
             },
         };
         _serverTimer.Tick += (_, _) => CheckServer();
+        // In an avamux chat the model is a profile: picking another one to start makes it the chat's model, so the two agree.
+        _serverProfiles.SelectionChanged += (_, _) =>
+        {
+            if (_fillingServer || _loadingHeader || _serverProfiles.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+            if (ServerChoice() is not ({ } config, var model) || Ai.Kind(config.Kind) is not HarnessProvider || model == "profile:" + id) return;
+            Later(async () => { await ConfigureAsync(model: "profile:" + id); RefreshHeader(); });
+        };
         AttachedToVisualTree += (_, _) => _serverTimer.Start();
         DetachedFromVisualTree += (_, _) => _serverTimer.Stop();
 
@@ -462,7 +469,7 @@ public sealed class ChatPage : UserControl, IPage
             ((TextBlock)((StackPanel)_folder.Content!).Children.OfType<TextBlock>().FirstOrDefault()!)?.SetValue(TextBlock.TextProperty, System.IO.Path.GetFileName(folder.TrimEnd('/')));
             ToolTip.SetTip(_folder, "Works in " + folder + " (click to change)");
             if (chat is null) UpdateEmpty();
-            (_serverSoon ??= Ui.Debounced(CheckServer, 300))();
+            ServerSoon();
         }
         finally { _loadingHeader = was; }
     }
@@ -571,29 +578,51 @@ public sealed class ChatPage : UserControl, IPage
     /// <summary>Whether the local server the chosen pi provider and model talk to answers; when not, a bar offers to start one.</summary>
     private void CheckServer()
     {
-        if (_serverChecking || _serverStarting || !IsEffectivelyVisible) return;
-        var providerId = _provider.SelectedItem is ComboBoxItem { Tag: string p } ? p : null;
-        var config = providerId is null ? null : Ai.Config(providerId);
-        var model = _model.SelectedItem is ComboBoxItem { Tag: string m } ? m : config?.Model;
+        // A check still running is for what was chosen before: this one runs when it is done.
+        if (_serverChecking) { _serverAgain = true; return; }
+        if (_serverStarting || !IsEffectivelyVisible) return;
+        var (config, model) = ServerChoice();
         if (config is null) { _serverBar.IsVisible = false; return; }
         _serverChecking = true;
+        _serverAgain = false;
         Task.Run(() => App.Services.Workloads.CheckEndpointAsync(config, model)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             _serverChecking = false;
+            // The provider or model changed while it ran: what it found is about something no longer shown.
+            if (_serverAgain || ServerChoice() is var (nowConfig, nowModel) && (nowConfig?.Id != config.Id || nowModel != model)) { CheckServer(); return; }
             var check = t.IsCompletedSuccessfully ? t.Result : null;
             if (check is null || check.Answering) { _serverBar.IsVisible = false; return; }
-            var whose = check.Name is { Length: > 0 } name ? $"{config.Name}'s provider {name}" : config.Name;
+            var harness = Ai.Kind(config.Kind) is HarnessProvider;
+            var whose = check.Name is { Length: > 0 } name ? harness ? name : $"{config.Name}'s provider {name}" : config.Name;
             _serverText.Text = check.Serving is { } other
                 ? $"Port {check.Port} is serving {other}, not {check.Name ?? "this chat's model"}. Start it there (that stops {other}):"
                 : check.Profiles.Count > 0
                 ? $"Nothing answers on port {check.Port} ({whose}). Start a model server there:"
                 : $"Nothing answers on port {check.Port} ({whose}), and no profile in AI Workloads serves that port.";
-            var keep = check.Serving is null && _serverProfiles.SelectedItem is ComboBoxItem { Tag: string sel } && check.Profiles.Any(p => p.Id == sel) ? sel : check.Profiles.FirstOrDefault()?.Id;
-            _serverProfiles.ItemsSource = check.Profiles.Select(p => new ComboBoxItem { Content = p.Name + (p.Context > 0 ? $" · {p.Context / 1024}K" : ""), Tag = p.Id }).ToList();
-            _serverProfiles.SelectedItem = _serverProfiles.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag! == keep);
+            // An avamux chat's model is a profile: that is the one to start. Otherwise keep what was picked, if it is still offered.
+            var wanted = harness && model is { } m && m.StartsWith("profile:", StringComparison.Ordinal) ? m["profile:".Length..] : null;
+            var keep = wanted is not null && check.Profiles.Any(p => p.Id == wanted) ? wanted
+                : check.Serving is null && _serverProfiles.SelectedItem is ComboBoxItem { Tag: string sel } && check.Profiles.Any(p => p.Id == sel) ? sel : check.Profiles.FirstOrDefault()?.Id;
+            _fillingServer = true;
+            try
+            {
+                _serverProfiles.ItemsSource = check.Profiles.Select(p => new ComboBoxItem { Content = p.Name + (p.Context > 0 ? $" · {p.Context / 1024}K" : ""), Tag = p.Id }).ToList();
+                _serverProfiles.SelectedItem = _serverProfiles.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag! == keep);
+            }
+            finally { _fillingServer = false; }
             _serverProfiles.IsVisible = _serverStart.IsVisible = check.Profiles.Count > 0;
             _serverBar.IsVisible = true;
         }));
+    }
+
+    private void ServerSoon() => (_serverSoon ??= Ui.Debounced(CheckServer, 300))();
+
+    /// <summary>The provider and model the header shows now.</summary>
+    private (AiProviderConfig? Config, string? Model) ServerChoice()
+    {
+        var providerId = _provider.SelectedItem is ComboBoxItem { Tag: string p } ? p : null;
+        var config = providerId is null ? null : Ai.Config(providerId);
+        return (config, _model.SelectedItem is ComboBoxItem { Tag: string m } ? m : config?.Model);
     }
 
     private async Task StartServerAsync()
@@ -694,6 +723,8 @@ public sealed class ChatPage : UserControl, IPage
             _pendingFolder = folder ?? _pendingFolder;
             if (provider is not null || folder is not null) RefreshHeader();
             else UpdateEmpty();
+            // Another model may need another server: the bar that offers to start one follows.
+            if (model is not null) ServerSoon();
             return;
         }
         await RunAsync(() => Chats.ConfigureAsync(id, provider, model, effort, folder));
