@@ -184,7 +184,8 @@ public sealed class ChatPage : UserControl, IPage
             Children =
             {
                 Ui.Row(6, _serverProfiles, _serverStart, Ui.Link("AI Workloads", () => App.Services.Host.Navigate("workloads:profiles"), "See and manage every model server")).Dock(Dock.Right),
-                Ui.Row(8, new PathIcon { Data = Icons.AlertCircle, Width = 14, Height = 14, Foreground = Ui.Tk("warn") }, _serverText),
+                // A dock, not a row: the text gets the room left beside the buttons, and wraps in it.
+                new DockPanel { Children = { new PathIcon { Data = Icons.AlertCircle, Width = 14, Height = 14, Foreground = Ui.Tk("warn"), Margin = new Thickness(0, 0, 8, 0) }.Dock(Dock.Left), _serverText } },
             },
         };
         _serverTimer.Tick += (_, _) => CheckServer();
@@ -262,7 +263,7 @@ public sealed class ChatPage : UserControl, IPage
         return new StackPanel
         {
             Spacing = 1, Background = Brushes.Transparent,
-            Children = { title, new TextBlock { Text = $"{Ui.Ago(c.Updated)} · {provider}{(c.Model.Length > 0 ? " · " + c.Model : "")}", FontSize = 11, Foreground = Ui.Dim, TextTrimming = TextTrimming.CharacterEllipsis } },
+            Children = { title, new TextBlock { Text = $"{Ui.Ago(c.Updated)} · {provider}{(c.Model.Length > 0 ? " · " + Ai.ModelLabel(c.ProviderId, c.Model) : "")}", FontSize = 11, Foreground = Ui.Dim, TextTrimming = TextTrimming.CharacterEllipsis } },
         };
     }
 
@@ -469,10 +470,12 @@ public sealed class ChatPage : UserControl, IPage
             var check = t.IsCompletedSuccessfully ? t.Result : null;
             if (check is null || check.Answering) { _serverBar.IsVisible = false; return; }
             var whose = check.Name is { Length: > 0 } name ? $"{config.Name}'s provider {name}" : config.Name;
-            _serverText.Text = check.Profiles.Count > 0
+            _serverText.Text = check.Serving is { } other
+                ? $"Port {check.Port} is serving {other}, not {check.Name ?? "this chat's model"}. Start it there (that stops {other}):"
+                : check.Profiles.Count > 0
                 ? $"Nothing answers on port {check.Port} ({whose}). Start a model server there:"
                 : $"Nothing answers on port {check.Port} ({whose}), and no profile in AI Workloads serves that port.";
-            var keep = _serverProfiles.SelectedItem is ComboBoxItem { Tag: string sel } && check.Profiles.Any(p => p.Id == sel) ? sel : check.Profiles.FirstOrDefault()?.Id;
+            var keep = check.Serving is null && _serverProfiles.SelectedItem is ComboBoxItem { Tag: string sel } && check.Profiles.Any(p => p.Id == sel) ? sel : check.Profiles.FirstOrDefault()?.Id;
             _serverProfiles.ItemsSource = check.Profiles.Select(p => new ComboBoxItem { Content = p.Name + (p.Context > 0 ? $" · {p.Context / 1024}K" : ""), Tag = p.Id }).ToList();
             _serverProfiles.SelectedItem = _serverProfiles.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag! == keep);
             _serverProfiles.IsVisible = _serverStart.IsVisible = check.Profiles.Count > 0;

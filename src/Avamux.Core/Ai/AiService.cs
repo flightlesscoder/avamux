@@ -37,7 +37,8 @@ public sealed class AiService : IAiService, IAsyncDisposable
         _file = app.Paths.StateFile("ai-providers");
         Directory.CreateDirectory(Dir);
         PiExtensionPath = WritePiExtension();
-        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), new CommandProvider()];
+        Harness = new HarnessProvider(app);
+        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), Harness, new CommandProvider()];
         _state = Load();
         Chats = new ChatService(app, this);
         app.Plugins.Changed += () => KindsChanged?.Invoke();
@@ -46,6 +47,9 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// <summary>The folder avamux keeps AI things in: chats, the pi extension, one-off runs.</summary>
     public string Dir => Path.Combine(_app.Paths.DataDir, "ai");
     public string PiExtensionPath { get; }
+
+    /// <summary>The avamux harness kind (avamux holds the conversation and talks to a model server itself).</summary>
+    public HarnessProvider Harness { get; }
 
     /// <summary>AI Chat's conversations.</summary>
     public ChatService Chats { get; }
@@ -81,18 +85,33 @@ public sealed class AiService : IAiService, IAsyncDisposable
     private sealed class ProviderFile
     {
         public List<AiProviderConfig> Providers { get; set; } = [];
+        /// <summary>The avamux harness was offered once (added to files written before it existed); removing it then sticks.</summary>
+        public bool HarnessOffered { get; set; }
     }
 
     private ProviderFile Load()
     {
-        if (File.Exists(_file)) return JsonUtil.LoadFile<ProviderFile>(_file);
+        if (File.Exists(_file))
+        {
+            var file = JsonUtil.LoadFile<ProviderFile>(_file);
+            if (!file.HarnessOffered)
+            {
+                file.HarnessOffered = true;
+                if (file.Providers.All(p => p.Kind != HarnessProvider.KindId && p.Id != "avamux"))
+                    file.Providers.Add(new AiProviderConfig { Id = "avamux", Kind = HarnessProvider.KindId, Name = "avamux" });
+                try { JsonUtil.SaveFile(_file, file); } catch (Exception ex) { Log.Warn("ai", "Could not save ai-providers.json: " + ex.Message); }
+            }
+            return file;
+        }
         // First run: one of each tested kind, with nothing restricted (Settings → AI Chat restricts them).
         return new ProviderFile
         {
+            HarnessOffered = true,
             Providers =
             [
                 new AiProviderConfig { Id = "claude-code", Kind = ClaudeCodeProvider.KindId, Name = "Claude Code" },
                 new AiProviderConfig { Id = "pi", Kind = PiProvider.KindId, Name = "pi" },
+                new AiProviderConfig { Id = "avamux", Kind = HarnessProvider.KindId, Name = "avamux" },
             ],
         };
     }
@@ -182,6 +201,12 @@ public sealed class AiService : IAiService, IAsyncDisposable
     public async Task<IReadOnlyList<AiModel>> ModelsAsync(string idOrName)
     {
         if (Config(idOrName) is not { } config || Kind(config.Kind) is not { } kind) return [];
+        // The harness's models are what is running and set up now; it keeps its own short cache.
+        if (kind is HarnessProvider harness)
+        {
+            try { return await harness.ListModelsAsync(config); }
+            catch (Exception ex) { Log.Warn("ai", $"Could not list the models of {config.Name}: {ex.Message}"); return []; }
+        }
         Task<IReadOnlyList<AiModel>> task;
         lock (_gate)
             if (!_models.TryGetValue(config.Id, out task!))
@@ -193,6 +218,13 @@ public sealed class AiService : IAiService, IAsyncDisposable
             Log.Warn("ai", $"Could not list the models of {config.Name}: {ex.Message}");
             return [];
         }
+    }
+
+    /// <summary>A model as people should read it: the harness names its models by where they run (<c>profile:…</c>), so those get their profile's name.</summary>
+    public string ModelLabel(string? providerId, string model)
+    {
+        if (model.Length == 0 || providerId is null || Config(providerId) is not { Kind: HarnessProvider.KindId }) return model;
+        return Harness.Label(model);
     }
 
     // ---- IAiService ----
@@ -222,7 +254,8 @@ public sealed class AiService : IAiService, IAsyncDisposable
 
     /// <summary>Starts a conversation with a configured provider.</summary>
     public IAiSession Start(string providerId, string? model, string? effort, string? folder, string? systemPrompt = null,
-        string? resume = null, bool fork = false, string? forkAt = null, bool noTools = false, bool ephemeral = false, string? stateDirectory = null)
+        string? resume = null, bool fork = false, string? forkAt = null, bool noTools = false, bool ephemeral = false, string? stateDirectory = null,
+        IReadOnlyList<AiHistoryMessage>? history = null)
     {
         var config = GetConfig(providerId);
         if (!config.Enabled) throw new InvalidOperationException($"{config.Name} is switched off (Settings → AI Chat).");
@@ -235,7 +268,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
         {
             Provider = config, Model = string.IsNullOrWhiteSpace(model) ? config.Model : model, Effort = string.IsNullOrWhiteSpace(effort) ? config.Effort : effort,
             WorkingDirectory = folder ?? DefaultFolder, SystemPrompt = systemPrompt, Resume = resume, ForkOnResume = fork, ForkAt = forkAt,
-            NoTools = noTools, Ephemeral = ephemeral, StateDirectory = stateDirectory,
+            NoTools = noTools, Ephemeral = ephemeral, StateDirectory = stateDirectory, History = history ?? [],
         });
     }
 

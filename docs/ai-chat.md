@@ -8,7 +8,7 @@ context is.
 
 ## Providers
 
-The providers are under **Settings → AI Chat**, kept in `ai-providers.json` in the data folder. There are three
+The providers are under **Settings → AI Chat**, kept in `ai-providers.json` in the data folder. There are four
 kinds to begin with, and plugins can add more (`IAiProvider`; see [Plugins](plugins.md)).
 
 ### Claude Code
@@ -34,6 +34,42 @@ Each Claude Code provider can be given:
 Runs in RPC mode with any model pi knows (`avamux ai models <provider>` lists them). avamux loads a small pi extension
 of its own that gives the model an `ask_user` tool and, when set to, asks before chosen tools run
 (`--confirm-tools`, `*` for all).
+
+### avamux
+
+avamux runs the conversation itself and talks to a model server directly, over the OpenAI-compatible chat API that
+llama.cpp, Ollama, LM Studio, vLLM and hosted APIs share. Nothing else is installed or started for it.
+
+The model list shows what avamux knows about, running ones first:
+
+- **AI Workloads profiles** (see [AI Workloads](ai-workloads.md)). A profile that is not running can still be chosen:
+  the bar above the message box offers to start it. Several profiles on one port (start scripts often share one) count
+  as running only when their own model is loaded there, and a chat never sends to a server that has another model
+  loaded.
+- **Other servers that are running** on this computer.
+- **The models of any server** listed in the provider's `endpoints` option (comma separated base URLs, such as
+  `http://my-box:8080`).
+
+With no model chosen, a chat uses the first one in the list. The provider's `url` option sets a server of its own
+instead (a bare model name typed in the list is then sent to it). For a hosted API, give the name of the environment
+variable that holds its key in `apiKeyEnv`, or use an `api` profile in AI Workloads.
+
+Because avamux holds the conversation, it gives the model all of it on every turn, as it is now:
+
+- **Replies can be edited** and the model sees the edit. **Editing a message**, **Retry** and switching between
+  versions each give the model exactly that branch.
+- Pictures are sent as pictures. Thinking is shown when the model streams it, and the effort list can switch it
+  **off** (llama.cpp's `enable_thinking`) or ask for **low**, **medium** or **high**.
+- llama-server keeps its prompt cache across turns, because the start of the conversation it is sent does not change.
+- The context ring uses the profile's context size, or what llama-server reports.
+
+It has no tools of its own yet: tools come with the MCP plugin (planned).
+
+```sh
+avamux ai models avamux                            # profiles and servers it can use
+avamux ai chat new "Hello" --provider avamux --model profile:my-model
+avamux ai provider set avamux --endpoints http://my-box:8080
+```
 
 ### Other command lines
 
@@ -75,7 +111,7 @@ Each message can be copied, inserted into the wiki, or [spoken](#speaking-replie
   really saw.
 - **Retry** writes a reply again, the same way.
 - **Edit a reply** to change its saved text (nothing is sent; it is marked "edited"). This is only offered where the
-  model will see the change: for command-line providers, which are given the whole conversation every turn. Claude
+  model will see the change: for avamux and command-line providers, which are given the whole conversation every turn. Claude
   Code and pi keep their own copy of the conversation, so an edited reply would only change avamux's copy; their
   replies cannot be edited.
 

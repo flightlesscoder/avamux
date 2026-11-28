@@ -40,12 +40,25 @@ public sealed partial class CommandRegistry
             var kind = s.Ai.Kind(c.Kind) ?? throw new InvalidOperationException($"Nothing provides the kind '{c.Kind}'.");
             return new JsonArray((await kind.ListModelsAsync(c)).Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["name"] = m.Name, ["context"] = m.ContextWindow, ["note"] = m.Note }).ToArray());
         });
-        Add("ai provider add", "Add a provider.", [P("name", "Name to show.", true), O("kind", "claude-code, pi or command (see `ai kinds`).", true), O("command", "The program to run (default: the kind's usual one)."),
-            model, effort, O("template", "command kind: the arguments, with {prompt} and [--model {model}] (see Settings → AI Chat for presets)."), O("output", "command kind: text or jsonl.")], a =>
+        var harnessOptions = new[]
+        {
+            O("url", "avamux kind: a server of its own for bare model names (default: the first model in its list)."),
+            O("endpoints", "avamux kind: more servers whose models it offers (comma separated base URLs); empty clears."),
+            O("api-key-env", "avamux kind: the environment variable holding the API key for its own server."),
+        };
+        static void SetHarnessOptions(Args a, AiProviderConfig c)
+        {
+            foreach (var (flag, key) in new[] { ("url", "url"), ("endpoints", "endpoints"), ("api-key-env", "apiKeyEnv") })
+                if (a.Str(flag) is { } v) { if (v.Length == 0) c.Options.Remove(key); else c.Options[key] = v; }
+        }
+        Add("ai provider add", "Add a provider.", [P("name", "Name to show.", true), O("kind", "claude-code, pi, avamux or command (see `ai kinds`).", true), O("command", "The program to run (default: the kind's usual one)."),
+            model, effort, O("template", "command kind: the arguments, with {prompt} and [--model {model}] (see Settings → AI Chat for presets)."), O("output", "command kind: text or jsonl."),
+            .. harnessOptions], a =>
         {
             var c = new AiProviderConfig { Name = a.Require("name"), Kind = a.Require("kind"), Command = a.Str("command") ?? "", Model = a.Str("model") ?? "", Effort = a.Str("effort") ?? "" };
             if (a.Str("template") is { } t) c.Options["template"] = t;
             if (a.Str("output") is { } o) c.Options["output"] = o;
+            SetHarnessOptions(a, c);
             return Provider(s.Ai.Put(c));
         });
         Add("ai provider set", "Change a provider: its program, model, effort and permission settings (all off unless set).",
@@ -55,6 +68,7 @@ public sealed partial class CommandRegistry
             O("permission-mode", "Claude Code's permission mode (default, acceptEdits, plan …); empty for its own default."),
             O("allowed-tools", "Tools allowed without asking (comma separated); empty clears."), O("disallowed-tools", "Tools never allowed (comma separated); empty clears."),
             O("folders", "Extra folders the agent may use (comma separated); empty clears."), O("confirm-tools", "pi: tools to ask about before they run (comma separated, * for all)."),
+            .. harnessOptions,
         ], a =>
         {
             var c = s.Ai.GetConfig(a.Require("provider"));
@@ -70,6 +84,7 @@ public sealed partial class CommandRegistry
             if (a.Str("disallowed-tools") is { } dt) c.DisallowedTools = Split(dt);
             if (a.Str("folders") is { } f) c.ExtraFolders = Split(f);
             if (a.Str("confirm-tools") is { } ct) c.Options["confirmTools"] = ct;
+            SetHarnessOptions(a, c);
             return Provider(s.Ai.Put(c));
         });
         Add("ai provider remove", "Remove a provider.", [P("provider", "Provider id or name.", true)], a => { s.Ai.Remove(a.Require("provider")); return "removed"; });

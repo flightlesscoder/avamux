@@ -278,12 +278,12 @@ public class AiTests
     }
 
     [Fact]
-    public async Task Providers_are_kept_in_a_file_with_two_defaults()
+    public async Task Providers_are_kept_in_a_file_with_three_defaults()
     {
         using var box = new Sandbox();
         await using (var app = new AppServices(box.Paths))
         {
-            Assert.Equal(["claude-code", "pi"], app.Ai.Configs.Select(c => c.Id));
+            Assert.Equal(["claude-code", "pi", "avamux"], app.Ai.Configs.Select(c => c.Id));
             app.Ai.Put(new AiProviderConfig { Kind = CommandProvider.KindId, Name = "My Codex", Command = "codex", Options = { ["template"] = "exec {prompt}" } });
         }
         await using (var app = new AppServices(box.Paths))

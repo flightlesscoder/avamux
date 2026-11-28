@@ -208,7 +208,7 @@ public sealed partial class ChatMessageView : UserControl
             if (ReplyVersions(m) is var (versions, current)) actions.Children.Insert(actions.Children.IndexOf(retry) + 1, Switcher(versions, current));
             var footer = Ui.Row(6, actions);
             if (m.Edited) footer.Children.Add(new TextBlock { Text = "edited", Foreground = Ui.Tk("faint"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
-            if (m.Model is { Length: > 0 } model) footer.Children.Add(new TextBlock { Text = model, Foreground = Ui.Tk("faint"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+            if (m.Model is { Length: > 0 } model) footer.Children.Add(new TextBlock { Text = App.Services.Ai.ModelLabel(m.ProviderId, model), Foreground = Ui.Tk("faint"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
             column.Children.Add(footer);
         }
         return column;

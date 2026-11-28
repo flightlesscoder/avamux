@@ -37,6 +37,11 @@ public sealed class AiCapabilities
     /// change avamux's copy, so replies are not editable (editing the user's message branches instead).
     /// </summary>
     public bool EditReplies { get; init; }
+    /// <summary>
+    /// Keeps no conversation of its own: each session is given the conversation so far as messages
+    /// (<see cref="AiSessionOptions.History"/>), so branching, retrying and edited replies need nothing from it.
+    /// </summary>
+    public bool History { get; init; }
     /// <summary>Effort or thinking levels, lowest first; empty when there is no such choice.</summary>
     public IReadOnlyList<string> EffortLevels { get; init; } = [];
 }
@@ -97,7 +102,18 @@ public sealed class AiSessionOptions
     public bool Ephemeral { get; init; }
     /// <summary>A folder avamux keeps for this conversation (attachments, the provider's own session files).</summary>
     public string? StateDirectory { get; init; }
+    /// <summary>For providers with <see cref="AiCapabilities.History"/>: the conversation so far on this branch, oldest first.</summary>
+    public IReadOnlyList<AiHistoryMessage> History { get; init; } = [];
 }
+
+/// <summary>One message of the conversation so far, as avamux keeps it.</summary>
+/// <param name="Role">user or assistant.</param>
+/// <param name="ProviderId">Assistant messages: the provider that wrote it (it may not be this one).</param>
+public sealed record AiHistoryMessage(string Role, string Text, IReadOnlyList<AiAttachment> Attachments, IReadOnlyList<AiHistoryTool> Tools,
+    string? Thinking = null, string? ProviderId = null, string? Model = null);
+
+/// <summary>A tool call an assistant message made, with what it gave back.</summary>
+public sealed record AiHistoryTool(string Id, string Name, string? InputJson, string? Output, bool IsError);
 
 /// <summary>A conversation. Events arrive on a background thread.</summary>
 public interface IAiSession : IAsyncDisposable

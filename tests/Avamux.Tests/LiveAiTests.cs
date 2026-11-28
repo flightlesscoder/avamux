@@ -174,3 +174,36 @@ public class LivePiTests(LocalModel model) : IClassFixture<LocalModel>
         await LiveEdits.EditedMessageReplacesTheOldOneAsync("pi", Environment.GetEnvironmentVariable("AVAMUX_PI_TEST_MODEL"), null);
     }
 }
+
+/// <summary>The avamux harness against a real local llama-server (the same AVAMUX_PI_TEST_* server pi's tests use).</summary>
+[Trait("Category", "AiLive")]
+public class LiveHarnessTests(LocalModel model) : IClassFixture<LocalModel>
+{
+    private string Model => $"url:http://127.0.0.1:{model.Port}|";
+
+    [LiveAiFact]
+    public async Task The_harness_sees_an_edited_message_and_not_the_old_one()
+    {
+        Assert.Null(model.Problem);
+        await LiveEdits.EditedMessageReplacesTheOldOneAsync("avamux", Model, "off");
+    }
+
+    [LiveAiFact]
+    public async Task The_harness_sees_an_edited_reply()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = Model, Effort = "off" });
+        await chats.SendAsync(chat.Id, "Pick a fruit and reply with just its name, in lower case.");
+        var reply = ChatService.Thread(chat)[1];
+        Assert.Null(reply.Error);
+        chats.EditReply(chat.Id, reply.Id, "durian");
+        await chats.SendAsync(chat.Id, "Which fruit did you just pick? Reply with one word.");
+        var answer = ChatService.Thread(chat).Last();
+        Assert.Null(answer.Error);
+        Assert.Contains("durian", answer.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.True(chat.ContextWindow > 0);
+    }
+}

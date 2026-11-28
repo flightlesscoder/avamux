@@ -58,6 +58,8 @@ public sealed class AppServices : IAsyncDisposable
         Speech = new SpeechService(this);
         Workloads = new Workloads.WorkloadService(this);
         Workloads.Notice += (title, message) => Host.Notify(title, message);
+        // A chat on the avamux harness whose server is not answering gets the bar that starts it.
+        Workloads.EndpointResolvers.Add(Ai.Harness.EndpointOf);
         Commands = CommandRegistry.Build(this);
 
         // Theme sounds for the things worth hearing about.

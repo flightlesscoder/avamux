@@ -595,7 +595,8 @@ public sealed class WorkloadService : IAsyncDisposable
     // ---- what an AI provider needs ----
 
     /// <summary>A local model server a provider talks to, whether it answers, and the profiles that can serve that port (the last one used first).</summary>
-    public sealed record EndpointCheck(int Port, bool Answering, IReadOnlyList<WorkloadProfile> Profiles, string? Name);
+    /// <param name="Serving">With <see cref="LocalEndpoint.Alias"/>: the other model the port answers with, when it does.</param>
+    public sealed record EndpointCheck(int Port, bool Answering, IReadOnlyList<WorkloadProfile> Profiles, string? Name, string? Serving = null);
 
     /// <summary>
     /// For a provider (and model) that talks to a server on this computer, as a plugin's
@@ -611,7 +612,11 @@ public sealed class WorkloadService : IAsyncDisposable
         string? last;
         lock (_gate) last = _state.LastOnPort.GetValueOrDefault(port);
         var profiles = Profiles.Where(p => !p.Hidden && p.Port == port && p.Kind is WorkloadProfile.LlamaCpp or WorkloadProfile.ScriptKind or WorkloadProfile.CommandKind)
-            .OrderBy(p => p.Id != last).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            .OrderBy(p => endpoint.Alias is { } a && !LocalEndpoint.Serves(p.Alias.Length > 0 ? p.Alias : p.Model, a)) // the one wanted first
+            .ThenBy(p => p.Id != last).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        // Something answers, but with another model than the one wanted: what is wanted is not running.
+        if (status.Answering && endpoint.Alias is { } alias && status.Model is { } serving && !LocalEndpoint.Serves(serving, alias))
+            return new EndpointCheck(port, false, profiles, endpoint.Name, serving);
         return new EndpointCheck(port, status.Answering, profiles, endpoint.Name);
     }
 
@@ -723,4 +728,11 @@ public sealed record ServerStarted(WorkloadProfile Profile, string Url, long? Co
 /// <summary>A server on this computer that an AI provider talks to.</summary>
 /// <param name="Port">Its port.</param>
 /// <param name="Name">What the provider calls it, for messages; null for none.</param>
-public sealed record LocalEndpoint(int Port, string? Name = null);
+/// <param name="Alias">The model that must be loaded there (a server answering with another one counts as not running it).</param>
+public sealed record LocalEndpoint(int Port, string? Name = null, string? Alias = null)
+{
+    /// <summary>Whether a server's model name (its alias, or its model file) is <paramref name="alias"/>.</summary>
+    public static bool Serves(string? serving, string alias) =>
+        serving is { Length: > 0 } && (string.Equals(serving, alias, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Path.GetFileNameWithoutExtension(serving), alias, StringComparison.OrdinalIgnoreCase));
+}

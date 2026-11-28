@@ -477,6 +477,10 @@ public sealed class ChatService : IAsyncDisposable
         if (live is not null) await live.Session.DisposeAsync();
     }
 
+    private static AiHistoryMessage ToHistory(AiChatMessage m) =>
+        new(m.Role, m.Text, m.Attachments.Select(a => a.ToAi()).ToList(),
+            m.Tools.Select(t => new AiHistoryTool(t.Id, t.Name, t.Input, t.Output, t.IsError)).ToList(), m.Thinking, m.ProviderId, m.Model);
+
     /// <summary>The transcript of a branch, for a provider that cannot continue the conversation itself.</summary>
     private static string Transcript(IEnumerable<AiChatMessage> messages)
     {
@@ -521,17 +525,20 @@ public sealed class ChatService : IAsyncDisposable
         if (live is not null && (fork || live.Key != key || live.Stale)) { await DropLiveAsync(c.Id); live = null; }
         if (live is null)
         {
+            // A provider that keeps no conversation of its own is given this branch as messages, and needs nothing else.
+            var takesHistory = _ai.Config(c.ProviderId) is { } cfg && _ai.Kind(cfg.Kind)?.Capabilities.History == true;
             // A branch: from the conversation before the edited message. Its first message has nothing before it: start afresh.
-            var forkHere = fork && resume is not null && forkToken is { Length: > 0 };
+            var forkHere = !takesHistory && fork && resume is not null && forkToken is { Length: > 0 };
             var system = c.SystemPrompt;
-            if (before.Count > 0 && (resume is null || mixed || fork && !forkHere))
+            if (!takesHistory && before.Count > 0 && (resume is null || mixed || fork && !forkHere))
                 system = (system is null ? "" : system + "\n\n") + Transcript(before);
-            if (fork && !forkHere) resume = null;
+            if (takesHistory || fork && !forkHere) resume = null;
             IAiSession session;
             try
             {
                 session = _ai.Start(c.ProviderId, c.Model, c.Effort, string.IsNullOrWhiteSpace(c.Folder) ? null : c.Folder, system,
-                    resume: resume, fork: forkHere, forkAt: forkHere ? forkToken : null, stateDirectory: FolderOf(c.Id));
+                    resume: resume, fork: forkHere, forkAt: forkHere ? forkToken : null, stateDirectory: FolderOf(c.Id),
+                    history: takesHistory ? before.Select(ToHistory).ToList() : null);
             }
             catch (Exception ex)
             {
