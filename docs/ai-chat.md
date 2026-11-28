@@ -63,7 +63,11 @@ Because avamux holds the conversation, it gives the model all of it on every tur
 - llama-server keeps its prompt cache across turns, because the start of the conversation it is sent does not change.
 - The context ring uses the profile's context size, or what llama-server reports.
 
-It has no tools of its own yet: tools come with the MCP plugin (planned).
+**Tools** come from the [MCP tools](mcp.md) plugin, which is ready to install but not installed with avamux. Once it
+is installed, avamux chats get files and a shell, as pi has them, and the tools other plugins add. They also get
+instructions from `AGENTS.md` and `CLAUDE.md`, and skills. The **Tools** button in the chat's header chooses which tools
+the chat may use. Reads run freely; anything that changes something asks first. Without the plugin, an avamux chat is
+a plain conversation.
 
 ```sh
 avamux ai models avamux                            # profiles and servers it can use
@@ -178,6 +182,8 @@ avamux ai run "Summarise the README in one line" --provider claude-code --model 
 avamux ai chat new "When did we decide on pre-navigation injection?"   # opens it in AI Chat (--no-open not to)
 avamux ai chat list && avamux ai chat send <chat> "And why?"
 avamux ai chat show <chat> && avamux ai chat stop <chat>
+avamux ai chat requests <chat>                # what it waits for: permission requests, questions
+avamux ai chat answer <chat> <request> allow  # or allow-chat, or deny --reason "…"
 ```
 
 `ai run` and `ai chat new` take `--provider`, `--model`, `--effort` and `--folder`.

@@ -48,6 +48,10 @@ public sealed class AiService : IAiService, IAsyncDisposable
     public string Dir => Path.Combine(_app.Paths.DataDir, "ai");
     public string PiExtensionPath { get; }
 
+    /// <summary>What hands tools to models: the MCP plugin while it is installed and on; null otherwise (no tools).</summary>
+    public IAiToolHost? ToolHost => TestToolHost ?? _app.Plugins.ToolHost();
+    internal IAiToolHost? TestToolHost { get; set; }
+
     /// <summary>The avamux harness kind (avamux holds the conversation and talks to a model server itself).</summary>
     public HarnessProvider Harness { get; }
 
@@ -255,7 +259,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// <summary>Starts a conversation with a configured provider.</summary>
     public IAiSession Start(string providerId, string? model, string? effort, string? folder, string? systemPrompt = null,
         string? resume = null, bool fork = false, string? forkAt = null, bool noTools = false, bool ephemeral = false, string? stateDirectory = null,
-        IReadOnlyList<AiHistoryMessage>? history = null)
+        IReadOnlyList<AiHistoryMessage>? history = null, string? chatId = null)
     {
         var config = GetConfig(providerId);
         if (!config.Enabled) throw new InvalidOperationException($"{config.Name} is switched off (Settings → AI Chat).");
@@ -268,7 +272,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
         {
             Provider = config, Model = string.IsNullOrWhiteSpace(model) ? config.Model : model, Effort = string.IsNullOrWhiteSpace(effort) ? config.Effort : effort,
             WorkingDirectory = folder ?? DefaultFolder, SystemPrompt = systemPrompt, Resume = resume, ForkOnResume = fork, ForkAt = forkAt,
-            NoTools = noTools, Ephemeral = ephemeral, StateDirectory = stateDirectory, History = history ?? [],
+            NoTools = noTools, Ephemeral = ephemeral, StateDirectory = stateDirectory, History = history ?? [], ChatId = chatId,
         });
     }
 

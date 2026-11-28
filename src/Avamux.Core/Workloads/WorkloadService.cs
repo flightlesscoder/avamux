@@ -731,6 +731,9 @@ public sealed record ServerStarted(WorkloadProfile Profile, string Url, long? Co
 /// <param name="Alias">The model that must be loaded there (a server answering with another one counts as not running it).</param>
 public sealed record LocalEndpoint(int Port, string? Name = null, string? Alias = null)
 {
+    /// <summary>The constructor plugins built before <see cref="Alias"/> existed call (kept so they still load).</summary>
+    public LocalEndpoint(int Port, string? Name) : this(Port, Name, null) { }
+
     /// <summary>Whether a server's model name (its alias, or its model file) is <paramref name="alias"/>.</summary>
     public static bool Serves(string? serving, string alias) =>
         serving is { Length: > 0 } && (string.Equals(serving, alias, StringComparison.OrdinalIgnoreCase)

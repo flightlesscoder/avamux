@@ -21,6 +21,8 @@
     <ProjectReference Include="..\Avamux.Plugins.Ports\Avamux.Plugins.Ports.csproj" />
     <!-- Built with avamux but not referenced: the Data plugin ships ready to install, in plugins-available/data. -->
     <ProjectReference Include="..\Avamux.Plugins.Data\Avamux.Plugins.Data.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
+    <!-- The same for MCP tools: in plugins-available/mcp. -->
+    <ProjectReference Include="..\Avamux.Plugins.Mcp\Avamux.Plugins.Mcp.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
     <AvaloniaResource Include="Assets\**" />
     <InternalsVisibleTo Include="Avamux.UiTests" />
   </ItemGroup>
@@ -29,11 +31,14 @@
   <Target Name="CopyAvailablePlugins" AfterTargets="Build">
     <PropertyGroup>
       <_DataPluginDir>$(MSBuildThisFileDirectory)../Avamux.Plugins.Data/bin/$(Configuration)/$(TargetFramework)/</_DataPluginDir>
+      <_McpPluginDir>$(MSBuildThisFileDirectory)../Avamux.Plugins.Mcp/bin/$(Configuration)/$(TargetFramework)/</_McpPluginDir>
     </PropertyGroup>
     <ItemGroup>
       <_DataPluginFiles Include="$(_DataPluginDir)**/*" Exclude="$(_DataPluginDir)*.runtimeconfig.json" />
+      <_McpPluginFiles Include="$(_McpPluginDir)**/*" Exclude="$(_McpPluginDir)*.runtimeconfig.json" />
     </ItemGroup>
     <Copy SourceFiles="@(_DataPluginFiles)" DestinationFiles="@(_DataPluginFiles->'$(OutDir)plugins-available/data/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_McpPluginFiles)" DestinationFiles="@(_McpPluginFiles->'$(OutDir)plugins-available/mcp/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="PublishAvailablePlugins" AfterTargets="Publish" DependsOnTargets="CopyAvailablePlugins">
     <ItemGroup>

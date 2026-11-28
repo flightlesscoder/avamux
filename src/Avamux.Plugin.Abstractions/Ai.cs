@@ -102,6 +102,8 @@ public sealed class AiSessionOptions
     public bool Ephemeral { get; init; }
     /// <summary>A folder avamux keeps for this conversation (attachments, the provider's own session files).</summary>
     public string? StateDirectory { get; init; }
+    /// <summary>The AI Chat conversation this session is for (null for one-off runs): tools keep per-chat settings by it.</summary>
+    public string? ChatId { get; init; }
     /// <summary>For providers with <see cref="AiCapabilities.History"/>: the conversation so far on this branch, oldest first.</summary>
     public IReadOnlyList<AiHistoryMessage> History { get; init; } = [];
 }
@@ -109,8 +111,9 @@ public sealed class AiSessionOptions
 /// <summary>One message of the conversation so far, as avamux keeps it.</summary>
 /// <param name="Role">user or assistant.</param>
 /// <param name="ProviderId">Assistant messages: the provider that wrote it (it may not be this one).</param>
+/// <param name="Incomplete">Assistant messages: it failed (or was stopped) before it said or did anything.</param>
 public sealed record AiHistoryMessage(string Role, string Text, IReadOnlyList<AiAttachment> Attachments, IReadOnlyList<AiHistoryTool> Tools,
-    string? Thinking = null, string? ProviderId = null, string? Model = null);
+    string? Thinking = null, string? ProviderId = null, string? Model = null, bool Incomplete = false);
 
 /// <summary>A tool call an assistant message made, with what it gave back.</summary>
 public sealed record AiHistoryTool(string Id, string Name, string? InputJson, string? Output, bool IsError);

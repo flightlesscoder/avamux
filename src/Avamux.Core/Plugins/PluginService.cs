@@ -569,6 +569,16 @@ public sealed class PluginService
     /// <summary>AI provider kinds added by switched-on plugins.</summary>
     public List<IAiProvider> AiProviders() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.AiProviders).ToList();
 
+    /// <summary>Tool packs added by switched-on plugins.</summary>
+    public List<AiToolPack> ToolPacks() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Packs).ToList();
+
+    /// <summary>What hands tools to models (the MCP plugin), when a switched-on plugin is one.</summary>
+    public IAiToolHost? ToolHost() => Entries.Where(e => e.Context is not null).Select(e => e.Context!.Host).FirstOrDefault(h => h is not null);
+
+    /// <summary>Raised when tool packs or the tool host came or went.</summary>
+    public event Action? ToolsChanged;
+    internal void RaiseToolsChanged() { try { ToolsChanged?.Invoke(); } catch (Exception ex) { Log.Warn("plugin", "A tools handler failed: " + ex.Message); } }
+
     /// <summary>Workload sources added by switched-on plugins.</summary>
     public List<IWorkloadSource> WorkloadSources() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.WorkloadSources).ToList();
 
@@ -633,6 +643,8 @@ internal sealed class PluginContext : IPluginContext
     public List<Func<object>> SettingsViews { get; } = [];
     public List<PluginPage> Pages { get; } = [];
     public List<PluginCommand> Commands { get; } = [];
+    public List<AiToolPack> Packs { get; } = [];
+    public IAiToolHost? Host { get; private set; }
 
     public IEnumerable<string> Describe()
     {
@@ -644,6 +656,8 @@ internal sealed class PluginContext : IPluginContext
         if (AiSetups.Count > 0) yield return "AI set-ups of its own: " + string.Join(", ", AiSetups);
         if (WorkloadSources.Count > 0) yield return "workload sources: " + string.Join(", ", WorkloadSources.Select(w => w.Name));
         if (LeaseProviders.Count > 0) yield return "leases: " + string.Join(", ", LeaseProviders.Select(w => w.Name));
+        if (Packs.Count > 0) yield return "tools: " + string.Join(", ", Packs.Select(p => p.Name));
+        if (Host is not null) yield return "hands tools to models";
         if (SettingsViews.Count > 0) yield return "settings";
     }
 
@@ -654,6 +668,10 @@ internal sealed class PluginContext : IPluginContext
         Commands.Clear(); Pages.Clear();
         MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear();
         if (AiSetups.Count > 0) { _app.Ai.Unprovide("plugin:" + _entry.Id); AiSetups.Clear(); }
+        var tools = Packs.Count > 0 || Host is not null;
+        Packs.Clear(); Host = null;
+        _owner.ToolsChanged -= RaisePacks;
+        if (tools) _owner.RaiseToolsChanged();
         _app.Config.Changed -= _settingsChanged;
         _owner.Ui.ThemeChanged -= _themeChanged;
         SettingsChanged = null; ThemeChanged = null;
@@ -679,6 +697,32 @@ internal sealed class PluginContext : IPluginContext
     public void AddWorkloadSource(IWorkloadSource source) { WorkloadSources.Add(source); _owner.ContributionsChanged(); }
     public void AddLeaseProvider(IWorkloadLeaseProvider provider) { LeaseProviders.Add(provider); _owner.ContributionsChanged(); }
     public void AddSettingsView(Func<object> createView) => SettingsViews.Add(createView);
+
+    public void AddToolPack(AiToolPack pack)
+    {
+        ArgumentNullException.ThrowIfNull(pack);
+        if (_owner.ToolPacks().Any(p => p.Id == pack.Id)) throw new InvalidOperationException($"There is already a tool pack '{pack.Id}'.");
+        Packs.Add(pack);
+        _owner.RaiseToolsChanged();
+    }
+
+    public void SetToolHost(IAiToolHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (_owner.ToolHost() is { } other && !ReferenceEquals(other, Host)) throw new InvalidOperationException("Another plugin already hands tools to models.");
+        Host = host;
+        _owner.RaiseToolsChanged();
+    }
+
+    public IReadOnlyList<AiToolPack> ToolPacks => _owner.ToolPacks();
+    private event Action? PacksChanged;
+    private void RaisePacks() => PacksChanged?.Invoke();
+    private bool _watchingPacks;
+    public event Action? ToolPacksChanged
+    {
+        add { PacksChanged += value; if (!_watchingPacks) { _watchingPacks = true; _owner.ToolsChanged += RaisePacks; } }
+        remove { PacksChanged -= value; }
+    }
 
     public void AddPage(PluginPage page)
     {

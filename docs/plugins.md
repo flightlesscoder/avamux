@@ -62,6 +62,8 @@ adds there:
 | `AddWorkloadSource(IWorkloadSource)` | Workloads from somewhere else (another machine's queue, its models and jobs). See [AI Workloads](ai-workloads.md#for-plugins). |
 | `AddLeaseProvider(IWorkloadLeaseProvider)` | Leases a profile must get before it starts. |
 | `AddSettingsView(Func<object>)` | A panel under Settings → Plugins. |
+| `AddToolPack(AiToolPack)` | Tools for models, offered while [MCP tools](mcp.md) is installed and on. See [MCP tools](mcp.md#for-plugins). |
+| `SetToolHost(IAiToolHost)` | Becomes what hands tools to models. MCP tools does this; one plugin at a time. |
 | `AddPage(PluginPage)` | A page in the navigation, after avamux's own. [More below](#pages-and-commands). |
 | `AddCommand(PluginCommand)` | A command for the command line, the dashboard and other plugins: `avamux <group> …`. |
 
@@ -159,7 +161,7 @@ it needs into `plugins/<id>/`) and uninstalls them.
 
 Some plugins come with avamux but are not installed until someone wants them, because they bring what few people need:
 they are listed under **Ready to install**, with an Install button (`avamux plugin available`, `avamux plugin install
-<id>`). [Data](data.md) is one. They live in `plugins-available/` beside avamux; installing one copies it into the
+<id>`). [Data](data.md) and [MCP tools](mcp.md) are two. They live in `plugins-available/` beside avamux; installing one copies it into the
 plugins folder.
 
 Switching one off takes what it added away at once. .NET cannot unload an assembly, so its code stays in memory until

@@ -138,6 +138,27 @@ public sealed partial class CommandRegistry
             if (reply?.Error is { } err && reply.Text.Length == 0) throw new InvalidOperationException(err);
             return reply?.Text.Trim() ?? "";
         });
+        Add("ai chat requests", "What a conversation waits for: permission requests and questions.", [P("chat", "Chat id or title.", true)], a =>
+            new JsonArray(s.Ai.Chats.Requests(s.Ai.Chats.Get(a.Require("chat")).Id).Select(r => (JsonNode)(r.Request switch
+            {
+                AiPermissionRequest p => new JsonObject { ["id"] = p.Id, ["kind"] = "permission", ["tool"] = p.Tool, ["summary"] = p.Summary },
+                AiQuestionRequest q => new JsonObject { ["id"] = q.Id, ["kind"] = "question", ["summary"] = string.Join(" / ", q.Questions.Select(x => x.Question)) },
+                _ => new JsonObject { ["id"] = r.Id },
+            })).ToArray()));
+        Add("ai chat answer", "Answer a permission request: allow, allow-chat (for the rest of the chat) or deny.",
+            [P("chat", "Chat id or title.", true), P("request", "The request's id (see `ai chat requests`).", true), P("decision", "allow, allow-chat or deny.", true), O("reason", "Why it was denied (the model is told).")], async a =>
+        {
+            var chat = s.Ai.Chats.Get(a.Require("chat"));
+            var decision = a.Require("decision").ToLowerInvariant() switch
+            {
+                "allow" or "yes" => AiDecision.Allow,
+                "allow-chat" or "always" => AiDecision.AllowForSession,
+                "deny" or "no" => AiDecision.Deny,
+                var d => throw new ArgumentException($"'{d}' is not allow, allow-chat or deny."),
+            };
+            await s.Ai.Chats.AnswerAsync(chat.Id, a.Require("request"), new AiAnswer { Decision = decision, Reason = a.Str("reason") });
+            return "answered";
+        });
         Add("ai chat stop", "Stop the reply being written.", [P("chat", "Chat id or title.", true)], async a => { await s.Ai.Chats.StopAsync(s.Ai.Chats.Get(a.Require("chat")).Id); return "stopped"; });
         Add("ai chat delete", "Delete a conversation.", [P("chat", "Chat id or title.", true)], async a => { await s.Ai.Chats.DeleteAsync(s.Ai.Chats.Get(a.Require("chat")).Id); return "deleted"; });
     }

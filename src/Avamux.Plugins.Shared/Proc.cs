@@ -16,11 +16,12 @@ internal static class Proc
     /// <summary>Lets tests stand in for real programs: (program, args) → result, or null to run it for real.</summary>
     public static Func<string, IReadOnlyList<string>, ProcResult?>? Fake { get; set; }
 
-    public static async Task<ProcResult> RunAsync(string program, IEnumerable<string> args, TimeSpan? timeout = null, string? stdin = null, CancellationToken ct = default)
+    public static async Task<ProcResult> RunAsync(string program, IEnumerable<string> args, TimeSpan? timeout = null, string? stdin = null, CancellationToken ct = default, string? cwd = null)
     {
         var list = args.ToList();
         if (Fake?.Invoke(program, list) is { } faked) return faked;
         var psi = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false };
+        if (cwd is not null) psi.WorkingDirectory = cwd;
         foreach (var a in list) psi.ArgumentList.Add(a);
         Process p;
         try { p = Process.Start(psi) ?? throw new InvalidOperationException($"{program} did not start."); }

@@ -65,6 +65,17 @@ public interface IPluginContext
     void AddCommand(PluginCommand command);
     /// <summary>Adds a panel of the plugin's own settings, shown under the plugin in Settings → Plugins. The factory runs on the UI thread and returns an Avalonia Control.</summary>
     void AddSettingsView(Func<object> createView);
+    /// <summary>
+    /// Adds tools for models (see <see cref="AiToolPack"/>). They are offered only while the MCP plugin is installed and
+    /// on, as its switches allow; without it they are kept and cost nothing.
+    /// </summary>
+    void AddToolPack(AiToolPack pack);
+    /// <summary>Becomes what hands tools to models (the MCP plugin does this). One plugin at a time.</summary>
+    void SetToolHost(IAiToolHost host);
+    /// <summary>Every tool pack switched-on plugins added, for a tool host.</summary>
+    IReadOnlyList<AiToolPack> ToolPacks { get; }
+    /// <summary>Raised when plugins add or take back tool packs.</summary>
+    event Action? ToolPacksChanged;
 
     // ---- avamux ----
 

@@ -8,6 +8,7 @@
     <Project Path="src/Avamux.Plugins.Dock/Avamux.Plugins.Dock.csproj" />
     <Project Path="src/Avamux.Plugins.Ports/Avamux.Plugins.Ports.csproj" />
     <Project Path="src/Avamux.Plugins.Data/Avamux.Plugins.Data.csproj" />
+    <Project Path="src/Avamux.Plugins.Mcp/Avamux.Plugins.Mcp.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/menu-plugin/SampleMenuPlugin.csproj" />

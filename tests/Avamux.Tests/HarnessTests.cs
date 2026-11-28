@@ -18,22 +18,23 @@ public class HarnessTests
     /// </summary>
     public sealed class FakeServer : IAsyncDisposable
     {
-        private readonly HttpListener _listener = new();
+        // A plain socket server (not HttpListener, whose managed version can fail to close when tests run side by side):
+        // one request per connection, answered and closed.
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
         private readonly Task _loop;
         public int Port { get; }
         public string Url => $"http://127.0.0.1:{Port}";
         public List<JsonObject> Requests { get; } = [];
         public int DelayMs { get; set; }
+        /// <summary>Replies to give instead of the echo, in order: text, or a call of a tool with its arguments.</summary>
+        public Queue<(string? Text, string? Tool, string? Args)> Script { get; } = new();
         public int Status { get; set; } = 200;
 
         public FakeServer()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            Port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            _listener.Prefixes.Add(Url + "/");
             _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _loop = Task.Run(LoopAsync);
         }
 
@@ -41,56 +42,72 @@ public class HarnessTests
 
         private async Task LoopAsync()
         {
-            while (_listener.IsListening)
+            while (!_stop.IsCancellationRequested)
             {
-                HttpListenerContext ctx;
-                try { ctx = await _listener.GetContextAsync(); } catch { return; }
-                _ = Task.Run(() => HandleAsync(ctx));
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_stop.Token); } catch { return; }
+                _ = Task.Run(() => HandleAsync(client));
             }
         }
 
-        private async Task HandleAsync(HttpListenerContext ctx)
+        private async Task HandleAsync(TcpClient client)
         {
-            var res = ctx.Response;
+            using var _ = client;
             try
             {
-                var path = ctx.Request.Url!.AbsolutePath;
-                if (path == "/health") { await Json(res, """{"status":"ok"}"""); return; }
-                if (path == "/props") { await Json(res, """{"default_generation_settings":{"n_ctx":8192},"model_alias":"fake"}"""); return; }
-                if (path == "/v1/models") { await Json(res, """{"data":[{"id":"fake-a"},{"id":"fake-b"}]}"""); return; }
-                if (path != "/v1/chat/completions") { res.StatusCode = 404; res.Close(); return; }
-                var body = JsonNode.Parse(await new StreamReader(ctx.Request.InputStream).ReadToEndAsync())!.AsObject();
+                var stream = client.GetStream();
+                var reader = new StreamReader(stream, Encoding.UTF8, false, 1, leaveOpen: true);
+                var first = await reader.ReadLineAsync() ?? "";
+                var path = first.Split(' ') is { Length: > 1 } parts ? parts[1].Split('?')[0] : "/";
+                var length = 0;
+                while (await reader.ReadLineAsync() is { Length: > 0 } header)
+                    if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) length = int.Parse(header[15..].Trim());
+                var buffer = new char[length];
+                var read = 0;
+                while (read < length) { var n = await reader.ReadAsync(buffer, read, length - read); if (n == 0) break; read += n; }
+                var w = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\r\n" };
+                async Task Json(int status, string json)
+                {
+                    var bytes = Encoding.UTF8.GetByteCount(json);
+                    await w.WriteAsync($"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {bytes}\r\nConnection: close\r\n\r\n{json}");
+                }
+                if (path == "/health") { await Json(200, """{"status":"ok"}"""); return; }
+                if (path == "/props") { await Json(200, """{"default_generation_settings":{"n_ctx":8192},"model_alias":"fake"}"""); return; }
+                if (path == "/v1/models") { await Json(200, """{"data":[{"id":"fake-a"},{"id":"fake-b"}]}"""); return; }
+                if (path != "/v1/chat/completions") { await Json(404, "{}"); return; }
+                var body = JsonNode.Parse(new string(buffer, 0, read))!.AsObject();
                 lock (Requests) Requests.Add(body);
-                if (Status != 200) { res.StatusCode = Status; await Json(res, """{"error":{"message":"Loading model"}}"""); return; }
+                if (Status != 200) { await Json(Status, """{"error":{"message":"Loading model"}}"""); return; }
                 var last = ((JsonArray)body["messages"]!).Last()!;
-                var text = last["content"] is JsonArray parts ? parts[0]!["text"]!.ToString() : last["content"]!.ToString();
-                res.ContentType = "text/event-stream";
-                res.SendChunked = true;
-                var w = new StreamWriter(res.OutputStream) { AutoFlush = true };
+                var text = last["content"] is JsonArray parts2 ? parts2[0]!["text"]!.ToString() : last["content"]?.ToString() ?? "";
+                await w.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
                 async Task Send(object chunk) { await w.WriteAsync("data: " + System.Text.Json.JsonSerializer.Serialize(chunk) + "\n\n"); if (DelayMs > 0) await Task.Delay(DelayMs); }
-                await Send(new { choices = new[] { new { delta = new { reasoning_content = "Hmm." } } } });
-                foreach (var piece in new[] { "Echo: ", text })
-                    await Send(new { choices = new[] { new { delta = new { content = piece } } } });
-                await Send(new { choices = new[] { new { delta = new { }, finish_reason = "stop" } } });
+                (string? Text, string? Tool, string? Args) next = (null, null, null);
+                lock (Script) if (Script.Count > 0) next = Script.Dequeue();
+                if (next.Tool is { } tool)
+                {
+                    var id = "call_" + Requests.Count;
+                    await Send(new { choices = new[] { new { delta = new { tool_calls = new[] { new { index = 0, id, type = "function", function = new { name = tool, arguments = "" } } } } } } });
+                    await Send(new { choices = new[] { new { delta = new { tool_calls = new[] { new { index = 0, function = new { arguments = next.Args ?? "{}" } } } } } } });
+                    await Send(new { choices = new[] { new { delta = new { }, finish_reason = "tool_calls" } } });
+                }
+                else
+                {
+                    await Send(new { choices = new[] { new { delta = new { reasoning_content = "Hmm." } } } });
+                    foreach (var piece in next.Text is { } said ? new[] { said } : new[] { "Echo: ", text })
+                        await Send(new { choices = new[] { new { delta = new { content = piece } } } });
+                    await Send(new { choices = new[] { new { delta = new { }, finish_reason = "stop" } } });
+                }
                 await Send(new { choices = Array.Empty<object>(), usage = new { prompt_tokens = 100, completion_tokens = 20 } });
                 await w.WriteAsync("data: [DONE]\n\n");
-                res.Close();
             }
-            catch { try { res.Abort(); } catch { } }
-        }
-
-        private static async Task Json(HttpListenerResponse res, string json)
-        {
-            var bytes = Encoding.UTF8.GetBytes(json);
-            res.ContentType = "application/json";
-            await res.OutputStream.WriteAsync(bytes);
-            res.Close();
+            catch { /* the client went away (a stopped reply) */ }
         }
 
         public async ValueTask DisposeAsync()
         {
+            _stop.Cancel();
             _listener.Stop();
-            _listener.Close();
             try { await _loop; } catch { }
         }
     }

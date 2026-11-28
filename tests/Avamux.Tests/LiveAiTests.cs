@@ -1,3 +1,4 @@
+extern alias mcp;
 using System.Diagnostics;
 using Avamux.Core;
 using Avamux.Core.Ai;
@@ -21,6 +22,10 @@ public sealed class LiveAiFactAttribute : FactAttribute
     public static bool On => Environment.GetEnvironmentVariable("AVAMUX_AI_TESTS") is "1" or "true" or "yes";
     public LiveAiFactAttribute() { if (!On) Skip = Why; Timeout = 600_000; }
 }
+
+/// <summary>The live tests that need the local model server share one, and run one class at a time.</summary>
+[CollectionDefinition("LocalModel")]
+public sealed class LocalModelCollection : ICollectionFixture<LocalModel> { }
 
 /// <summary>A local model server for pi, started for the tests when none is running, and stopped again by whoever started it.</summary>
 public sealed class LocalModel : IAsyncLifetime
@@ -150,7 +155,8 @@ public class LiveClaudeTests
 }
 
 [Trait("Category", "AiLive")]
-public class LivePiTests(LocalModel model) : IClassFixture<LocalModel>
+[Collection("LocalModel")]
+public class LivePiTests(LocalModel model)
 {
     [LiveAiFact]
     public async Task Pi_answers_with_the_local_model()
@@ -177,7 +183,8 @@ public class LivePiTests(LocalModel model) : IClassFixture<LocalModel>
 
 /// <summary>The avamux harness against a real local llama-server (the same AVAMUX_PI_TEST_* server pi's tests use).</summary>
 [Trait("Category", "AiLive")]
-public class LiveHarnessTests(LocalModel model) : IClassFixture<LocalModel>
+[Collection("LocalModel")]
+public class LiveHarnessTests(LocalModel model)
 {
     private string Model => $"url:http://127.0.0.1:{model.Port}|";
 
@@ -205,5 +212,30 @@ public class LiveHarnessTests(LocalModel model) : IClassFixture<LocalModel>
         Assert.Null(answer.Error);
         Assert.Contains("durian", answer.Text, StringComparison.OrdinalIgnoreCase);
         Assert.True(chat.ContextWindow > 0);
+    }
+}
+
+/// <summary>The avamux harness with the MCP tools plugin, against a real local model (AVAMUX_PI_TEST_* as above).</summary>
+[Trait("Category", "AiLive")]
+[Collection("LocalModel")]
+public class LiveHarnessToolTests(LocalModel model)
+{
+    [LiveAiFact]
+    public async Task A_real_model_reads_a_file_with_the_read_tool_and_answers_from_it()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new mcp::Avamux.Plugins.Mcp.McpPlugin());
+        app.Plugins.Start();
+        var folder = Directory.CreateDirectory(Path.Combine(box.Root, "work")).FullName;
+        File.WriteAllText(Path.Combine(folder, "secret.txt"), "The password of the day is periwinkle.\n");
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = $"url:http://127.0.0.1:{model.Port}|", Effort = "off", WorkingDirectory = folder });
+        await chats.SendAsync(chat.Id, "Use the read tool to read secret.txt, then tell me the password of the day in one word.");
+        var reply = ChatService.Thread(chat).Last();
+        Assert.Null(reply.Error);
+        Assert.Contains(reply.Tools, t => t.Name == "read" && t.Output!.Contains("periwinkle"));
+        Assert.Contains("periwinkle", reply.Text, StringComparison.OrdinalIgnoreCase);
     }
 }

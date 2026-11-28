@@ -39,6 +39,8 @@ public sealed class ChatPage : UserControl, IPage
     private Action? _serverSoon;
     private readonly Button _folder;
     private readonly ContextRing _ring = new();
+    /// <summary>The chat's tools (shown while a tool host, the MCP plugin, is on and the provider runs tools avamux hands it).</summary>
+    private readonly Button _tools;
     private readonly TextBlock _limits = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim, IsVisible = false };
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
     private readonly ItemsControl _messages = new();
@@ -120,6 +122,11 @@ public sealed class ChatPage : UserControl, IPage
         };
 
         _folder = Ui.IconButton(Icons.FolderOpen, "The folder the agent works in", () => _ = ChooseFolderAsync(), "");
+        _tools = Ui.IconButton(Icons.Wrench, "Tools this chat may use", () => { }, "Tools");
+        var toolsFlyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        toolsFlyout.Opening += (_, _) => toolsFlyout.Content = ToolsList();
+        _tools.Flyout = toolsFlyout;
+        _tools.IsVisible = false;
         // The change is made after the dropdown has finished its own selection: the header is rebuilt by it.
         _provider.SelectionChanged += (_, _) => { if (!_loadingHeader && _provider.SelectedItem is ComboBoxItem { Tag: string id }) Later(() => ConfigureAsync(provider: id)); };
         _effort.SelectionChanged += (_, _) => { if (!_loadingHeader && _effort.SelectedItem is ComboBoxItem { Tag: string e }) Later(() => ConfigureAsync(effort: e)); };
@@ -137,8 +144,9 @@ public sealed class ChatPage : UserControl, IPage
             {
                 Children =
                 {
-                    Ui.Row(6, _provider, _model, _effort, _folder, _ring, _limits).Dock(Dock.Right),
-                    Ui.Row(4, _title, rename),
+                    Ui.Row(6, _provider, _model, _effort, _tools, _folder, _ring, _limits).Dock(Dock.Right),
+                    // A dock, not a row: the title gets the room the controls leave, and is cut short in it.
+                    new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 8, 0), Children = { rename.Dock(Dock.Right), _title.Dock(Dock.Left) } },
                 },
             },
         };
@@ -236,6 +244,8 @@ public sealed class ChatPage : UserControl, IPage
 
         Chats.Changed += OnChatsChanged;
         Ai.Changed += () => Dispatcher.UIThread.Post(RefreshHeader);
+        // The MCP tools plugin switched on or off: the Tools button comes or goes.
+        App.Services.Plugins.ToolsChanged += () => Dispatcher.UIThread.Post(RefreshHeader);
         App.Services.Speech.Changed += () => Dispatcher.UIThread.Post(() => { foreach (var r in _rows) r.Notify(); });
         if (only is not null) { Open(only); DetachedFromVisualTree += (_, _) => Chats.Changed -= OnChatsChanged; return; }
         RefreshList();
@@ -438,6 +448,7 @@ public sealed class ChatPage : UserControl, IPage
             SetItems(_effort, [("Default effort", "", null), .. (kind?.Capabilities.EffortLevels ?? []).Select(l => (l, l, (string?)null))], effort);
             if (_effort.SelectedItem is null) _effort.SelectedIndex = 0;
             _effort.IsVisible = _only is null && kind?.Capabilities.EffortLevels.Count > 0;
+            _tools.IsVisible = _only is null && kind is HarnessProvider && Ai.ToolHost is not null;
             var model = chat?.Model ?? _pendingModel ?? config?.Model ?? "";
             // Until the provider's models are known, the one in use stands alone in the list.
             if (_model.Items.OfType<ComboBoxItem>().All(i => (string)i.Tag! != model) || _modelsOf != providerId)
@@ -451,6 +462,48 @@ public sealed class ChatPage : UserControl, IPage
             (_serverSoon ??= Ui.Debounced(CheckServer, 300))();
         }
         finally { _loadingHeader = was; }
+    }
+
+    // ---- the tools a chat may use ----
+
+    /// <summary>
+    /// The chat's tool switches: every category, pack and tool with a check box. A change applies to this chat only
+    /// (Settings → Plugins → MCP tools sets them avamux-wide), and is written only where it differs from what the chat
+    /// would get anyway.
+    /// </summary>
+    private Control ToolsList()
+    {
+        var panel = new StackPanel { Spacing = 1, MinWidth = 320 };
+        var providerId = Current?.ProviderId ?? (_provider.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        if (Ai.ToolHost is not { } host) return new TextBlock { Text = "Install the MCP tools plugin (Settings → Plugins) for tools." };
+        if (_chatId is not { } chatId)
+        {
+            panel.Children.Add(new TextBlock { Text = "Send a first message, then choose this chat's tools here. Until then it gets the tools set for avamux and its provider.", TextWrapping = TextWrapping.Wrap, MaxWidth = 340, Foreground = Ui.Dim, FontSize = 12 });
+            return panel;
+        }
+        var scope = new Avamux.Plugins.AiToolScope(providerId, chatId, Current?.Folder ?? Ai.DefaultFolder);
+        panel.Children.Add(new TextBlock { Text = "Tools for this chat", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        foreach (var s in host.Switches(scope))
+        {
+            var label = s.Name + (s.Risk is Avamux.Plugins.AiToolRisk.Destructive ? "  (always asks)" : s.Risk is { } r && r != Avamux.Plugins.AiToolRisk.Read ? "  (asks)" : "");
+            var box = new CheckBox
+            {
+                IsChecked = s.On, Content = new TextBlock { Text = label, FontSize = s.Level == 0 ? 13 : 12, FontWeight = s.Level < 2 ? FontWeight.SemiBold : FontWeight.Normal },
+                Margin = new Thickness(s.Level * 18, s.Level == 0 ? 6 : 0, 0, 0), MinHeight = 24,
+            };
+            if (s.ChatOverride) box.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { (Control)box.Content!, new TextBlock { Text = "this chat", FontSize = 11, Foreground = Ui.Tk("accent"), VerticalAlignment = VerticalAlignment.Center } } };
+            ToolTip.SetTip(box, s.Description);
+            var key = s.Key;
+            box.IsCheckedChanged += (_, _) =>
+            {
+                var want = box.IsChecked == true;
+                host.SetForChat(chatId, key, null);
+                if (host.Switches(scope).FirstOrDefault(x => x.Key == key)?.On != want) host.SetForChat(chatId, key, want);
+                ((Flyout)_tools.Flyout!).Content = ToolsList();
+            };
+            panel.Children.Add(box);
+        }
+        return new ScrollViewer { Content = panel, MaxHeight = 520 };
     }
 
     // ---- the model server a pi chat needs ----

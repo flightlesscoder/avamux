@@ -107,6 +107,8 @@ public sealed class ChatService : IAsyncDisposable
         public required string Key { get; set; }
         /// <summary>A reply it wrote was edited since: the next message starts a session given the conversation as it is now.</summary>
         public bool Stale { get; set; }
+        /// <summary>Its provider is given the conversation by avamux (<see cref="AiCapabilities.History"/>).</summary>
+        public bool TakesHistory { get; init; }
         public AiChatMessage? Writing { get; set; }
         public DateTime? ThinkingSince { get; set; }
         public List<PendingRequest> Requests { get; } = [];
@@ -479,7 +481,8 @@ public sealed class ChatService : IAsyncDisposable
 
     private static AiHistoryMessage ToHistory(AiChatMessage m) =>
         new(m.Role, m.Text, m.Attachments.Select(a => a.ToAi()).ToList(),
-            m.Tools.Select(t => new AiHistoryTool(t.Id, t.Name, t.Input, t.Output, t.IsError)).ToList(), m.Thinking, m.ProviderId, m.Model);
+            m.Tools.Select(t => new AiHistoryTool(t.Id, t.Name, t.Input, t.Output, t.IsError)).ToList(), m.Thinking, m.ProviderId, m.Model,
+            Incomplete: m.Role == "assistant" && m.Error is not null && m.Text.Length == 0 && m.Tools.Count == 0);
 
     /// <summary>The transcript of a branch, for a provider that cannot continue the conversation itself.</summary>
     private static string Transcript(IEnumerable<AiChatMessage> messages)
@@ -538,7 +541,7 @@ public sealed class ChatService : IAsyncDisposable
             {
                 session = _ai.Start(c.ProviderId, c.Model, c.Effort, string.IsNullOrWhiteSpace(c.Folder) ? null : c.Folder, system,
                     resume: resume, fork: forkHere, forkAt: forkHere ? forkToken : null, stateDirectory: FolderOf(c.Id),
-                    history: takesHistory ? before.Select(ToHistory).ToList() : null);
+                    history: takesHistory ? before.Select(ToHistory).ToList() : null, chatId: c.Id);
             }
             catch (Exception ex)
             {
@@ -546,7 +549,7 @@ public sealed class ChatService : IAsyncDisposable
                 Touched(c);
                 return;
             }
-            live = new Live { Session = session, Key = key };
+            live = new Live { Session = session, Key = key, TakesHistory = takesHistory };
             var l = live;
             session.Event += e => OnEvent(c, l, e);
             lock (_gate) _live[c.Id] = live;
@@ -624,7 +627,9 @@ public sealed class ChatService : IAsyncDisposable
                     {
                         tool.Done = true;
                         tool.IsError = f.IsError;
-                        tool.Output = f.Output is { Length: > 20000 } o ? o[..20000] + "\n…" : f.Output;
+                        // A provider given the conversation by avamux sees the output kept here again later: keep as much as it was given.
+                        var keep = live.TakesHistory ? HarnessSession.OutputLimit + 100 : 20000;
+                        tool.Output = f.Output is { } o && o.Length > keep ? o[..keep] + "\n…" : f.Output;
                     }
                     break;
                 case AiUsage u:

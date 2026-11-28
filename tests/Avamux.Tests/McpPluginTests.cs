@@ -1,0 +1,210 @@
+extern alias mcp;
+using System.Text.Json.Nodes;
+using Avamux.Core;
+using Avamux.Core.Ai;
+using Avamux.Plugins;
+using mcp::Avamux.Plugins.Mcp;
+using mcp::Avamux.Plugins.Mcp.Packs;
+
+namespace Avamux.Tests;
+
+/// <summary>The MCP tools plugin: its switches, its pi-like tools, and handing them to the avamux harness.</summary>
+public class McpPluginTests
+{
+    private static AiTool T(string name, AiToolRisk risk = AiToolRisk.Read) => new()
+    {
+        Name = name, Description = name, InputSchema = new JsonObject { ["type"] = "object" }, Risk = risk,
+        Run = _ => Task.FromResult(AiToolResult.Ok(name)),
+    };
+
+    private static List<AiToolPack> Packs() =>
+    [
+        new() { Id = "files", Name = "Files", Category = AiToolCategories.Files, Tools = [T("read"), T("write", AiToolRisk.Write)] },
+        new() { Id = "shell", Name = "Shell", Category = AiToolCategories.Shell, Tools = [T("bash", AiToolRisk.Execute)] },
+        new() { Id = "router", Name = "Router", Category = AiToolCategories.Network, Tools = [T("router_info"), T("read")] },
+    ];
+
+    private static List<string> Names(ToolHost host, string provider = "p", string? chat = null) =>
+        host.ToolsFor(new AiToolScope(provider, chat, "/")).Select(t => t.Tool.Name).ToList();
+
+    [Fact]
+    public void Switches_go_from_the_narrowest_level_and_the_most_specific_key()
+    {
+        using var box = new Sandbox();
+        var host = new ToolHost(box.Root, Packs);
+        // Everything is on to begin with; a second tool of the same name is offered under its pack's name.
+        Assert.Equal(["read", "write", "bash", "router_info", "router_read"], Names(host));
+
+        host.SetGlobal("category:shell", false);
+        host.SetGlobal("pack:router", false);
+        Assert.Equal(["read", "write"], Names(host));
+
+        // A tool switched on wins over its category being off, at the same level.
+        host.SetGlobal("tool:bash", true);
+        Assert.Contains("bash", Names(host));
+
+        // A provider can differ from avamux-wide, and a chat from its provider.
+        host.SetForProvider("p", "category:files", false);
+        Assert.Equal(["bash"], Names(host));
+        Assert.Equal(["read", "write", "bash"], Names(host, provider: "other"));
+        host.SetForChat("c1", "tool:write", true);
+        Assert.Equal(["write", "bash"], Names(host, chat: "c1"));
+        Assert.Equal(["bash"], Names(host, chat: "c2"));
+
+        var switches = host.Switches(new AiToolScope("p", "c1", "/"));
+        Assert.True(switches.Single(s => s.Key == "tool:write").ChatOverride);
+        Assert.False(switches.Single(s => s.Key == "pack:files").On);
+        Assert.Equal(["category:files", "pack:files", "tool:read", "tool:write"], switches.Take(4).Select(s => s.Key));
+
+        // Kept on disk; going back to the default removes the key.
+        var again = new ToolHost(box.Root, Packs);
+        Assert.Equal(["write", "bash"], Names(again, chat: "c1"));
+        again.SetForChat("c1", "tool:write", null);
+        Assert.Empty(again.Snapshot().Chats);
+        Assert.Throws<ArgumentException>(() => again.SetGlobal("pack:nope", false));
+    }
+
+    private static AiToolCall Call(string cwd, string json, CancellationToken ct = default) =>
+        new() { Input = JsonNode.Parse(json)!.AsObject(), WorkingDirectory = cwd, StateDirectory = Path.Combine(cwd, ".state"), Cancel = ct };
+
+    private static AiTool Tool(string name) => FilesPack.Create().Tools.Concat(ShellPack.Create().Tools).Single(t => t.Name == name);
+
+    [Fact]
+    public async Task Read_pages_through_long_files_and_hands_pictures_over_as_pictures()
+    {
+        using var box = new Sandbox();
+        File.WriteAllLines(Path.Combine(box.Root, "long.txt"), Enumerable.Range(1, 2500).Select(i => $"line {i}"));
+        var first = await Tool("read").Run(Call(box.Root, """{"path":"long.txt"}"""));
+        Assert.StartsWith("line 1\n", first.Text);
+        Assert.Contains("[Showing lines 1-2000 of 2500. Use offset=2001 to continue.]", first.Text);
+        var rest = await Tool("read").Run(Call(box.Root, """{"path":"long.txt","offset":2001,"limit":3}"""));
+        Assert.StartsWith("line 2001\nline 2002\nline 2003", rest.Text);
+        Assert.Contains("497 more lines in file. Use offset=2004", rest.Text);
+        Assert.True((await Tool("read").Run(Call(box.Root, """{"path":"nope.txt"}"""))).IsError);
+        Assert.Contains("beyond end of file", (await Tool("read").Run(Call(box.Root, """{"path":"long.txt","offset":9999}"""))).Text);
+
+        File.WriteAllBytes(Path.Combine(box.Root, "dot.png"), [0x89, 0x50, 0x4E, 0x47, 0, 0]);
+        var picture = await Tool("read").Run(Call(box.Root, """{"path":"dot.png"}"""));
+        Assert.Equal("image/png", Assert.Single(picture.Files).MimeType);
+    }
+
+    [Fact]
+    public async Task Write_and_edit_change_files_exactly_and_refuse_what_is_ambiguous()
+    {
+        using var box = new Sandbox();
+        var w = await Tool("write").Run(Call(box.Root, """{"path":"sub/a.txt","content":"one\ntwo\nthree\ntwo\n"}"""));
+        Assert.Equal($"Successfully wrote 18 bytes to {Path.Combine(box.Root, "sub", "a.txt")}", w.Text);
+
+        var ambiguous = await Tool("edit").Run(Call(box.Root, """{"path":"sub/a.txt","edits":[{"oldText":"two","newText":"2"}]}"""));
+        Assert.True(ambiguous.IsError);
+        Assert.Contains("Found 2 occurrences", ambiguous.Text);
+
+        var ok = await Tool("edit").Run(Call(box.Root, """{"path":"sub/a.txt","edits":[{"oldText":"one\ntwo","newText":"1\n2"},{"oldText":"three","newText":"3"}]}"""));
+        Assert.False(ok.IsError, ok.Text);
+        Assert.Equal("1\n2\n3\ntwo\n", File.ReadAllText(Path.Combine(box.Root, "sub", "a.txt")));
+
+        Assert.Contains("Could not find", (await Tool("edit").Run(Call(box.Root, """{"path":"sub/a.txt","edits":[{"oldText":"zzz","newText":"y"}]}"""))).Text);
+        Assert.Contains("overlap", (await Tool("edit").Run(Call(box.Root, """{"path":"sub/a.txt","edits":[{"oldText":"1\n2","newText":"x"},{"oldText":"2\n3","newText":"y"}]}"""))).Text);
+
+        // Windows line endings are kept; the old single-edit form still works.
+        File.WriteAllText(Path.Combine(box.Root, "crlf.txt"), "a\r\nb\r\n");
+        await Tool("edit").Run(Call(box.Root, """{"path":"crlf.txt","oldText":"a\nb","newText":"A\nB"}"""));
+        Assert.Equal("A\r\nB\r\n", File.ReadAllText(Path.Combine(box.Root, "crlf.txt")));
+    }
+
+    [Fact]
+    public async Task Ls_find_and_grep_list_and_search_as_pi_does()
+    {
+        using var sandbox = new Sandbox();
+        var box = new { Root = Directory.CreateDirectory(Path.Combine(sandbox.Root, "work")).FullName };
+        Directory.CreateDirectory(Path.Combine(box.Root, "src", "deep"));
+        File.WriteAllText(Path.Combine(box.Root, ".hidden"), "");
+        File.WriteAllText(Path.Combine(box.Root, "src", "a.cs"), "class A { }\n// TODO: one\n");
+        File.WriteAllText(Path.Combine(box.Root, "src", "deep", "b.cs"), "class B { } // todo two\n");
+        File.WriteAllText(Path.Combine(box.Root, "src", "deep", "c.txt"), "TODO three\n");
+        File.WriteAllText(Path.Combine(box.Root, ".gitignore"), "ignored/\n");
+        Directory.CreateDirectory(Path.Combine(box.Root, "ignored"));
+        File.WriteAllText(Path.Combine(box.Root, "ignored", "x.cs"), "TODO hidden\n");
+        await Proc("git", "init", "-q", box.Root);
+
+        Assert.Equal(".git/\n.gitignore\n.hidden\nignored/\nsrc/", (await Tool("ls").Run(Call(box.Root, "{}"))).Text);
+        Assert.Equal("src/a.cs\nsrc/deep/b.cs", (await Tool("find").Run(Call(box.Root, """{"pattern":"*.cs"}"""))).Text);
+        Assert.Equal("No files found matching pattern", (await Tool("find").Run(Call(box.Root, """{"pattern":"*.rs"}"""))).Text);
+
+        var grep = await Tool("grep").Run(Call(box.Root, """{"pattern":"todo","ignoreCase":true,"glob":"*.cs"}"""));
+        Assert.Equal(["src/a.cs:2:// TODO: one", "src/deep/b.cs:1:class B { } // todo two"], grep.Text.Split('\n').Order());
+        var limited = await Tool("grep").Run(Call(box.Root, """{"pattern":"TODO","limit":1}"""));
+        Assert.Contains("[Showing the first 1 matches.", limited.Text);
+        Assert.Equal("No matches found", (await Tool("grep").Run(Call(box.Root, """{"pattern":"nowhere"}"""))).Text);
+    }
+
+    private static async Task Proc(string program, params string[] args)
+    {
+        using var p = System.Diagnostics.Process.Start(program, args)!;
+        await p.WaitForExitAsync();
+    }
+
+    [Fact]
+    public async Task Bash_runs_in_the_chat_folder_keeps_the_end_of_long_output_and_reports_failures()
+    {
+        using var box = new Sandbox();
+        var ok = await Tool("bash").Run(Call(box.Root, """{"command":"pwd; echo oops >&2"}"""));
+        Assert.Equal($"{box.Root}\noops", ok.Text);
+
+        var failed = await Tool("bash").Run(Call(box.Root, """{"command":"echo half; exit 3"}"""));
+        Assert.True(failed.IsError);
+        Assert.Equal("half\n\nCommand exited with code 3", failed.Text);
+
+        var big = await Tool("bash").Run(Call(box.Root, """{"command":"seq 1 5000"}"""));
+        Assert.StartsWith("3001\n", big.Text);
+        var saved = big.Text[(big.Text.IndexOf("Full output: ") + 13)..].TrimEnd(']');
+        Assert.Contains("[Showing the last 2000 of 5000 lines.", big.Text);
+        Assert.Equal(5000, File.ReadLines(saved).Count());
+
+        var slow = await Tool("bash").Run(Call(box.Root, """{"command":"echo started; sleep 30","timeout":1}"""));
+        Assert.True(slow.IsError);
+        Assert.Equal("started\n\nCommand timed out after 1 seconds", slow.Text);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Tool("bash").Run(Call(box.Root, """{"command":"sleep 30"}""", cts.Token)));
+    }
+
+    [Fact]
+    public async Task Once_installed_and_on_the_plugin_hands_its_tools_to_the_harness_and_without_it_there_are_none()
+    {
+        await using var server = new HarnessTests.FakeServer();
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Ai.Put(new AiProviderConfig { Id = "h", Kind = HarnessProvider.KindId, Name = "Harness", Model = $"url:{server.Url}|m" });
+        Assert.Null(app.Ai.ToolHost); // not installed: no tools
+
+        app.Plugins.AddBuiltIn(() => new McpPlugin());
+        app.Plugins.Start();
+        Assert.NotNull(app.Ai.ToolHost);
+        File.WriteAllText(Path.Combine(box.Root, "notes.txt"), "the answer is 42\n");
+        var chat = app.Ai.Chats.Create(new AiChatRequest { ProviderId = "h", WorkingDirectory = box.Root });
+        server.Script.Enqueue((null, "read", """{"path":"notes.txt"}"""));
+        server.Script.Enqueue(("It is 42.", null, null));
+        await app.Ai.Chats.SendAsync(chat.Id, "what is the answer?").WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("the answer is 42", ChatService.Thread(chat)[1].Tools.Single().Output);
+        var offered = ((JsonArray)server.Requests[0]["tools"]!).Select(t => t!["function"]!["name"]!.ToString()).ToList();
+        Assert.Equal(["read", "write", "edit", "ls", "find", "grep", "bash"], offered);
+
+        // Switched off for this chat: the next turn offers no shell.
+        app.Ai.ToolHost!.SetForChat(chat.Id, "category:shell", false);
+        await app.Ai.Chats.SendAsync(chat.Id, "thanks");
+        Assert.DoesNotContain("bash", ((JsonArray)server.Requests[^1]["tools"]!).Select(t => t!["function"]!["name"]!.ToString()));
+
+        app.Plugins.SetEnabled("mcp", false);
+        Assert.Null(app.Ai.ToolHost);
+    }
+
+    [Fact]
+    public void Avamux_ships_the_plugin_ready_to_install_not_installed()
+    {
+        var available = Path.Combine(AppRun.RepoRoot, "src", "Avamux", "bin", "Debug", "net10.0", "plugins-available", "mcp");
+        Assert.True(File.Exists(Path.Combine(available, "plugin.json")), "Build avamux first.");
+        Assert.True(File.Exists(Path.Combine(available, "Avamux.Plugins.Mcp.dll")));
+        Assert.DoesNotContain("Avamux.Plugins.Mcp", File.ReadAllText(Path.Combine(AppRun.RepoRoot, "src", "Avamux", "App.axaml.cs")));
+    }
+}
