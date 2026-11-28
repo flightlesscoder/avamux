@@ -257,4 +257,28 @@ public class LiveHarnessToolTests(LocalModel model)
         Assert.Contains(reply.Tools, t => t.Name == "read" && t.Output!.Contains("periwinkle"));
         Assert.Contains("periwinkle", reply.Text, StringComparison.OrdinalIgnoreCase);
     }
+
+    [LiveAiFact]
+    public async Task A_real_model_asks_the_user_with_ask_user_and_reads_the_wiki_with_wiki_read()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new mcp::Avamux.Plugins.Mcp.McpPlugin());
+        app.Plugins.Start();
+        File.WriteAllText(Path.Combine(box.Paths.WikiDir, "Pets.md"), "# Pets\n\nThe cat is called Biscuit. The dog is called Pepper.\n");
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = $"url:http://127.0.0.1:{model.Port}|", Effort = "off", WorkingDirectory = box.Root });
+        var sending = chats.SendAsync(chat.Id, "Use the ask_user tool to ask me whether I mean the cat or the dog (offer both as options). Then use wiki_read to read the wiki page Pets, and tell me that pet's name in one word.");
+        var until = DateTime.UtcNow.AddMinutes(4);
+        while (chats.Requests(chat.Id).Count == 0 && !sending.IsCompleted && DateTime.UtcNow < until) await Task.Delay(100);
+        var question = Assert.IsType<AiQuestionRequest>(Assert.Single(chats.Requests(chat.Id)).Request);
+        await chats.AnswerAsync(chat.Id, question.Id, new AiAnswer { Answers = new() { [question.Questions[0].Question] = "the dog" } });
+        await sending;
+        var reply = ChatService.Thread(chat).Last();
+        Assert.Null(reply.Error);
+        Assert.Contains(reply.Tools, t => t.Name == "ask_user" && t.Output == "The user answered: the dog");
+        Assert.Contains(reply.Tools, t => t.Name == "wiki_read" && t.Output!.Contains("Pepper"));
+        Assert.Contains("Pepper", reply.Text, StringComparison.OrdinalIgnoreCase);
+    }
 }

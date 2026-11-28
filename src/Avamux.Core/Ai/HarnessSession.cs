@@ -307,6 +307,7 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
             {
                 Input = input, WorkingDirectory = _options.WorkingDirectory, ChatId = _options.ChatId, StateDirectory = _options.StateDirectory,
                 Cancel = ct, Progress = line => Emit(new AiStatus($"{call.Name}: {line}")),
+                AskUser = _options.ChatId is null ? null : (questions, cancel) => AskUserAsync(questions, cancel, ct),
             });
             return Done(result.Text, result.IsError, result.Files);
         }
@@ -340,6 +341,24 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
                 catch (Exception ex) { Log.Warn("ai", $"Could not keep {call.Name} allowed for the chat: {ex.Message}"); }
         }
         return null;
+    }
+
+    /// <summary>Questions from a tool (ask_user), as question cards in the chat; the answers once the user gives them.</summary>
+    private async Task<IReadOnlyDictionary<string, string>> AskUserAsync(IReadOnlyList<AiQuestion> questions, CancellationToken cancel, CancellationToken turn)
+    {
+        if (questions.Count == 0) return new Dictionary<string, string>();
+        var id = "ask-" + Guid.NewGuid().ToString("N")[..8];
+        var answer = new TaskCompletionSource<AiAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_asks) _asks[id] = (answer, "question");
+        Emit(new AiQuestionRequest(id, questions));
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(cancel, turn);
+        try { return (await answer.Task.WaitAsync(both.Token)).Answers; }
+        finally
+        {
+            bool open;
+            lock (_asks) open = _asks.Remove(id);
+            if (open && !answer.Task.IsCompleted) Emit(new AiRequestClosed(id));
+        }
     }
 
     private void CloseAsks()

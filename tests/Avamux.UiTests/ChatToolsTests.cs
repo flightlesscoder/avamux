@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Avamux.Core.Ai;
 using Avamux.Plugins;
@@ -69,8 +70,8 @@ public class ChatToolsTests
         var host = h.Services.Ai.ToolHost!;
         Assert.Equal("read-only", host.ChatProfile(chat.Id));
         var on = host.ToolsFor(new AiToolScope("h", chat.Id, chat.Folder)).ToList();
-        Assert.Equal(["read", "write", "ls", "find", "grep"], on.Select(t => t.Tool.Name));
-        Assert.Equal(["write"], on.Where(t => t.Ask).Select(t => t.Tool.Name));
+        Assert.Equal(["read", "write", "ls", "find", "grep", "fetch", "web_search", "wiki_search", "wiki_read", "wiki_list", "ask_user"], on.Select(t => t.Tool.Name));
+        Assert.Equal(["write", "fetch", "web_search"], on.Where(t => t.Ask).Select(t => t.Tool.Name));
     }
 }
 
@@ -96,6 +97,14 @@ public class McpSettingsTests
         choose.SelectedItem = choose.Items.OfType<ComboBoxItem>().First(i => i.Content as string == "Read only");
         h.Settle(minMs: 50);
         Assert.Equal("read-only", host.Snapshot().DefaultProfile);
+
+        // The web search server is kept as the tools' option.
+        var searxng = view.GetVisualDescendants().OfType<TextBox>().Single(t => t.PlaceholderText?.Contains("DuckDuckGo") == true);
+        searxng.Text = "http://localhost:8888";
+        var save = view.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Save" || (b.Content as TextBlock)?.Text == "Save");
+        save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        h.Settle(minMs: 50);
+        Assert.Equal("http://localhost:8888", ((mcp::Avamux.Plugins.Mcp.ToolHost)host).Option("searxngUrl"));
 
         if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } dir)
             h.Window.CaptureRenderedFrame()?.Save(Path.Combine(dir, "mcp-settings.png"));

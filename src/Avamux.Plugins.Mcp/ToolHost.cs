@@ -58,6 +58,29 @@ public sealed class ToolHost : IAiToolHost
         public Dictionary<string, string> ProviderProfiles { get; set; } = [];
         /// <summary>Profile per chat id. "" means none, even when the provider or avamux has one.</summary>
         public Dictionary<string, string> ChatProfiles { get; set; } = [];
+        /// <summary>What the tools themselves are set up with (<see cref="KnownOptions"/>): a search server's address …</summary>
+        public Dictionary<string, string> Options { get; set; } = [];
+    }
+
+    /// <summary>The options the tools read, and what each is for.</summary>
+    public static readonly IReadOnlyDictionary<string, string> KnownOptions = new Dictionary<string, string>
+    {
+        [Packs.WebPack.SearxngOption] = "A SearXNG server for web_search (http://host:8888), with JSON output on. Empty: DuckDuckGo.",
+    };
+
+    public string? Option(string key) { lock (_gate) return _settings.Options.GetValueOrDefault(key) is { Length: > 0 } v ? v : null; }
+
+    /// <summary>Sets one of <see cref="KnownOptions"/>; null or empty removes it.</summary>
+    public void SetOption(string key, string? value)
+    {
+        var known = KnownOptions.Keys.FirstOrDefault(k => k.Equals(key, StringComparison.OrdinalIgnoreCase))
+            ?? throw new ArgumentException($"There is no option '{key}'. There are: {string.Join(", ", KnownOptions.Keys)}.");
+        lock (_gate)
+        {
+            if (string.IsNullOrWhiteSpace(value)) _settings.Options.Remove(known); else _settings.Options[known] = value.Trim();
+            Save();
+        }
+        RaiseChanged();
     }
 
     public sealed class ProfileData
@@ -75,9 +98,9 @@ public sealed class ToolHost : IAiToolHost
     /// <summary>The profiles a fresh setup starts with (they can be changed or removed).</summary>
     public static readonly IReadOnlyList<AiToolProfile> Starters =
     [
-        new("read-only", "Read only", "Look, don't touch: read, list and search files, fetch and search the web.",
-            Defaults("tool:read", "tool:ls", "tool:find", "tool:grep", "category:web")),
-        new("coding", "Coding", "Files and a shell, as pi has them.", Defaults("category:files", "category:shell")),
+        new("read-only", "Read only", "Look, don't touch: read, list and search files and the wiki, fetch and search the web, ask you.",
+            Defaults("tool:read", "tool:ls", "tool:find", "tool:grep", "category:web", "tool:wiki_search", "tool:wiki_read", "tool:wiki_list", "tool:ask_user")),
+        new("coding", "Coding", "Files and a shell, as pi has them, and questions to you.", Defaults("category:files", "category:shell", "tool:ask_user")),
         new("no-tools", "No tools", "A plain conversation.", Defaults()),
     ];
 

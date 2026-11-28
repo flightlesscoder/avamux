@@ -264,7 +264,9 @@ public class McpPluginTests
         await app.Ai.Chats.SendAsync(chat.Id, "what is the answer?").WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal("the answer is 42", ChatService.Thread(chat)[1].Tools.Single().Output);
         var offered = ((JsonArray)server.Requests[0]["tools"]!).Select(t => t!["function"]!["name"]!.ToString()).ToList();
-        Assert.Equal(["read", "write", "edit", "ls", "find", "grep", "bash"], offered);
+        Assert.Equal(["read", "write", "edit", "ls", "find", "grep", "bash"], offered.Take(7));
+        Assert.Contains("fetch", offered);
+        Assert.Contains("ask_user", offered);
 
         // Switched off for this chat: the next turn offers no shell.
         app.Ai.ToolHost!.SetForChat(chat.Id, "category:shell", AiToolMode.Off);

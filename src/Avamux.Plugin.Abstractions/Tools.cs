@@ -62,6 +62,12 @@ public sealed class AiToolCall
     public CancellationToken Cancel { get; init; }
     /// <summary>A line about how it is going ("step 3/20"), shown while it runs.</summary>
     public Action<string> Progress { get; init; } = _ => { };
+    /// <summary>
+    /// Asks the user questions in the chat and waits for the answers: each question's text, and what the user chose or
+    /// wrote (several choices joined with ", "). Null where nobody can be asked (a run with no chat). Stopping the turn
+    /// cancels it.
+    /// </summary>
+    public Func<IReadOnlyList<AiQuestion>, CancellationToken, Task<IReadOnlyDictionary<string, string>>>? AskUser { get; init; }
 }
 
 /// <summary>What a tool gave back: text for the model, and files (pictures are shown to the model as pictures).</summary>

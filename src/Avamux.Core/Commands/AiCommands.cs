@@ -145,10 +145,22 @@ public sealed partial class CommandRegistry
                 AiQuestionRequest q => new JsonObject { ["id"] = q.Id, ["kind"] = "question", ["summary"] = string.Join(" / ", q.Questions.Select(x => x.Question)) },
                 _ => new JsonObject { ["id"] = r.Id },
             })).ToArray()));
-        Add("ai chat answer", "Answer a permission request: allow, allow-chat (for the rest of the chat) or deny.",
-            [P("chat", "Chat id or title.", true), P("request", "The request's id (see `ai chat requests`).", true), P("decision", "allow, allow-chat or deny.", true), O("reason", "Why it was denied (the model is told).")], async a =>
+        Add("ai chat answer", "Answer what a conversation waits for: a permission request (allow, allow-chat for the rest of the chat, or deny) or a question (its answer).",
+            [P("chat", "Chat id or title.", true), P("request", "The request's id (see `ai chat requests`).", true),
+             Rest("decision", "A permission request: allow, allow-chat or deny. A question: the answer (for several questions, use --answer for each)."),
+             O("reason", "Why it was denied (the model is told)."), new CommandParam("answer", "A question's answer, once for each question in order.", Multi: true)], async a =>
         {
             var chat = s.Ai.Chats.Get(a.Require("chat"));
+            var id = a.Require("request");
+            if (s.Ai.Chats.Requests(chat.Id).FirstOrDefault(r => r.Id == id)?.Request is AiQuestionRequest q)
+            {
+                var given = a.List("answer");
+                if (given.Count == 0) given = [a.Require("decision")];
+                if (given.Count != q.Questions.Count) throw new ArgumentException($"It asks {q.Questions.Count} questions; give an --answer for each.");
+                var answers = q.Questions.Select((x, i) => (x.Question, given[i])).ToDictionary(x => x.Question, x => x.Item2);
+                await s.Ai.Chats.AnswerAsync(chat.Id, id, new AiAnswer { Answers = answers });
+                return "answered";
+            }
             var decision = a.Require("decision").ToLowerInvariant() switch
             {
                 "allow" or "yes" => AiDecision.Allow,
@@ -156,7 +168,7 @@ public sealed partial class CommandRegistry
                 "deny" or "no" => AiDecision.Deny,
                 var d => throw new ArgumentException($"'{d}' is not allow, allow-chat or deny."),
             };
-            await s.Ai.Chats.AnswerAsync(chat.Id, a.Require("request"), new AiAnswer { Decision = decision, Reason = a.Str("reason") });
+            await s.Ai.Chats.AnswerAsync(chat.Id, id, new AiAnswer { Decision = decision, Reason = a.Str("reason") });
             return "answered";
         });
         Add("ai chat stop", "Stop the reply being written.", [P("chat", "Chat id or title.", true)], async a => { await s.Ai.Chats.StopAsync(s.Ai.Chats.Get(a.Require("chat")).Id); return "stopped"; });

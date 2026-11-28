@@ -402,7 +402,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// <summary>A short description of a tool call: its name and the argument that says what it does.</summary>
     public static string ToolSummary(string tool, JsonObject input)
     {
-        foreach (var key in new[] { "file_path", "path", "command", "pattern", "url", "query", "description", "prompt", "notebook_path", "skill" })
+        foreach (var key in new[] { "file_path", "path", "command", "pattern", "url", "query", "description", "prompt", "notebook_path", "skill", "profile", "workload", "target", "text", "question", "title" })
             if (input[key] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0)
             {
                 s = s.Replace('\n', ' ');

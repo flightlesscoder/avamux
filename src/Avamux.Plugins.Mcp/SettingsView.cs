@@ -20,6 +20,7 @@ internal sealed class SettingsView : UserControl
     private readonly StackPanel _profiles = new() { Spacing = 4 };
     private readonly StackPanel _list = new() { Spacing = 2 };
     private readonly ComboBox _default = new() { MinWidth = 240 };
+    private readonly TextBox _searxng = new() { PlaceholderText = "http://localhost:8888 (empty: DuckDuckGo)", MinWidth = 360 };
     private bool _filling;
 
     public SettingsView(ToolHost host, IPluginContext context)
@@ -41,6 +42,9 @@ internal sealed class SettingsView : UserControl
                 _look.Text("A profile is a named set of tools (\"Read only\", \"Networking\"), each on, ask or off. While one is in force for a chat it says exactly which tools the chat gets and how; the chat's Tools list can still change single tools. A chat picks one in its Tools list; a provider with `avamux mcp use <profile> --provider <id>`.", 12.5, "dim"),
                 _look.Row(_look.Text("New chats use", 12.5, wrap: false), _default, _look.Button("New profile…", () => Edit(null))),
                 _profiles,
+                _look.Text("Web search", 14, bold: true),
+                _look.Text("web_search asks DuckDuckGo unless a SearXNG server of yours is named here (with JSON output on in its settings.yml).", 12.5, "dim"),
+                _look.Row(_searxng, _look.Button("Save", () => _host.SetOption(Packs.WebPack.SearxngOption, _searxng.Text))),
                 _look.Text("Without a profile", 14, bold: true),
                 _look.Text("How avamux offers its tools when no profile is in force. On: the model uses it freely. Ask: you are asked before each use (Allow, Allow for this chat, Deny). Off: not offered. Until you choose, reads are on and everything else asks. Setting a category or pack sets all of its tools.", 12.5, "dim"),
                 _list,
@@ -73,6 +77,7 @@ internal sealed class SettingsView : UserControl
         _filling = true;
         try
         {
+            if (!_searxng.IsFocused) _searxng.Text = _host.Option(Packs.WebPack.SearxngOption) ?? "";
             var profiles = _host.Profiles;
             var current = _host.Snapshot().DefaultProfile ?? "";
             _default.Items.Clear();
@@ -142,8 +147,8 @@ internal sealed class SettingsView : UserControl
     /// <summary>A window to name a profile and set what it offers and how. Setting a category or pack sets all of it (tools added to it later too).</summary>
     private void Edit(AiToolProfile? profile)
     {
-        var name = new TextBox { Text = profile?.Name ?? "", Watermark = "Networking and network troubleshooting", MinWidth = 360 };
-        var description = new TextBox { Text = profile?.Description ?? "", Watermark = "What it is for (optional)", MinWidth = 360 };
+        var name = new TextBox { Text = profile?.Name ?? "", PlaceholderText = "Networking and network troubleshooting", MinWidth = 360 };
+        var description = new TextBox { Text = profile?.Description ?? "", PlaceholderText = "What it is for (optional)", MinWidth = 360 };
         var tools = new Dictionary<string, AiToolMode?>(profile?.Tools ?? new Dictionary<string, AiToolMode?>());
         var tree = new StackPanel { Spacing = 2 };
         void Draw()

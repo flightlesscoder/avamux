@@ -64,7 +64,8 @@ Because avamux holds the conversation, it gives the model all of it on every tur
 - The context ring uses the profile's context size, or what llama-server reports.
 
 **Tools** come from the [MCP tools](mcp.md) plugin, which is ready to install but not installed with avamux. Once it
-is installed, avamux chats get files and a shell, as pi has them, and the tools other plugins add. They also get
+is installed, avamux chats get files and a shell, as pi has them, the web, AI workloads, avamux's terminals, wiki and
+browser, a way to ask you questions (as cards, like Claude Code's), and the tools other plugins add. They also get
 instructions from `AGENTS.md` and `CLAUDE.md`, and skills. The **Tools** button in the chat's header chooses which tools
 the chat may use, and how: each is on (used freely), ask (you are asked each time) or off. Until you choose, reads
 are on and everything else asks. Without the plugin, an avamux chat is
@@ -220,6 +221,7 @@ avamux ai chat list && avamux ai chat send <chat> "And why?"
 avamux ai chat show <chat> && avamux ai chat stop <chat>
 avamux ai chat requests <chat>                # what it waits for: permission requests, questions
 avamux ai chat answer <chat> <request> allow  # or allow-chat, or deny --reason "…"
+avamux ai chat answer <chat> <request> "the dog"   # a question: its answer (several: --answer … for each)
 ```
 
 `ai run` and `ai chat new` take `--provider`, `--model`, `--effort` and `--folder`.

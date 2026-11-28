@@ -1,7 +1,8 @@
 # MCP tools
 
 MCP tools gives models tools in AI Chat's [avamux](ai-chat.md#avamux) harness: files and a shell, as
-[pi](https://github.com/badlogic/pi-mono) has them, and any tools other plugins add. It decides which tools each chat
+[pi](https://github.com/badlogic/pi-mono) has them, the web, AI workloads, avamux's own terminals, wiki and browser, a
+way to ask you questions, and any tools other plugins add. It decides which tools each chat
 gets, and how: each category, pack and tool is on (used freely), ask (you are asked each time) or off.
 
 It is **not installed with avamux**. It comes ready to install: **Settings → Plugins → Ready to install**, or
@@ -15,13 +16,20 @@ plain conversations.
 
 ## The tools
 
-| Pack | Tools | |
-|---|---|---|
-| Files | `read`, `write`, `edit`, `ls`, `find`, `grep` | `read` pages through long files (2000 lines or 50 KB at a time) and hands pictures to the model as pictures. `edit` makes exact replacements, several in one call; each must match one place in the file. `find` and `grep` use ripgrep and respect `.gitignore`. |
-| Shell | `bash` | Runs in the chat's folder, with errors and output together. It keeps the last 2000 lines or 50 KB, and saves the whole output to a file when it cuts any. `timeout` is in seconds. |
+| Category | Pack | Tools | |
+|---|---|---|---|
+| Files | Files | `read`, `write`, `edit`, `ls`, `find`, `grep` | `read` pages through long files (2000 lines or 50 KB at a time) and hands pictures to the model as pictures. `edit` makes exact replacements, several in one call; each must match one place in the file. `find` and `grep` use ripgrep and respect `.gitignore`. |
+| Shell | Shell | `bash` | Runs in the chat's folder, with errors and output together. It keeps the last 2000 lines or 50 KB, and saves the whole output to a file when it cuts any. `timeout` is in seconds. |
+| Web | Web | `fetch`, `web_search` | `fetch` gives a page's main part as markdown (no scripts, menus or footers; links made absolute), text and JSON as they are, and pictures as pictures. Long pages come in parts, like `read` (`offset`). `web_search` asks DuckDuckGo, or your SearXNG server when one is [set](#options). |
+| Workloads | Workloads | `workloads`, `workload_info`, `workload_logs`, `model_profiles`, `model_files`, `gpu_memory`, `workload_check`, `workload_start`, `workload_stop` | What runs on the [AI Workloads](ai-workloads.md) page, its logs, the profiles and model files, GPU memory; and starting (a swap) or stopping a server. `workload_check` says what a start would stop, without changing anything. |
+| avamux | Terminals | `terminal_list`, `terminal_read`, `terminal_send`, `terminal_new` | avamux's terminal tabs: read what one shows, type into it (`enter` runs it), open a new one in the chat's folder, with a command if given. You stay where you are. |
+| avamux | Wiki | `wiki_search`, `wiki_read`, `wiki_list`, `wiki_write` | The [wiki](wiki.md). `wiki_write` replaces a page, or adds to its end with `append`. |
+| avamux | Browser | `browser_open`, `browser_goto`, `browser_list`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_type`, `browser_press`, `browser_get`, `browser_screenshot` | avamux's [browser panes](browser-panes.md). `browser_snapshot` lists what can be clicked or typed into, with refs (`e5`) to act on; acting returns a fresh one. The tools act on the pane the chat opened last unless they name one. `browser_screenshot` hands the model a picture. |
+| Conversation | Conversation | `ask_user`, `notify` | `ask_user` puts a question card in the chat (options as buttons, and room for your own answer) and waits for you. `notify` shows a notification. |
 
-They take the same inputs and keep the same limits as pi's tools, with the same descriptions, so prompts and models
-that do well with pi do well here.
+They take the same inputs and keep the same limits as pi's tools where pi has them, with the same descriptions, so
+prompts and models that do well with pi do well here. The avamux and workloads tools each run the
+[command](cli.md) of the same name, so they do what the command line does, with the same checks.
 
 Other plugins add packs of their own (see [For plugins](#for-plugins)).
 
@@ -35,7 +43,9 @@ Every category, pack and tool is **on**, **ask** or **off**, and you decide whic
 | Ask | Each use waits in the chat for **Allow**, **Allow for this chat**, or **Deny** (with a reason the model is told). Allow for this chat sets the tool to on for that chat, where its Tools list shows it. |
 | Off | It is not offered at all. |
 
-Until you choose, reads (`read`, `ls`, `find`, `grep`) are on and everything else asks. Destructive tools (a reboot,
+Until you choose, reads (`read`, `ls`, `find`, `grep`, the wiki and workload lists, browser snapshots, `ask_user`) are
+on and everything else asks: writes, the shell, typing into terminals and pages, the web, and starting or stopping
+servers. Destructive tools (a reboot,
 deleting a rule) are marked "cannot be undone", whatever you set them to. A provider with full access
 (`avamux ai provider set avamux --full-access true`) uses everything that would ask without asking.
 
@@ -89,8 +99,8 @@ Which profile is in force, from the narrowest level:
 2. **The provider's**: `avamux mcp use <profile> --provider <id>`.
 3. **avamux's default** for new chats: Settings → Plugins → MCP tools ("New chats use"), or `avamux mcp use <profile>`.
 
-New setups start with three profiles, which can be changed or removed: **Read only** (read, ls, find, grep, and the
-web), **Coding** (files and the shell) and **No tools**.
+New setups start with three profiles, which can be changed or removed: **Read only** (read, ls, find, grep, the web,
+reading the wiki, and `ask_user`), **Coding** (files, the shell and `ask_user`) and **No tools**.
 
 To make one:
 - **Settings → Plugins → MCP tools → New profile…**: a name, a line about it, and Off / Ask / On for each category,
@@ -106,6 +116,20 @@ avamux mcp profile add "Networking and network troubleshooting" \
 avamux mcp use "Read only" --chat 20261127-211538-2dc236   # none: no profile; default: follow the provider, then avamux
 avamux mcp use coding --provider avamux
 avamux mcp profile remove "No tools"
+```
+
+## Options
+
+What the tools themselves are set up with: Settings → Plugins → MCP tools, or the command line.
+
+| Option | What it is |
+|---|---|
+| `searxngUrl` | A [SearXNG](https://docs.searxng.org) server for `web_search` (`http://localhost:8888`), with JSON output on (`search.formats` in its `settings.yml`). Without one, `web_search` asks DuckDuckGo. |
+
+```sh
+avamux mcp option                                   # every option and its value
+avamux mcp option searxngUrl http://localhost:8888
+avamux mcp option searxngUrl ""                     # back to DuckDuckGo
 ```
 
 ## Instructions and skills
@@ -144,7 +168,8 @@ context.AddToolPack(new AiToolPack
 });
 ```
 
-- A tool gets its input as JSON, the chat's working folder, a folder for files it makes, a cancellation token, and a
-  way to report progress.
+- A tool gets its input as JSON, the chat's working folder, a folder for files it makes, a cancellation token, a
+  way to report progress, and `AskUser`, which puts questions in the chat and waits for the answers (null where there
+  is no chat).
 - It returns text, and optionally files. Pictures among the files are shown to the model.
 - When two packs have a tool of the same name, the later one is offered, and switched, as `<pack>_<name>`.

@@ -15,7 +15,7 @@ public sealed class McpPlugin : IAvamuxPlugin
 
     public string Id => "mcp";
     public string Name => "MCP tools";
-    public string Description => "Tools for models in AI Chat's avamux harness: files and a shell (as pi has them) and the tools other plugins add, with switches by category, pack and tool.";
+    public string Description => "Tools for models in AI Chat's avamux harness: files and a shell (as pi has them), the web, AI workloads, avamux's terminals, wiki and browser, questions to you, and the tools other plugins add; each on, ask or off.";
 
     internal ToolHost? Host => _host;
 
@@ -26,6 +26,12 @@ public sealed class McpPlugin : IAvamuxPlugin
         context.ToolPacksChanged += _host.RaiseChanged;
         context.AddToolPack(FilesPack.Create());
         context.AddToolPack(ShellPack.Create());
+        context.AddToolPack(WebPack.Create(_host.Option));
+        context.AddToolPack(WorkloadsPack.Create(context));
+        context.AddToolPack(AvamuxPacks.Terminals(context));
+        context.AddToolPack(AvamuxPacks.Wiki(context));
+        context.AddToolPack(AvamuxPacks.Browser(context));
+        context.AddToolPack(ConversationPack.Create(context));
         context.SetToolHost(_host);
         context.AddSettingsView(() => new SettingsView(_host, context));
         AddCommands(context, _host);
@@ -149,6 +155,20 @@ public sealed class McpPlugin : IAvamuxPlugin
                 else if (a.Str("provider") is { Length: > 0 } p) host.SetProviderProfile(p, string.IsNullOrEmpty(id) ? null : id);
                 else host.SetDefaultProfile(string.IsNullOrEmpty(id) ? null : id);
                 return Task.FromResult<JsonNode?>($"{(a.Str("chat") is { Length: > 0 } ch ? "chat " + ch : a.Str("provider") is { Length: > 0 } pr ? "provider " + pr : "avamux")}: {(id is null ? "follows the next level" : id.Length == 0 ? "no profile" : host.Profile(id)!.Name)}");
+            },
+        });
+        context.AddCommand(new PluginCommand
+        {
+            Name = "mcp option",
+            Help = "Shows the tools' options, or sets one (an empty value removes it): searxngUrl, a SearXNG server for web_search.",
+            Params = [PluginCommandParam.Arg("key", "The option (see `avamux mcp option`)."), PluginCommandParam.RestOf("value", "Its value; leave out to show it, \"\" to remove it.")],
+            Run = a =>
+            {
+                if (a.Str("key") is not { Length: > 0 } key)
+                    return Task.FromResult<JsonNode?>(new JsonArray(ToolHost.KnownOptions.Select(o => (JsonNode)new JsonObject { ["key"] = o.Key, ["value"] = host.Option(o.Key), ["about"] = o.Value }).ToArray()));
+                if (!a.Has("value")) return Task.FromResult<JsonNode?>(host.Option(ToolHost.KnownOptions.Keys.FirstOrDefault(k => k.Equals(key, StringComparison.OrdinalIgnoreCase)) ?? key) ?? "(not set)");
+                host.SetOption(key, a.Str("value"));
+                return Task.FromResult<JsonNode?>($"{key}: {(string.IsNullOrWhiteSpace(a.Str("value")) ? "(not set)" : a.Str("value"))}");
             },
         });
         context.AddCommand(new PluginCommand

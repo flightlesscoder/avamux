@@ -91,6 +91,53 @@ internal static class ToolKit
         return (string.Join('\n', kept), kept.Count, kept.Count < lines.Count);
     }
 
+    /// <summary>
+    /// Runs an avamux command for a tool and gives back what it printed, as compact as the model can still read it
+    /// (a list one item a line), cut to the usual limits; a failure becomes an error the model is told.
+    /// </summary>
+    public static async Task<AiToolResult> Command(IPluginContext context, AiToolCall call, string name, JsonObject args, bool keepEnd = false)
+    {
+        JsonNode? result;
+        try { result = await context.CommandAsync(name, args).WaitAsync(call.Cancel); }
+        catch (OperationCanceledException) when (call.Cancel.IsCancellationRequested) { throw; }
+        catch (Exception ex) { return AiToolResult.Error(ex.Message); }
+        return AiToolResult.Ok(Limit(Format(result), keepEnd));
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>A command's result as text: a string as it is, a list one item a line, anything else as compact JSON.</summary>
+    public static string Format(JsonNode? node) => node switch
+    {
+        null => "Done.",
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        JsonArray a when a.Count == 0 => "(none)",
+        JsonArray a => string.Join('\n', a.Select(x => x is JsonValue xv && xv.TryGetValue<string>(out var xs) ? xs : x?.ToJsonString(Plain) ?? "null")),
+        JsonObject o => string.Join('\n', o.Select(p => $"{p.Key}: {(p.Value is JsonValue pv && pv.TryGetValue<string>(out var ps) ? ps : p.Value?.ToJsonString(Plain) ?? "null")}")),
+        _ => node.ToJsonString(Plain),
+    };
+
+    /// <summary>Text cut to <see cref="MaxLines"/> and <see cref="MaxBytes"/>, from the start (or the end), saying so when cut.</summary>
+    public static string Limit(string text, bool keepEnd = false)
+    {
+        var lines = SplitLines(text);
+        var (kept, n, cut) = keepEnd ? Tail(lines) : Head(lines);
+        if (!cut) return kept;
+        return keepEnd ? $"[Showing the last {n} of {lines.Count} lines.]\n{kept}" : $"{kept}\n\n[Showing the first {n} of {lines.Count} lines.]";
+    }
+
+    /// <summary>A copy of a tool's input with only the keys given, renamed where asked ("enter", "keys" …) for a command.</summary>
+    public static JsonObject Args(JsonObject input, params string[] keys)
+    {
+        var args = new JsonObject();
+        foreach (var key in keys)
+        {
+            var (from, to) = key.IndexOf('=') is var eq and > 0 ? (key[..eq], key[(eq + 1)..]) : (key, key);
+            if (input[from] is { } v) args[to] = v.DeepClone();
+        }
+        return args;
+    }
+
     public static string Clip(string line) => line.Length > MaxLineChars ? line[..MaxLineChars] + "… [line cut]" : line;
 
     public static List<string> SplitLines(string text)

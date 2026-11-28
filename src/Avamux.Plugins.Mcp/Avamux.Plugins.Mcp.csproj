@@ -11,6 +11,7 @@
   <ItemGroup>
     <!-- Provided by avamux at run time: not copied beside the plugin. -->
     <PackageReference Include="Avalonia" Version="12.1.2" ExcludeAssets="runtime" />
+    <PackageReference Include="ReverseMarkdown" Version="6.3.1" />
     <ProjectReference Include="..\Avamux.Plugin.Abstractions\Avamux.Plugin.Abstractions.csproj" Private="false" ExcludeAssets="runtime" />
     <Compile Include="..\Avamux.Plugins.Shared\*.cs" LinkBase="Shared" />
     <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />

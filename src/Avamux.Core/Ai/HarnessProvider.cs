@@ -28,7 +28,7 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
 
     public AiCapabilities Capabilities { get; } = new()
     {
-        Thinking = true, Images = true, Fork = true, EditReplies = true, History = true, ContextUsage = true,
+        Thinking = true, Images = true, Fork = true, EditReplies = true, History = true, ContextUsage = true, Questions = true,
         EffortLevels = ["off", "low", "medium", "high"],
     };
 
