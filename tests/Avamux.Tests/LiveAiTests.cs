@@ -196,6 +196,25 @@ public class LiveHarnessTests(LocalModel model)
     }
 
     [LiveAiFact]
+    public async Task Compact_makes_a_real_summary_and_the_conversation_goes_on_from_it()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = Model, Effort = "off" });
+        await chats.SendAsync(chat.Id, "Remember this: the project is called Bluebird and it ships on Friday. Reply with just: OK");
+        await chats.SendAsync(chat.Id, "/compact");
+        var compacted = ChatService.Thread(chat).Last();
+        Assert.Null(compacted.Error);
+        Assert.Contains("## Goal", compacted.Text);
+        await chats.SendAsync(chat.Id, "What is the project called? Reply with one word.");
+        var answer = ChatService.Thread(chat).Last();
+        Assert.Null(answer.Error);
+        Assert.Contains("Bluebird", answer.Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [LiveAiFact]
     public async Task The_harness_sees_an_edited_reply()
     {
         Assert.Null(model.Problem);
