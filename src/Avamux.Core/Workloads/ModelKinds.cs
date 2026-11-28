@@ -23,6 +23,7 @@ public static class ModelKinds
     {
         ["flux"] = (Image, "flux"), ["chroma"] = (Image, "chroma"), ["sdxl"] = (Image, "sdxl"), ["sd1"] = (Image, "sd1"), ["sd3"] = (Image, "sd3"),
         ["aura"] = (Image, "auraflow"), ["auraflow"] = (Image, "auraflow"), ["hidream"] = (Image, "hidream"), ["lumina2"] = (Image, "lumina"), ["qwen_image"] = (Image, "qwen-image"),
+        ["flux2"] = (Image, "flux2"),
         ["wan"] = (Video, "wan"), ["ltxv"] = (Video, "ltx"), ["hyvid"] = (Video, "hunyuan-video"), ["cosmos"] = (Video, "cosmos"),
         ["t5"] = (TextEncoder, "t5"), ["t5encoder"] = (TextEncoder, "t5"), ["umt5"] = (TextEncoder, "umt5"),
     };
@@ -124,7 +125,9 @@ public static class ModelKinds
         if (n.Contains("chroma")) return "chroma";
         if (n.Contains("wan2") || n.Contains("wan-2") || n.Contains("wan_2")) return "wan";
         if (n.Contains("ltx")) return "ltx";
-        if (n.Contains("flux")) return "flux";
+        if (n.Contains("flux2") || n.Contains("flux.2") || n.Contains("flux-2") || n.Contains("flux_2") || n.Contains("klein")) return "flux2";
+        if (n.Contains("flux") || n.Contains("kontext")) return "flux";
+        if (n.Contains("qwen-image") || n.Contains("qwen_image") || n.Contains("qwenimage")) return "qwen-image";
         if (n.Contains("sdxl") || n.Contains("pony") || n.Contains("illustrious") || n.Contains("noobai") || n.Contains("-xl") || n.Contains("_xl")) return "sdxl";
         if (n.Contains("sd15") || n.Contains("sd-1.5") || n.Contains("v1-5") || n.Contains("sd_1.5")) return "sd1";
         if (n.Contains("sd3")) return "sd3";
@@ -134,9 +137,17 @@ public static class ModelKinds
     /// <summary>A family with the fine-tune its name says (an SDXL Pony or Illustrious model).</summary>
     private static string Variant(string family, string name)
     {
-        if (family == "flux" && name.Contains("chroma", StringComparison.OrdinalIgnoreCase)) return "chroma";
-        if (family != "sdxl") return family;
         var n = name.ToLowerInvariant();
+        if (family == "flux")
+        {
+            if (n.Contains("chroma")) return "chroma";
+            if (n.Contains("flux2") || n.Contains("flux.2") || n.Contains("flux-2") || n.Contains("flux_2") || n.Contains("klein")) return "flux2";
+            if (n.Contains("kontext")) return "flux (kontext)";
+            if (n.Contains("fill")) return "flux (fill)";
+            return family;
+        }
+        if (family == "qwen-image") return n.Contains("edit") ? "qwen-image (edit)" : family;
+        if (family != "sdxl") return family;
         return n.Contains("pony") ? "sdxl (pony)" : n.Contains("illustrious") || n.Contains("wai-") || n.Contains("wai_") ? "sdxl (illustrious)" : n.Contains("noobai") ? "sdxl (noobai)" : family;
     }
 

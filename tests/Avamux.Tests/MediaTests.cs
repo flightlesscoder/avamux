@@ -21,7 +21,7 @@ public class MediaTests
     {
         using var box = new Sandbox();
         await using var app = new AppServices(box.Paths);
-        Assert.Equal(["image", "video", "speech", "transcription", "vision", "receipts", "music"], app.Media.Presets.Take(7).Select(p => p.Id));
+        Assert.Equal(["image", "edit", "video", "speech", "transcription", "vision", "receipts", "music"], app.Media.Presets.Take(8).Select(p => p.Id));
         app.Media.PresetSources.Add(() => [new MediaPreset { Id = "chroma-fine", Name = "Chroma Fine", Mode = "image", Settings = { ["steps"] = "30" } }]);
         Assert.Equal("30", app.Media.GetPreset("Chroma Fine").Settings["steps"]);
         Assert.NotNull(app.Media.GetPreset("chroma-fine").From);

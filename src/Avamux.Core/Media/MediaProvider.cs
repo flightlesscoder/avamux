@@ -53,8 +53,11 @@ internal sealed class MediaSession(AppServices app, AiSessionOptions options) : 
             // The chat can pick another workload than its preset's.
             if (settings.Remove("profile", out var profile) && profile.Length > 0) { preset = preset.Clone(); preset.Profile = profile; }
             var outDir = Path.Combine(options.StateDirectory ?? Path.Combine(Path.GetTempPath(), "avamux-media"), "media");
+            var files = message.Attachments;
+            // An edit without a picture of its own changes the last picture in the chat (the last one made, or attached).
+            if (preset.Mode == MediaModes.Edit && !files.Any(f => f.IsImage) && LastPicture() is { } last) files = [last, .. files];
             var streamed = false;
-            var result = await app.Media.RunAsync(new MediaRequest(preset, message.Text, message.Attachments, settings, outDir), p =>
+            var result = await app.Media.RunAsync(new MediaRequest(preset, message.Text, files, settings, outDir), p =>
             {
                 if (p.TextDelta is { } delta) { streamed = true; Emit(new AiTextDelta(delta)); }
                 else Emit(new AiProgress(p.Text, p.Fraction));
@@ -78,6 +81,15 @@ internal sealed class MediaSession(AppServices app, AiSessionOptions options) : 
             Emit(new AiError(ex.Message));
             Emit(new AiTurnFinished(false, "failed"));
         }
+    }
+
+    private AiAttachment? LastPicture()
+    {
+        if (options.ChatId is not { } id || app.Ai.Chats.Find(id) is not { } chat) return null;
+        foreach (var m in Enumerable.Reverse(Ai.ChatService.Thread(chat)))
+            foreach (var a in Enumerable.Reverse(m.Attachments))
+                if (a.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) && File.Exists(a.Path)) return new AiAttachment(a.Path, a.MimeType, a.Name);
+        return null;
     }
 
     public Task AbortAsync() { _cts?.Cancel(); return Task.CompletedTask; }

@@ -9,6 +9,7 @@ nothing is downloaded, and nothing runs until a job needs it.
 | Mode | Makes or reads | Runs on a profile that serves |
 |---|---|---|
 | Image | Pictures from a description; attach a picture to change it | `image` (sd-server) |
+| Edit | A picture changed: by instruction, in a marked area, things removed, made larger ([below](#editing-pictures)) | `image` (sd-server) |
 | Video | Short videos from a description, or from a first frame you attach | `video` (sd-server with Wan, LTX …) |
 | Speech | Speech from text; attach a clip to copy a voice (Chatterbox, XTTS) | `speech` (an OpenAI-style speech server), or Kokoro |
 | Transcription | Text from the speech in audio or video you attach | `transcription` (whisper-server, or an audio model such as Voxtral) |
@@ -64,6 +65,61 @@ mode runs is the **placement**: avamux's (`ai.placement`), a preset's or a chat'
 avamux media runners --fresh                 # the other machines and what each offers now
 avamux settings set ai.placement remote-first
 avamux media run music "a sea shanty about a lost sock" --setting seconds=60
+```
+
+## Editing pictures
+
+The **Edit** mode changes a picture. In an Edit chat, a message without a picture of its own edits the chat's last
+picture (the last one made, or attached), so each message carries on from the one before: "give him a red jacket",
+then "make it night".
+
+| Operation (`operation`) | What it does | Best on |
+|---|---|---|
+| `instruct` | Does what you say to the picture, keeping the rest | An edit model: FLUX Kontext, Qwen-Image-Edit, FLUX.2 |
+| `inpaint` | Repaints the marked area from a description of what goes there | An inpainting model (FLUX Fill, SDXL inpainting), or any |
+| `remove` | Fills the marked area in to match what is around it | Any; an edit model is told to remove it, others what goes there instead |
+| `outpaint` | Makes the picture larger (`expand`), painting the new margins | An inpainting model, or any |
+| `vary` | Redraws the whole picture loosely (Change sets how much) | Any |
+| `auto` (the default) | `outpaint` when `expand` is set; `remove` or `inpaint` with a mask; else `instruct` | |
+
+Without a preset's own workload, an edit goes to the model best at it: an instruction to an edit model, a marked area to an
+inpainting model. A model that cannot follow instructions redraws the picture instead, and says so. The model picker tags
+each Edit preset with how its model edits ("Edits by instruction", "Inpainting model", "Repaints marked areas"), and
+gives hints for writing to it.
+
+**What changes.** `mask` is a picture of it (white changes, black stays); a PNG with see-through parts is its own mask.
+avamux grows the mask (`grow`, 8 px), and afterwards lays what the model made over the original through a softened copy
+of it (`feather`), so everything outside the mask stays exactly as it was. A small marked area is worked on by itself at
+the model's own size (`focus`: `auto`, `masked` or `whole`), which gives it far more detail, then scaled back.
+
+**Finding it by words.** `find` ("the horse", "his shirt") has a vision model mark it: it is asked for boxes, and each
+box (or the oval in it, `find-shape`) becomes the mask. `finder` names the vision workload to ask (an AI Workloads
+profile); without it, the best one that serves vision. A model that will not mark something says why, in its own
+words: pick another finder then. `avamux media find` writes the mask as a file:
+
+```sh
+avamux media find field.jpg "the horse" --out horse.png --grow 12
+avamux media run edit "remove the horse" --file field.jpg --setting find="the horse"
+```
+
+**Larger.** `expand` is `256` (all round), `left,top,right,bottom` (`0,0,512,0`), a shape (`16:9`, grown out from the
+middle) or a factor (`1.5x`). The new margins start as the picture's edges stretched and blurred; describe the whole
+scene.
+
+**More pictures.** Pictures attached after the first are references for models that take several (Qwen-Image-Edit 2509
+and 2511, FLUX.2): "put the jacket from picture 2 on the man in picture 1".
+
+**LoRAs** (`loras`, also for Image): `name:0.8, other:1`, by the names the server lists (it is started with
+`--lora-model-dir`), or by path.
+
+avamux sends the pictures at a size the model was trained for (about a megapixel; 512 px for SD 1.5), each side a
+multiple of 64, and gives back a picture the size of yours (bigger when made larger).
+
+```sh
+avamux media run edit "give him a red leather jacket" --file photo.jpg
+avamux media run edit "a red leather jacket" --file photo.jpg --setting mask=jacket-mask.png --preset "Pony"
+avamux media run edit "remove the horse" --file field.jpg --setting mask=horse.png
+avamux media run edit "a beach at sunset" --file photo.jpg --setting expand=16:9
 ```
 
 ## Presets

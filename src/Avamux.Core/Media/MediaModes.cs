@@ -14,11 +14,12 @@ public sealed record MediaSetting(string Key, string Name, string Help, string D
 
 public static class MediaModes
 {
-    public const string Image = "image", Video = "video", Speech = "speech", Transcription = "transcription", Vision = "vision", Receipts = "receipts", Music = "music";
+    public const string Image = "image", Edit = "edit", Video = "video", Speech = "speech", Transcription = "transcription", Vision = "vision", Receipts = "receipts", Music = "music";
 
     private static readonly MediaSetting Seed = new("seed", "Seed", "-1 for a new one each time.", "-1");
     private static readonly MediaSetting Negative = new("negative", "Leave out", "What the picture should not have (negative prompt).");
     private static readonly MediaSetting Prefix = new("prefix", "Always starts with", "Words every prompt starts with (quality tags a model wants, say).");
+    private static readonly MediaSetting Loras = new("loras", "LoRAs", "LoRAs the server has, with their weights: name:0.8, other:1 (see the model's details).");
 
     public static readonly IReadOnlyList<MediaMode> All =
     [
@@ -28,7 +29,26 @@ public static class MediaModes
             new("steps", "Steps", "More is slower and usually finer.", ""), new("cfg", "Guidance", "How closely it follows the description (CFG).", ""),
             new("sampler", "Sampler", "", "", ["euler_a", "euler", "dpm++2m", "dpm++2mv2", "lcm", "ddim_trailing"]),
             Prefix, Negative, Seed, new("count", "Pictures", "How many at once.", "1", ["1", "2", "3", "4"]),
-            new("strength", "Change", "With a picture attached: how much of it to change (0 to 1).", "0.75"),
+            new("strength", "Change", "With a picture attached: how much of it to change (0 to 1).", "0.75"), Loras,
+        ]),
+        new(Edit, "Edit", WorkloadCapabilities.Image, "Changes a picture: by instruction (“make it night”), in an area you mark, removing things, or making it larger.",
+            "Say what to change (“give him a red jacket”, “remove the horse”)…",
+        [
+            new("operation", "Operation", "auto: an instruction, or the marked area, or making it larger; instruct, inpaint (repaint the marked area), remove, outpaint (larger), vary (redraw loosely).",
+                EditOperations.Auto, EditOperations.All),
+            new("strength", "Change", "Repainting or redrawing: how much to change (0 to 1). Inpainting models always repaint fully.", ""),
+            new("mask", "Mask", "A picture of what to change: white changes, black stays (the editor paints one).", ""),
+            new("find", "Find", "Words for what to change (“the horse”): a vision model marks it.", ""),
+            new("finder", "Finds with", "The vision workload that finds things (an AI Workloads profile); empty: the best one.", ""),
+            new("find-shape", "Found shape", "What is found is marked as its box, or the oval in it.", "box", ["box", "oval"]),
+            new("expand", "Make larger", "256 all round; left,top,right,bottom (0,0,512,0); a shape (16:9); or a factor (1.5x).", ""),
+            new("grow", "Grow the mask", "Pixels the mask is grown by, so edges are painted over.", "8"),
+            new("feather", "Soft edge", "Pixels over which the new part blends into the old.", ""),
+            new("focus", "Work on", "masked: only the marked area, at the model's own size (finer for small areas); whole: the whole picture; auto chooses.", "auto",
+                ["auto", "masked", "whole"]),
+            new("fill", "Fill with", "Removing, with a model that paints from a description: what goes there instead.", ""),
+            new("steps", "Steps", "", ""), new("cfg", "Guidance", "", ""), new("sampler", "Sampler", "", "", ["euler", "euler_a", "dpm++2m", "lcm"]),
+            Prefix, Negative, Seed, new("count", "Pictures", "How many to choose from.", "1", ["1", "2", "3", "4"]), Loras,
         ]),
         new(Video, "Video", WorkloadCapabilities.Video, "Short videos from a description (and from a first frame you attach).", "Describe the scene…",
         [

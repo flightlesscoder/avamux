@@ -203,7 +203,7 @@ public sealed class ModelPicker : AppWindow
 
     private static Geometry ModeIcon(string mode) => mode switch
     {
-        MediaModes.Image => Icons.Image, MediaModes.Video => Icons.Video, MediaModes.Speech => Icons.VolumeHigh, MediaModes.Transcription => Icons.TextBoxOutline,
+        MediaModes.Image => Icons.Image, MediaModes.Edit => Icons.Pencil, MediaModes.Video => Icons.Video, MediaModes.Speech => Icons.VolumeHigh, MediaModes.Transcription => Icons.TextBoxOutline,
         MediaModes.Vision => Icons.Eye, MediaModes.Receipts => Icons.File, MediaModes.Music => Icons.MusicNote, _ => Icons.Sparkles,
     };
 

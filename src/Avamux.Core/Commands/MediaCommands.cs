@@ -85,6 +85,28 @@ public sealed partial class CommandRegistry
                 ["files"] = new JsonArray(result.Files.Select(f => (JsonNode)new JsonObject { ["path"] = f.Path, ["mimeType"] = f.MimeType }).ToArray()),
             };
         });
+        Add("media find", "Finds things in a picture by words with a vision model, and writes a mask of them (white where they are) for an edit.",
+        [
+            P("picture", "The picture.", true), Rest("words", "What to find (\"the horse\", \"his shirt\")."),
+            O("out", "Where to write the mask (default: beside the picture, <name>-mask.png)."), O("finder", "The vision workload to use (an AI Workloads profile; default the best)."),
+            O("shape", "box (default) or oval."), O("grow", "Pixels to grow the mask by (default 0)."),
+        ], async a =>
+        {
+            var picture = AiService.ExpandHome(a.Require("picture"));
+            if (!File.Exists(picture)) throw new FileNotFoundException($"There is no file {picture}.");
+            var settings = new Dictionary<string, string>();
+            if (a.Str("finder") is { Length: > 0 } f) settings["finder"] = f;
+            if (a.Str("shape") is { Length: > 0 } sh) settings["find-shape"] = sh;
+            var found = await s.Media.FindAsync(picture, a.Str("words") ?? "", settings, _ => { });
+            var mask = int.TryParse(a.Str("grow"), out var g) && g != 0 ? found.Mask.Grow(g) : found.Mask;
+            var out_ = a.Str("out") is { Length: > 0 } o ? AiService.ExpandHome(o) : Path.Combine(Path.GetDirectoryName(picture)!, Path.GetFileNameWithoutExtension(picture) + "-mask.png");
+            mask.Save(out_);
+            return new JsonObject
+            {
+                ["mask"] = out_, ["ranOn"] = found.RanOn, ["covers"] = $"{mask.Coverage * 100:0.#}%",
+                ["found"] = new JsonArray(found.Boxes.Select(b => (JsonNode)new JsonObject { ["label"] = b.Label, ["box"] = $"{b.Box.Left},{b.Box.Top},{b.Box.Right},{b.Box.Bottom}" }).ToArray()),
+            };
+        });
         Add("media runners", "Other machines that run media work, and what each offers now (they are presets too: <machine>-<id>).", [F("fresh", "Ask them again now.")], async a =>
         {
             var offers = await s.Media.OffersAsync(a.Flag("fresh"));

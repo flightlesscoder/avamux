@@ -30,7 +30,7 @@ public sealed class MediaResult
 /// workload it needs running (swapping, as AI Workloads does), calls its API, reports how it is going, and saves what
 /// it makes as files. Nothing runs until a job asks for it.
 /// </summary>
-public sealed class MediaService
+public sealed partial class MediaService
 {
     private readonly AppServices _app;
     private readonly string _file;
@@ -221,6 +221,13 @@ public sealed class MediaService
         }
 
         var candidates = await CandidatesAsync(preset, ct);
+        // An edit goes to the model best at it: an instruction model for an instruction, an inpainting one for a marked area.
+        if (preset.Mode == MediaModes.Edit && preset.Profile.Length == 0)
+            candidates = EditModels.Order(candidates, EditOperations.Intent(request.Settings, request.Prompt, false));
+        // What to change, found by words first (the vision model may need the card before the picture model does).
+        Mask? found = null;
+        if (preset.Mode == MediaModes.Edit && S(request.Settings, "find") is { } words && request.Files.FirstOrDefault(f => f.IsImage) is { } picture)
+            found = (await FindAsync(picture.Path, words, request.Settings, progress, ct)).Mask;
         var kokoro = UsesKokoro(preset, candidates);
         var remote = placement == Placement.LocalOnly ? [] : (await OffersAsync(ct: ct)).Where(o => o.Offer.Mode == preset.Mode && o.Offer.Ready).ToList();
         var local = kokoro || candidates.Count > 0;
@@ -264,7 +271,7 @@ public sealed class MediaService
             }
             var result = WorkloadCapabilities.ApiOf(profile) switch
             {
-                WorkloadCapabilities.SdServer => await DiffuseAsync(profile, request, progress, ct),
+                WorkloadCapabilities.SdServer => preset.Mode == MediaModes.Edit ? await EditAsync(profile, request, found, progress, ct) : await DiffuseAsync(profile, request, progress, ct),
                 WorkloadCapabilities.Whisper => await WhisperAsync(profile, request, progress, ct),
                 WorkloadCapabilities.OpenAiSpeech => await SpeakOpenAiAsync(profile, request, progress, ct),
                 _ => preset.Mode switch
@@ -345,44 +352,104 @@ public sealed class MediaService
         var kind = video ? "vid_gen" : "img_gen";
         var url = profile.BaseUrl!.TrimEnd('/');
         var prompt = await HelpAsync(r, progress, ct);
-        // Its own defaults (the size, steps and sampler it was started with) under what the job says.
-        JsonObject body;
-        JsonArray formats;
-        using (var caps = await _http.GetAsync(url + "/sdcpp/v1/capabilities", ct))
+        if (await SdCapabilitiesAsync(url, ct) is not { } caps) return await Txt2ImgAsync(url, prompt, r, progress, ct);
+        var body = SdBody(caps, kind, r.Settings, prompt, S(r.Settings, "negative"));
+        var formats = caps["output_formats_by_mode"]?[kind] as JsonArray ?? [];
+        if (r.Files.FirstOrDefault(f => f.IsImage) is { } picture)
         {
-            if (!caps.IsSuccessStatusCode) return await Txt2ImgAsync(url, prompt, r, progress, ct);
-            var c = JsonNode.Parse(await caps.Content.ReadAsStringAsync(ct)) as JsonObject ?? [];
-            body = (c["defaults_by_mode"]?[kind] ?? c["defaults"]) is JsonObject d ? (JsonObject)d.DeepClone() : [];
-            formats = c["output_formats_by_mode"]?[kind] as JsonArray ?? [];
+            body["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(picture.Path, ct));
+            if (D(r.Settings, "strength") is { } strength) body["strength"] = strength;
         }
-        var s = r.Settings;
-        if (S(s, "prefix") is { } prefix) prompt = $"{prefix.TrimEnd(',', ' ')}, {prompt}";
+        if (video)
+        {
+            if (I(r.Settings, "frames") is { } frames) body["video_frames"] = frames;
+            if (I(r.Settings, "fps") is { } fps) body["fps"] = fps;
+            // webm plays in avamux's player; avi only outside it.
+            body["output_format"] = formats.Any(f => f?.ToString() == "webm") ? "webm" : formats.FirstOrDefault()?.ToString() ?? "avi";
+        }
+        var started = Stopwatch.StartNew();
+        var res = await SdJobAsync(profile, url, kind, body, video ? "Making the video" : "Making the picture", progress, ct);
+        var result = new MediaResult();
+        if (video)
+        {
+            var ext = res["output_format"]?.ToString() ?? "avi";
+            var file = NewFile(r.OutDir, "video", ext);
+            await File.WriteAllBytesAsync(file, Convert.FromBase64String(res["b64_json"]?.ToString() ?? ""), ct);
+            result.Files.Add(Saved(file));
+            result.Text = $"{res["frame_count"]} frames at {res["fps"]} a second, in {started.Elapsed.TotalSeconds:0} s.";
+        }
+        else
+        {
+            foreach (var image in SdImages(res))
+            {
+                var file = NewFile(r.OutDir, "image", res["output_format"]?.ToString() ?? "png");
+                await File.WriteAllBytesAsync(file, image, ct);
+                result.Files.Add(Saved(file));
+            }
+            result.Text = $"In {started.Elapsed.TotalSeconds:0} s.";
+        }
+        if (prompt != r.Prompt) result.Text = $"Prompt: {prompt}\n\n{result.Text}";
+        return result;
+    }
+
+    /// <summary>What an sd-server with the job API says of itself; null for an older one (the WebUI API only).</summary>
+    private async Task<JsonObject?> SdCapabilitiesAsync(string url, CancellationToken ct)
+    {
+        using var caps = await _http.GetAsync(url + "/sdcpp/v1/capabilities", ct);
+        if (!caps.IsSuccessStatusCode) return null;
+        return JsonNode.Parse(await caps.Content.ReadAsStringAsync(ct)) as JsonObject ?? [];
+    }
+
+    /// <summary>
+    /// A job's body: the server's own defaults for the kind (the size, steps and sampler it was started with), under
+    /// what the job's settings say.
+    /// </summary>
+    private static JsonObject SdBody(JsonObject caps, string kind, IReadOnlyDictionary<string, string> s, string prompt, string? negative)
+    {
+        var body = (caps["defaults_by_mode"]?[kind] ?? caps["defaults"]) is JsonObject d ? (JsonObject)d.DeepClone() : [];
+        if (S(s, "prefix") is { } prefix) prompt = prompt.Length > 0 ? $"{prefix.TrimEnd(',', ' ')}, {prompt}" : prefix;
         body["prompt"] = prompt;
-        if (S(s, "negative") is { } neg) body["negative_prompt"] = neg;
+        if (negative is not null) body["negative_prompt"] = negative;
         if (S(s, "size") is { } size && size.Split('x', '×') is [var w, var h] && int.TryParse(w, out var wi) && int.TryParse(h, out var hi)) { body["width"] = wi; body["height"] = hi; }
         body["seed"] = I(s, "seed") ?? -1;
         var sample = body["sample_params"] as JsonObject ?? (JsonObject)(body["sample_params"] = new JsonObject());
         if (I(s, "steps") is { } steps) sample["sample_steps"] = steps;
         if (S(s, "sampler") is { } sampler) sample["sample_method"] = sampler;
         if (D(s, "cfg") is { } cfg) (sample["guidance"] as JsonObject ?? (JsonObject)(sample["guidance"] = new JsonObject()))["txt_cfg"] = cfg;
-        if (r.Files.FirstOrDefault(f => f.IsImage) is { } picture)
-        {
-            body["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(picture.Path, ct));
-            if (D(s, "strength") is { } strength) body["strength"] = strength;
-        }
-        if (video)
-        {
-            if (I(s, "frames") is { } frames) body["video_frames"] = frames;
-            if (I(s, "fps") is { } fps) body["fps"] = fps;
-            // webm plays in avamux's player; avi only outside it.
-            body["output_format"] = formats.Any(f => f?.ToString() == "webm") ? "webm" : formats.FirstOrDefault()?.ToString() ?? "avi";
-        }
-        else
+        if (kind == "img_gen")
         {
             body["batch_count"] = Math.Clamp(I(s, "count") ?? 1, 1, 8);
             body["output_format"] = "png";
         }
+        if (S(s, "loras") is { } loras) body["lora"] = Loras(caps, loras);
+        return body;
+    }
 
+    /// <summary>"name:0.8, other" as the server's LoRA entries: by the names it lists, or by path.</summary>
+    internal static JsonArray Loras(JsonObject caps, string text)
+    {
+        var known = (caps["loras"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(l => (Name: l["name"]?.ToString() ?? "", Path: l["path"]?.ToString() ?? "")).Where(l => l.Path.Length > 0).ToList();
+        var list = new JsonArray();
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var at = part.LastIndexOf(':');
+            var name = part;
+            var weight = 1.0;
+            if (at > 0 && double.TryParse(part[(at + 1)..], System.Globalization.CultureInfo.InvariantCulture, out var w)) { name = part[..at].Trim(); weight = w; }
+            var match = known.FirstOrDefault(l => l.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                is { Path.Length: > 0 } k ? k.Path
+                : known.FirstOrDefault(l => Path.GetFileNameWithoutExtension(l.Path).Equals(name, StringComparison.OrdinalIgnoreCase)) is { Path.Length: > 0 } f ? f.Path
+                : File.Exists(Ai.AiService.ExpandHome(name)) ? Ai.AiService.ExpandHome(name)
+                : throw new ArgumentException($"The server has no LoRA called '{name}'" + (known.Count > 0 ? $" (it has {string.Join(", ", known.Select(l => l.Name).Take(12))})." : " (it lists none: start it with --lora-model-dir)."));
+            list.Add((JsonNode)new JsonObject { ["path"] = match, ["multiplier"] = weight });
+        }
+        return list;
+    }
+
+    /// <summary>Submits a job to sd-server's job API, waits for it (saying how it goes), and returns its result.</summary>
+    private async Task<JsonObject> SdJobAsync(WorkloadProfile profile, string url, string kind, JsonObject body, string doing, Action<MediaProgress> progress, CancellationToken ct)
+    {
         using var submit = await _http.PostAsync(url + "/sdcpp/v1/" + kind, new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
         var submitted = JsonNode.Parse(await submit.Content.ReadAsStringAsync(ct)) as JsonObject;
         if (!submit.IsSuccessStatusCode) throw new InvalidOperationException($"{profile.Name} would not take the job: {Error(submitted) ?? submit.ReasonPhrase}");
@@ -398,32 +465,8 @@ public sealed class MediaService
                 switch (state["status"]?.ToString())
                 {
                     case "queued": progress(new MediaProgress($"Waiting in {profile.Name}'s queue (place {state["queue_position"]})")); continue;
-                    case "generating": progress(new MediaProgress($"{(video ? "Making the video" : "Making the picture")}, {started.Elapsed.TotalSeconds:0} s")); continue;
-                    case "completed":
-                    {
-                        var result = new MediaResult();
-                        var res = state["result"] as JsonObject ?? [];
-                        if (video)
-                        {
-                            var ext = res["output_format"]?.ToString() ?? "avi";
-                            var file = NewFile(r.OutDir, "video", ext);
-                            await File.WriteAllBytesAsync(file, Convert.FromBase64String(res["b64_json"]?.ToString() ?? ""), ct);
-                            result.Files.Add(Saved(file));
-                            result.Text = $"{res["frame_count"]} frames at {res["fps"]} a second, in {started.Elapsed.TotalSeconds:0} s.";
-                        }
-                        else
-                        {
-                            foreach (var image in (res["images"] as JsonArray ?? []).OfType<JsonObject>())
-                            {
-                                var file = NewFile(r.OutDir, "image", res["output_format"]?.ToString() ?? "png");
-                                await File.WriteAllBytesAsync(file, Convert.FromBase64String(image["b64_json"]?.ToString() ?? ""), ct);
-                                result.Files.Add(Saved(file));
-                            }
-                            result.Text = $"In {started.Elapsed.TotalSeconds:0} s.";
-                        }
-                        if (prompt != r.Prompt) result.Text = $"Prompt: {prompt}\n\n{result.Text}";
-                        return result;
-                    }
+                    case "generating": progress(new MediaProgress($"{doing}, {started.Elapsed.TotalSeconds:0} s")); continue;
+                    case "completed": return state["result"] as JsonObject ?? [];
                     case "failed": throw new InvalidOperationException($"{profile.Name} failed: {Error(state) ?? "it did not say why"}");
                     case "cancelled": throw new OperationCanceledException();
                     default: if (!poll.IsSuccessStatusCode) throw new InvalidOperationException($"{profile.Name} lost the job ({(int)poll.StatusCode})."); continue;
@@ -436,6 +479,9 @@ public sealed class MediaService
             throw;
         }
     }
+
+    private static IEnumerable<byte[]> SdImages(JsonObject result) =>
+        (result["images"] as JsonArray ?? []).OfType<JsonObject>().Select(i => Convert.FromBase64String(i["b64_json"]?.ToString() ?? ""));
 
     private static string? Error(JsonObject? o) => o?["error"] switch { JsonObject e => e["message"]?.ToString(), JsonValue v => v.ToString(), _ => null };
 

@@ -391,7 +391,9 @@ public static class ModelCatalog
         }
         else
         {
-            var profile = preset.Profile.Length > 0 ? app.Workloads.Profile(preset.Profile) : app.Workloads.ProfilesFor(mode.Capability).FirstOrDefault();
+            var profile = preset.Profile.Length > 0 ? app.Workloads.Profile(preset.Profile)
+                : preset.Mode == MediaModes.Edit ? EditModels.Order(app.Workloads.ProfilesFor(mode.Capability), EditOperations.Instruct).FirstOrDefault()
+                : app.Workloads.ProfilesFor(mode.Capability).FirstOrDefault();
             if (profile is null)
             {
                 info.Tag(preset.Profile.Length > 0 ? "Its workload is gone" : "Nothing serves it", TagKind.Warn,
@@ -403,6 +405,11 @@ public static class ModelCatalog
                 var main = DescribeProfile(app, profile, info, overview, chat: false);
                 info.Subtitle = (preset.Profile.Length > 0 ? "Runs on " : "Runs on the best for the mode: ") + profile.Name;
                 family = (main is { Kind: not (ModelKinds.Chat or null) } ? main.Family : null) ?? FamilyOf(profile.Name);
+                if (preset.Mode == MediaModes.Edit)
+                {
+                    var style = EditModels.StyleOf(profile);
+                    info.Tag(EditModels.Label(style), TagKind.Ability, EditModels.Tip(style));
+                }
                 if (profile.Notes.Length > 0 && preset.Description.Length > 0) info.Description = preset.Description;
             }
         }
@@ -432,7 +439,8 @@ public static class ModelCatalog
         "sdxl (illustrious)" => "SDXL · Illustrious", "sdxl (pony)" => "SDXL · Pony", "sdxl (noobai)" => "SDXL · NoobAI", "sdxl" => "SDXL",
         "sd1" => "SD 1.5", "sd3" => "SD 3", "flux" => "FLUX", "chroma" => "Chroma", "wan" => "Wan", "ltx" => "LTX-Video", "pixart" => "PixArt",
         "auraflow" => "AuraFlow", "auraflow (pony v7)" => "Pony V7", "kokoro" => "Kokoro", "chatterbox" => "Chatterbox", "xtts" => "XTTS",
-        "whisper" => "Whisper", "piper" => "Piper",
+        "whisper" => "Whisper", "piper" => "Piper", "flux (kontext)" => "FLUX · Kontext", "flux (fill)" => "FLUX · Fill", "flux2" => "FLUX.2",
+        "qwen-image" => "Qwen-Image", "qwen-image (edit)" => "Qwen-Image-Edit",
         _ => family.Length > 0 ? char.ToUpperInvariant(family[0]) + family[1..] : family,
     };
 
@@ -456,7 +464,13 @@ public static class PromptHints
     public static string? For(string mode, string? family, MediaPreset? preset = null)
     {
         var parts = new List<string>();
-        if (Family(mode, family) is { } f) parts.Add(f);
+        if (mode == MediaModes.Edit)
+        {
+            parts.Add(EditFamily(family) ?? Mode(mode)!);
+            // A model that paints from a description reads it as it always does.
+            if (EditFamily(family) is null && Family(MediaModes.Image, family) is { } style) parts.Add("Describing what goes there:\n" + style);
+        }
+        else if (Family(mode, family) is { } f) parts.Add(f);
         else if (Mode(mode) is { } m) parts.Add(m);
         if (preset?.Settings.GetValueOrDefault("prefix") is { Length: > 0 } prefix)
             parts.Add($"Every prompt starts with “{prefix}” (the preset's): write only the rest.");
@@ -521,8 +535,36 @@ public static class PromptHints
         _ => null,
     };
 
+    private static string? EditFamily(string? family) => family switch
+    {
+        "flux (kontext)" =>
+            "Kontext follows instructions about the picture: say what to change, and what to keep (“make the car red, keep everything else the same”).\n" +
+            "• Name things by how they look (“the woman in the blue coat”), not “her”.\n" +
+            "• Text in the picture: replace 'OPEN' with 'CLOSED' (the words in quotes).\n" +
+            "• Styles: “turn it into a watercolour, keep the composition”.\n" +
+            "One change a message works best: the next message edits the result. Guidance about 1 (2.5 for a stronger change).",
+        "qwen-image (edit)" =>
+            "Qwen-Image-Edit follows plain instructions (“give him a red jacket”, “remove the horse”, “make it night”), and is very good with text in pictures and with keeping people's faces.\n" +
+            "• 2509 and 2511 take several pictures: attach more and name them (“put the jacket from picture 2 on the man in picture 1”).\n" +
+            "• Say what to keep when it matters (“keep her pose and the background”).\n" +
+            "Guidance about 2.5. It is a big model: slow on a 12 GB card.",
+        "flux2" =>
+            "FLUX.2 edits by instruction and takes several reference pictures: say what to change (“make it winter”), or how to combine them (“the person from picture 1 in the room from picture 2”).\n" +
+            "Write plain sentences; klein is quick (4 steps) and dev is finer. Guidance about 1.",
+        "flux (fill)" =>
+            "FLUX Fill paints the marked area from a description, not an instruction: mark the area, then describe what should be there (“a red leather jacket”, or the whole scene).\n" +
+            "It is the best at making a picture larger: describe the whole scene as it should look.",
+        _ => null,
+    };
+
     private static string? Mode(string mode) => mode switch
     {
+        MediaModes.Edit =>
+            "Say what to change in the chat's last picture (or attach one).\n" +
+            "• With an edit model (Kontext, Qwen-Image-Edit, FLUX.2), write an instruction: “give him a red jacket”, “remove the horse”, “make it night”.\n" +
+            "• With other models, mark the area (in the editor: Edit… on a picture, or Find), then describe what goes there; Remove fills it with what is around it.\n" +
+            "• Make larger (expand) adds room around the picture: 16:9, 1.5x, or pixels; describe the whole scene.\n" +
+            "Each message edits the result of the last, so go one change at a time.",
         MediaModes.Image => "Describe the picture: the subject, the setting, the light and the style. Attach a picture to change it instead (Change sets how much).",
         MediaModes.Video => "Describe one shot: what moves and how, the setting, and the camera. Attach a first frame to start from it.",
         MediaModes.Speech => "Write what to say; punctuation sets the pauses. Attach a clip to copy a voice, where the engine can.",
