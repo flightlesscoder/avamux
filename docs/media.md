@@ -122,6 +122,27 @@ avamux media run edit "remove the horse" --file field.jpg --setting mask=horse.p
 avamux media run edit "a beach at sunset" --file photo.jpg --setting expand=16:9
 ```
 
+## The picture editor
+
+**Edit…** on a picture in a chat (its pencil, or right-click), **Edit a Picture…** in the command palette, or
+`avamux media edit <picture>` opens it in the picture editor:
+
+- **Mark what to change**: Brush (B; right button or Alt erases, `[` and `]` size it), Eraser (E), Box (R), Lasso (L),
+  or **Find…** by name (a vision model marks it). Invert (I), Grow, Shrink, Clear (Delete), All. Nothing marked: the
+  whole picture is the model's.
+- **Say what to change**, choose **How** (Auto, Edit by instruction, Repaint, Remove, Make larger, Redraw) and **With**
+  (an Edit preset in the model picker; an Image preset works too, for its workload and what it adds to every prompt).
+- **Make it larger**: a shape (1:1, 4:3, 3:2, 16:9, 9:16), a factor (1.5x, 2x), +256, or pixels for each side; the frame
+  shows the new size.
+- **More pictures** for models that take several; **More settings**: Change, Pictures (several to choose from), Work on,
+  Steps, Guidance, Seed, Grow mask, Soft edge, Leave out, LoRAs, Finds with.
+- **Change it** (Ctrl+Enter) runs the edit; Stop (Escape) cancels it. Each edit is a new **version**; with several
+  pictures, **Choose** puts another in its place. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) take back mask strokes, then
+  versions; hold **Before** (or `\`) to see the version before. Crop (C, then Enter), Turn and Flip make versions too.
+- Move about with the wheel (zoom), Move (H), Space or the middle button (pan), Fit (F) and 1:1 (0).
+- **Save as…** (PNG, JPEG or WebP), Copy, and **Send to the chat** (it goes in the message box of the chat the picture
+  came from). Every version is kept in the edits' folder (`ai/edits` in the data folder).
+
 ## Presets
 
 A preset is a mode with its own name, workload and settings: "Chroma Fine" is Image on Chroma at 30 steps. The plain

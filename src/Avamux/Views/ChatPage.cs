@@ -66,6 +66,8 @@ public sealed partial class ChatPage : UserControl, IPage
     /// <summary>Messages sent while the reply is being written, waiting to go.</summary>
     private readonly StackPanel _queued = new() { Spacing = 2, Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
     private readonly List<AiChatAttachment> _attachments = [];
+    /// <summary>The chat shown (null before its first message).</summary>
+    internal string? ChatId => _chatId;
     private readonly List<string> _pendingFiles = []; // attached before a chat exists
     private readonly Button _send, _stop;
     private readonly TextBlock _empty = new() { TextWrapping = TextWrapping.Wrap, Foreground = Ui.Dim, FontSize = 13.5, Margin = new Thickness(24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
@@ -219,6 +221,10 @@ public sealed partial class ChatPage : UserControl, IPage
             Later(async () => { await ConfigureAsync(model: "profile:" + id); RefreshHeader(); });
         };
         AttachedToVisualTree += (_, _) => _serverTimer.Start();
+        // A picture the editor sends back to this chat goes in the message box.
+        Action<string, string> sent = (chat, path) => { if (chat == _chatId) AttachFile(path); };
+        AttachedToVisualTree += (_, _) => ImageEditor.SentToChat += sent;
+        DetachedFromVisualTree += (_, _) => ImageEditor.SentToChat -= sent;
         DetachedFromVisualTree += (_, _) => _serverTimer.Stop();
 
         var right = new DockPanel

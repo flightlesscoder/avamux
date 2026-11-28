@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
@@ -427,15 +428,21 @@ public sealed partial class ChatMessageView : UserControl
             catch (Exception ex) { holder.Child = new TextBlock { Text = $"{alt} (could not be shown: {ex.Message})", Foreground = Ui.Dim, Margin = new Thickness(8), TextWrapping = TextWrapping.Wrap, MaxWidth = maxWidth }; }
         }
         var save = Ui.IconButton(Icons.Download, "Save a copy…", () => _ = SaveAsync(holder, source, bytes, alt));
-        save.HorizontalAlignment = HorizontalAlignment.Right;
-        save.VerticalAlignment = VerticalAlignment.Top;
-        save.Margin = new Thickness(4);
         save.Background = new SolidColorBrush(Ui.Color("panel"), 0.85);
-        holder.Child = new Panel { Children = { image, save } };
+        var corner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4) };
+        if (!remote && maxWidth >= 200)
+        {
+            var edit = Ui.IconButton(Icons.Pencil, "Edit it: mask, instruct, repaint, remove, make larger", () => EditPicture(holder, source));
+            edit.Background = new SolidColorBrush(Ui.Color("panel"), 0.85);
+            corner.Children.Add(edit);
+        }
+        corner.Children.Add(save);
+        holder.Child = new Panel { Children = { image, corner } };
         ToolTip.SetTip(holder, alt.Length > 0 ? $"{alt}\n{source}" : source);
         holder.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Left && image.Source is Bitmap b) ImageWindow.Show(b, alt.Length > 0 ? alt : Path.GetFileName(source), holder); };
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("View", () => { if (image.Source is Bitmap b) ImageWindow.Show(b, alt, holder); }));
+        if (!remote) menu.Items.Add(Ui.Item("Edit…", () => EditPicture(holder, source), icon: Icons.Pencil));
         menu.Items.Add(Ui.Item("Save a Copy…", () => _ = SaveAsync(holder, source, bytes, alt), icon: Icons.Download));
         if (!remote)
         {
@@ -453,6 +460,10 @@ public sealed partial class ChatMessageView : UserControl
         _ = LoadAsync();
         return holder;
     }
+
+    /// <summary>A picture into the editor, sending back to the chat it is in.</summary>
+    private static void EditPicture(Control from, string source) =>
+        ImageEditor.Open(source, from.FindAncestorOfType<ChatPage>()?.ChatId, TopLevel.GetTopLevel(from) as Window);
 
     private static async Task SaveAsync(Control from, string source, byte[]? bytes, string alt)
     {

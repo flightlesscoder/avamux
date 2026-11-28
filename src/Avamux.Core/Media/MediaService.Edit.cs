@@ -12,6 +12,9 @@ public sealed partial class MediaService
 {
     // ---- editing pictures: sd-server ----
 
+    /// <summary>Opens a picture in the editor (set by the app; nothing without a window).</summary>
+    public Func<string, Task>? EditorHost { get; set; }
+
     /// <summary>The model family a workload runs ("flux (kontext)", "sdxl (pony)"), from its model file or its name.</summary>
     internal string? FamilyOf(WorkloadProfile profile)
     {

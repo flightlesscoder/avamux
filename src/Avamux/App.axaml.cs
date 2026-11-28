@@ -57,6 +57,7 @@ public partial class App : Application
             };
             Services.Host = new AppHost(window, desktop);
             Services.Ai.ChatHost = new Views.AppChatHost(window);
+            Services.Media.EditorHost = path => Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { Views.ImageEditor.Open(path, owner: window); }).GetTask();
             desktop.MainWindow = window;
             Avamux.Browser.BrowserHost.Instance.Start();
             Avamux.Core.Terminal.TerminalManager.TabOf = Views.TerminalLayout.TabOf;

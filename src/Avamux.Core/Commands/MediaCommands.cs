@@ -107,6 +107,14 @@ public sealed partial class CommandRegistry
                 ["found"] = new JsonArray(found.Boxes.Select(b => (JsonNode)new JsonObject { ["label"] = b.Label, ["box"] = $"{b.Box.Left},{b.Box.Top},{b.Box.Right},{b.Box.Bottom}" }).ToArray()),
             };
         });
+        Add("media edit", "Opens a picture in avamux's picture editor (mask, instruct, repaint, remove, make larger).", [P("picture", "The picture.", true)], async a =>
+        {
+            var picture = AiService.ExpandHome(a.Require("picture"));
+            if (!File.Exists(picture)) throw new FileNotFoundException($"There is no file {picture}.");
+            if (s.Media.EditorHost is not { } host) throw new InvalidOperationException("The editor needs avamux's window: start avamux first.");
+            await host(Path.GetFullPath(picture));
+            return "Opened " + picture;
+        });
         Add("media runners", "Other machines that run media work, and what each offers now (they are presets too: <machine>-<id>).", [F("fresh", "Ask them again now.")], async a =>
         {
             var offers = await s.Media.OffersAsync(a.Flag("fresh"));
