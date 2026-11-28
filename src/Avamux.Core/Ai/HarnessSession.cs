@@ -12,7 +12,7 @@ namespace Avamux.Core.Ai;
 /// loop: the model answers, and while it asks for tools, they run (after asking the user where their risk says to) and
 /// their results go back to it.
 /// </summary>
-internal sealed class HarnessSession : IAiSession
+internal sealed class HarnessSession : IAiSession, IAiSteerableSession
 {
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     /// <summary>Steps (model answers) in one turn before the harness stops it, so a model in a loop cannot run forever.</summary>
@@ -28,6 +28,10 @@ internal sealed class HarnessSession : IAiSession
     private readonly HashSet<string> _allowed = [];
     private string? _model;
     private string? _effort;
+    /// <summary>The user sent something meanwhile: end the turn once the tools running now are done.</summary>
+    private volatile bool _yield;
+
+    public void YieldSoon() { if (IsBusy) _yield = true; }
     private CancellationTokenSource? _cts;
     private TaskCompletionSource? _turn;
     private bool _announced;
@@ -187,6 +191,7 @@ internal sealed class HarnessSession : IAiSession
         _cts = cts;
         // Branching needs nothing from the server, so every message can be sent again differently.
         Emit(new AiTurnStarted(""));
+        _yield = false;
         var start = _messages.Count;
         var produced = false; // said something or ran a tool: the turn then stays in the conversation, even stopped
         var partial = new StringBuilder();
@@ -236,6 +241,7 @@ internal sealed class HarnessSession : IAiSession
                     _messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = call.Id, ["content"] = text });
                     pictures.AddRange(files.Where(f => f.IsImage && File.Exists(f.Path)));
                 }
+                // Steering: the calls answered, the turn ends here, and the user's new message goes next.
                 // A tool message carries text only: pictures a tool returned follow as a message of their own.
                 if (pictures.Count > 0)
                 {
@@ -243,6 +249,7 @@ internal sealed class HarnessSession : IAiSession
                     foreach (var p in pictures) parts.Add(ImagePart(p));
                     _messages.Add(Tagged(new JsonObject { ["role"] = "user", ["content"] = parts }, kind: "pictures"));
                 }
+                if (_yield) { Emit(new AiTurnFinished(true, "steered")); return; }
             }
             Emit(new AiTurnFinished(true, "max_steps"));
         }

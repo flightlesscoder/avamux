@@ -69,6 +69,40 @@ instructions from `AGENTS.md` and `CLAUDE.md`, and skills. The **Tools** button 
 the chat may use. Reads run freely; anything that changes something asks first. Without the plugin, an avamux chat is
 a plain conversation.
 
+**Long conversations are compacted**, as pi does it:
+
+- When a conversation nears the model's context window, the older part is summarized by the same model into a
+  structured checkpoint: goal, constraints, progress, key decisions, next steps, critical context.
+- The conversation then goes on from that summary and the most recent part (about 20k tokens, starting at one of your
+  messages). A later compaction updates the summary rather than starting over.
+- Compaction also happens when the server says a request does not fit; the request is then sent again.
+- `/compact [what to focus on]` compacts now.
+- The reply notes when it happened, and the summary is kept with the chat: after a restart, or after an edit, the chat
+  goes on from it.
+- Provider options:
+  - `compaction=off` switches it off.
+  - `compactReserve` is the room kept free for replies (default 16k, at most a quarter of a small window).
+  - `compactKeep` is how much of the end is kept as it is (default 20k tokens).
+
+**Prompt templates**: `/name` expands a Markdown template (`name.md`) with pi's rules for arguments (`$1`, `$@`,
+`${1:-default}`, `${@:2}`):
+
+- Templates are read from avamux's `ai/prompts` in the data folder, pi's `~/.pi/agent/prompts` and Claude Code's
+  `~/.claude/commands`.
+- They are also read from `.pi/prompts` and `.claude/commands` in the chat's folder and the folders above it. Nearer
+  ones win.
+- Typing `/` lists the ones that match, with their descriptions; Tab takes the first.
+- The model gets the expanded text, and the chat keeps what you typed.
+
+**Sending while a reply is being written**:
+
+- **Enter** steers: the reply ends at the next safe point (once the tools running now have finished) and your message
+  goes next.
+- **Alt+Enter** waits until the whole reply is done.
+- What waits is shown above the message box, each with a button to drop it.
+- **Esc** stops the reply and puts what was waiting back into the box.
+- Claude Code and pi cannot be steered this way, so their messages wait for the reply to finish.
+
 ```sh
 avamux ai models avamux                            # profiles and servers it can use
 avamux ai chat new "Hello" --provider avamux --model profile:my-model
@@ -123,10 +157,11 @@ Each message can be copied, inserted into the wiki, or [spoken](#speaking-replie
 
 | Keys | What they do |
 |---|---|
-| Enter | Send |
+| Enter | Send; while a reply is being written, steer it (avamux chats; others wait for the reply) |
+| Alt+Enter | While a reply is being written: send after it |
 | Shift+Enter | New line |
 | Ctrl+V, Shift+Insert | Paste; copied pictures and files become attachments |
-| Esc | Stop the reply |
+| Esc | Stop the reply (and put messages waiting to be sent back into the box) |
 | Ctrl+N | New chat |
 | Ctrl+Enter / Esc | While editing a message or reply: send or save it / cancel |
 

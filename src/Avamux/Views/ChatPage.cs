@@ -58,6 +58,8 @@ public sealed class ChatPage : UserControl, IPage
     private readonly WrapPanel _chips = new() { Margin = new Thickness(0, 0, 0, 6) };
     /// <summary>Prompt templates matching what is typed after "/" (avamux chats).</summary>
     private readonly StackPanel _slash = new() { Spacing = 0, Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
+    /// <summary>Messages sent while the reply is being written, waiting to go.</summary>
+    private readonly StackPanel _queued = new() { Spacing = 2, Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
     private readonly List<AiChatAttachment> _attachments = [];
     private readonly List<string> _pendingFiles = []; // attached before a chat exists
     private readonly Button _send, _stop;
@@ -166,7 +168,7 @@ public sealed class ChatPage : UserControl, IPage
 
         _send = Ui.IconButton(Icons.Send, "Send (Enter)", () => _ = SendAsync(), "Send");
         _send.Classes.Add("accent");
-        _stop = Ui.IconButton(Icons.Stop, "Stop the reply (Esc)", () => { if (_chatId is { } id) _ = Chats.StopAsync(id); }, "Stop");
+        _stop = Ui.IconButton(Icons.Stop, "Stop the reply (Esc)", () => { if (_chatId is { } id) _ = StopAsync(id); }, "Stop");
         _stop.IsVisible = false;
         var attach = Ui.IconButton(Icons.Paperclip, "Attach pictures or files", () => _ = PickFilesAsync());
         _input.AddHandler(KeyDownEvent, OnInputKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -178,6 +180,7 @@ public sealed class ChatPage : UserControl, IPage
             {
                 Children =
                 {
+                    _queued.Dock(Dock.Top),
                     _slash.Dock(Dock.Top),
                     _chips.Dock(Dock.Top),
                     Ui.Apply(Ui.Row(4, attach, _stop, _send), r => { r.VerticalAlignment = VerticalAlignment.Bottom; r.Margin = new Thickness(8, 0, 0, 0); }).Dock(Dock.Right),
@@ -249,7 +252,7 @@ public sealed class ChatPage : UserControl, IPage
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.N && e.KeyModifiers == KeyModifiers.Control && _only is null) { e.Handled = true; NewChat(); }
-            else if (e.Key == Key.Escape && _chatId is { } id && Chats.IsBusy(id)) { e.Handled = true; _ = Chats.StopAsync(id); }
+            else if (e.Key == Key.Escape && _chatId is { } id && Chats.IsBusy(id)) { e.Handled = true; _ = StopAsync(id); }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         Chats.Changed += OnChatsChanged;
@@ -415,7 +418,52 @@ public sealed class ChatPage : UserControl, IPage
     {
         var busy = _chatId is { } id && Chats.IsBusy(id);
         _stop.IsVisible = busy;
-        _send.IsEnabled = !busy;
+        // While a reply is being written, sending steers it (or waits for it): see SendAsync.
+        _send.IsEnabled = true;
+        _placeholder ??= _input.PlaceholderText;
+        ToolTip.SetTip(_send, busy ? "Send now: steers the reply (Enter); Alt+Enter waits until it is done" : "Send (Enter)");
+        _input.PlaceholderText = busy
+            ? "Enter steers the reply (it takes your message after the tools running now), Alt+Enter sends it after the reply, Esc stops"
+            : _placeholder;
+        RefreshQueued();
+    }
+
+    private string? _placeholder;
+
+    /// <summary>What waits to be sent in this chat, above the message box, each with a button to drop it.</summary>
+    private void RefreshQueued()
+    {
+        _queued.Children.Clear();
+        var list = _chatId is { } id ? Chats.Queued(id) : [];
+        var steers = _chatId is { } cid && Chats.SteersNow(cid);
+        for (var i = 0; i < list.Count; i++)
+        {
+            var q = list[i];
+            var index = i;
+            var what = q.Steer && steers ? "Next" : "After the reply";
+            var text = q.Text.ReplaceLineEndings(" ");
+            var line = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            line.Inlines!.Add(new Avalonia.Controls.Documents.Run(what + ": ") { FontWeight = FontWeight.SemiBold, Foreground = Ui.Tk("accent") });
+            line.Inlines.Add(new Avalonia.Controls.Documents.Run(text + (q.Attachments.Count > 0 ? $"  (+{q.Attachments.Count} files)" : "")));
+            var drop = Ui.IconButton(Icons.Close, "Do not send this", () => { if (_chatId is { } c) Chats.Unqueue(c, index); RefreshQueued(); });
+            _queued.Children.Add(new DockPanel { Children = { drop.Dock(Dock.Right), line } });
+        }
+        _queued.IsVisible = list.Count > 0;
+    }
+
+    /// <summary>Stops the reply; what was waiting to be sent goes back into the message box.</summary>
+    private Task StopAsync(string id)
+    {
+        var waiting = Chats.TakeQueued(id);
+        if (waiting.Count > 0)
+        {
+            var text = string.Join("\n\n", waiting.Select(q => q.Text));
+            _input.Text = string.IsNullOrWhiteSpace(_input.Text) ? text : _input.Text + "\n\n" + text;
+            _input.CaretIndex = _input.Text.Length;
+            foreach (var a in waiting.SelectMany(q => q.Attachments)) { _attachments.Add(a); AddChip(a); }
+        }
+        RefreshQueued();
+        return Chats.StopAsync(id);
     }
 
     private void RefreshRing()
@@ -754,7 +802,7 @@ public sealed class ChatPage : UserControl, IPage
         finally { RefreshBusy(); }
     }
 
-    private async Task SendAsync()
+    private async Task SendAsync(bool steer = true)
     {
         var text = (_input.Text ?? "").Trim();
         if (text.Length == 0 && _attachments.Count == 0 && _pendingFiles.Count == 0) return;
@@ -779,6 +827,13 @@ public sealed class ChatPage : UserControl, IPage
         _chips.Children.Clear();
         _input.Text = "";
         _stick = true;
+        if (Chats.IsBusy(id))
+        {
+            // The reply is still being written: this steers it, or waits for it.
+            await Chats.QueueAsync(id, text, attachments, steer);
+            RefreshQueued();
+            return;
+        }
         var send = Chats.SendTypedAsync(id, text, attachments); // the chat's owner (a plugin) may add to it
         RefreshBusy();
         await RunAsync(() => send);
@@ -796,7 +851,8 @@ public sealed class ChatPage : UserControl, IPage
         if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
             e.Handled = true;
-            if (_send.IsEnabled) _ = SendAsync();
+            // Alt+Enter: while a reply is being written, send this after it rather than steering it.
+            if (_send.IsEnabled) _ = SendAsync(steer: !e.KeyModifiers.HasFlag(KeyModifiers.Alt));
             return;
         }
         var paste = e.Key == Key.V && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) || e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift;

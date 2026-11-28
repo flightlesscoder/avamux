@@ -344,12 +344,93 @@ public sealed class ChatService : IAsyncDisposable
     }
 
     /// <summary>Sends a message at the end of the branch shown, and completes when the reply is written.</summary>
-    public Task SendAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments = null)
+    public async Task SendAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments = null)
     {
         var c = Get(chatId);
         AiChatMessage? last;
         lock (c) last = Thread(c).LastOrDefault();
-        return RunAsync(c, last?.Id, text, attachments ?? [], fork: false, forkToken: null);
+        await RunAsync(c, last?.Id, text, attachments ?? [], fork: false, forkToken: null);
+        _ = Task.Run(() => DrainAsync(c.Id));
+    }
+
+    // ---- messages sent while a reply is being written ----
+
+    /// <summary>A message waiting for the reply being written: to steer it (taken as soon as the provider can), or to follow it.</summary>
+    public sealed record QueuedMessage(string Text, IReadOnlyList<AiChatAttachment> Attachments, bool Steer);
+
+    private readonly Dictionary<string, List<QueuedMessage>> _queued = [];
+
+    /// <summary>
+    /// Sends a message while the chat is writing a reply. Steering asks the provider to end its turn at the next safe
+    /// point (after the tools running now) and the message goes next; providers that cannot do that, and follow-ups,
+    /// wait for the turn to finish. Queued messages go one at a time, steering ones first. Not busy: sent now.
+    /// </summary>
+    public Task QueueAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments, bool steer)
+    {
+        var c = Get(chatId);
+        Live? live;
+        lock (_gate)
+        {
+            if (!_live.TryGetValue(c.Id, out live) || !live.Session.IsBusy) live = null;
+            else
+            {
+                if (!_queued.TryGetValue(c.Id, out var list)) _queued[c.Id] = list = [];
+                list.Add(new QueuedMessage(text, attachments ?? [], steer));
+            }
+        }
+        if (live is null) return SendTypedAsync(chatId, text, attachments);
+        if (steer && live.Session is IAiSteerableSession steerable) steerable.YieldSoon();
+        Raise(c.Id);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Whether the chat's provider can be steered (end its turn early for a message sent meanwhile).</summary>
+    public bool SteersNow(string chatId) { lock (_gate) return _live.TryGetValue(chatId, out var l) && l.Session is IAiSteerableSession; }
+
+    /// <summary>What waits to be sent in a chat, in the order it will go.</summary>
+    public IReadOnlyList<QueuedMessage> Queued(string chatId)
+    {
+        lock (_gate) return _queued.TryGetValue(chatId, out var list) ? Order(list) : [];
+    }
+
+    private static List<QueuedMessage> Order(List<QueuedMessage> list) => [.. list.Where(q => q.Steer), .. list.Where(q => !q.Steer)];
+
+    /// <summary>Takes back what waits to be sent (when the reply is stopped, it goes back into the message box).</summary>
+    public IReadOnlyList<QueuedMessage> TakeQueued(string chatId)
+    {
+        List<QueuedMessage>? list;
+        lock (_gate) { _queued.Remove(chatId, out list); }
+        if (list is not null) Raise(chatId);
+        return list is null ? [] : Order(list);
+    }
+
+    /// <summary>Drops one waiting message (by its place in <see cref="Queued"/>).</summary>
+    public void Unqueue(string chatId, int index)
+    {
+        lock (_gate)
+        {
+            if (!_queued.TryGetValue(chatId, out var list)) return;
+            var ordered = Order(list);
+            if (index < 0 || index >= ordered.Count) return;
+            list.Remove(ordered[index]);
+        }
+        Raise(chatId);
+    }
+
+    private async Task DrainAsync(string chatId)
+    {
+        QueuedMessage? next;
+        lock (_gate)
+        {
+            if (_live.TryGetValue(chatId, out var live) && live.Session.IsBusy) return;
+            if (!_queued.TryGetValue(chatId, out var list) || list.Count == 0) return;
+            next = Order(list)[0];
+            list.Remove(next);
+            if (list.Count == 0) _queued.Remove(chatId);
+        }
+        Raise(chatId);
+        try { await SendTypedAsync(chatId, next.Text, next.Attachments); }
+        catch (Exception ex) { Log.Warn("ai", $"Could not send a queued message: {ex.Message}"); }
     }
 
     /// <summary>A chat owner's handler for what is typed in the chat's view: (chat id, text, attachments) → sent.</summary>
@@ -424,6 +505,8 @@ public sealed class ChatService : IAsyncDisposable
 
     public async Task StopAsync(string chatId)
     {
+        // Stopping stops what was waiting too (AI Chat puts it back into the message box first).
+        lock (_gate) _queued.Remove(chatId);
         Live? live;
         lock (_gate) _live.TryGetValue(chatId, out live);
         if (live is not null) await live.Session.AbortAsync();

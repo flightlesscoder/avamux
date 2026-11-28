@@ -137,6 +137,16 @@ public interface IAiSession : IAsyncDisposable
     Task AnswerAsync(string requestId, AiAnswer answer);
 }
 
+/// <summary>
+/// A session that can end its turn early, at the next point where that is safe (once the tools running now have
+/// finished), so a message the user sent meanwhile goes next: steering. Sessions without it finish their turn first.
+/// </summary>
+public interface IAiSteerableSession
+{
+    /// <summary>Ends the turn at the next safe point (it finishes with the stop reason "steered").</summary>
+    void YieldSoon();
+}
+
 public sealed class AiUserMessage
 {
     /// <summary>avamux's id for the message (AI Chat sets it), for providers that note things about it (compaction).</summary>

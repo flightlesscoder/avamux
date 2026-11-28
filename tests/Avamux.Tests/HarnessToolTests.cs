@@ -31,6 +31,8 @@ public class HarnessToolTests
         public HarnessTests.FakeServer Server { get; } = new();
         public ChatService Chats => App.Ai.Chats;
         public List<string> Ran { get; } = [];
+        /// <summary>While set, tools wait for it before they finish.</summary>
+        public TaskCompletionSource? Gate { get; set; }
 
         public Box(bool fullAccess = false)
         {
@@ -48,7 +50,12 @@ public class HarnessToolTests
             Name = name, Description = $"The {name} tool.", Snippet = $"{name} things", Risk = risk,
             Guidelines = [$"Use {name} wisely"],
             InputSchema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["path"] = new JsonObject { ["type"] = "string" } } },
-            Run = call => { lock (Ran) Ran.Add($"{name} {call.Input["path"]} in {call.WorkingDirectory}"); return Task.FromResult(AiToolResult.Ok($"{name} done")); },
+            Run = async call =>
+            {
+                lock (Ran) Ran.Add($"{name} {call.Input["path"]} in {call.WorkingDirectory}");
+                if (Gate is { } gate) await gate.Task;
+                return AiToolResult.Ok($"{name} done");
+            },
         };
 
         public async ValueTask DisposeAsync() { await App.DisposeAsync(); await Server.DisposeAsync(); Sandbox.Dispose(); }
@@ -204,6 +211,69 @@ public class HarnessToolTests
         Assert.Contains("There is no tool 'nope'", tools[0].Output);
         Assert.Contains("not valid JSON", tools[1].Output);
         Assert.Empty(b.Ran);
+    }
+
+    [Fact]
+    public async Task A_message_sent_while_tools_run_steers_the_turn_at_the_next_safe_point()
+    {
+        await using var b = new Box();
+        var chat = b.Chats.Create(new AiChatRequest { ProviderId = "h", WorkingDirectory = b.Sandbox.Root });
+        b.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Server.Script.Enqueue((null, "look", """{"path":"a"}"""));
+        b.Server.Script.Enqueue(("never asked for", null, null)); // the model would have gone on: it is not asked again
+        var sending = b.Chats.SendAsync(chat.Id, "look at a");
+        await Until(() => b.Ran.Count == 1);
+
+        await b.Chats.QueueAsync(chat.Id, "actually, look at b instead", null, steer: true);
+        Assert.True(b.Chats.SteersNow(chat.Id));
+        Assert.Equal("actually, look at b instead", Assert.Single(b.Chats.Queued(chat.Id)).Text);
+        b.Gate.SetResult();
+        await sending.WaitAsync(TimeSpan.FromSeconds(20));
+        await Until(() => ChatService.Thread(chat).Count == 4 && !b.Chats.IsBusy(chat.Id));
+
+        // The tool's result stays, the turn ended there, and the new message went next.
+        var thread = ChatService.Thread(chat);
+        Assert.Equal(["look at a", "", "actually, look at b instead", "never asked for"], thread.Select(m => m.Text));
+        Assert.Equal("look done", thread[1].Tools.Single().Output);
+        var sent = b.Server.LastMessages.Select(m => m!["role"]!.ToString()).ToList();
+        Assert.Equal(["system", "user", "assistant", "tool", "user"], sent);
+        Assert.Empty(b.Chats.Queued(chat.Id));
+    }
+
+    [Fact]
+    public async Task A_follow_up_waits_for_the_whole_reply_and_stopping_hands_back_what_waits()
+    {
+        await using var b = new Box();
+        var chat = b.Chats.Create(new AiChatRequest { ProviderId = "h", WorkingDirectory = b.Sandbox.Root });
+        b.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Server.Script.Enqueue((null, "look", """{"path":"a"}"""));
+        b.Server.Script.Enqueue(("Seen a.", null, null));
+        var sending = b.Chats.SendAsync(chat.Id, "look at a");
+        await Until(() => b.Ran.Count == 1);
+        await b.Chats.QueueAsync(chat.Id, "and then summarize", null, steer: false);
+        b.Gate.SetResult();
+        await sending;
+        await Until(() => ChatService.Thread(chat).Count == 4 && !b.Chats.IsBusy(chat.Id));
+        Assert.Equal(["look at a", "Seen a.", "and then summarize", "Echo: and then summarize"], ChatService.Thread(chat).Select(m => m.Text));
+
+        // Stopped: what waited is handed back, not sent.
+        b.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Server.Script.Enqueue((null, "look", """{"path":"c"}"""));
+        var again = b.Chats.SendAsync(chat.Id, "look at c");
+        await Until(() => b.Ran.Count == 2);
+        await b.Chats.QueueAsync(chat.Id, "one", null, steer: false);
+        await b.Chats.QueueAsync(chat.Id, "two", null, steer: true);
+        Assert.Equal(["two", "one"], b.Chats.Queued(chat.Id).Select(q => q.Text)); // steering first
+        Assert.Equal(["two", "one"], b.Chats.TakeQueued(chat.Id).Select(q => q.Text));
+        await b.Chats.StopAsync(chat.Id);
+        b.Gate.SetResult();
+        await again.WaitAsync(TimeSpan.FromSeconds(20));
+        await Task.Delay(200);
+        Assert.Equal(6, ChatService.Thread(chat).Count);
+
+        // Not busy: a queued message is simply sent.
+        await b.Chats.QueueAsync(chat.Id, "hello", null, steer: true);
+        Assert.Equal("Echo: hello", ChatService.Thread(chat)[^1].Text);
     }
 
     [Fact]
