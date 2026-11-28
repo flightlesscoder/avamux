@@ -38,6 +38,10 @@ public sealed class McpPlugin : IAvamuxPlugin
         _host = null;
     }
 
+    /// <summary>A profile's tools as written on the command line: "tool:read, tool:bash=ask".</summary>
+    internal static string ToolsText(AiToolProfile p) =>
+        p.Tools.Count == 0 ? "(none)" : string.Join(", ", p.Tools.Select(t => t.Value is { } m ? $"{t.Key}={ToolHost.Name(m)}" : t.Key));
+
     internal static void AddCommands(IPluginContext context, ToolHost host)
     {
         var provider = PluginCommandParam.Option("provider", "For one AI provider (its id).");
@@ -52,7 +56,7 @@ public sealed class McpPlugin : IAvamuxPlugin
                 var scope = new AiToolScope(a.Str("provider") ?? "", a.Str("chat"), Environment.CurrentDirectory);
                 var list = host.Switches(scope).Select(s => (JsonNode)new JsonObject
                 {
-                    ["key"] = s.Key, ["name"] = new string(' ', s.Level * 2) + s.Name, ["on"] = s.On, ["risk"] = s.Risk?.ToString().ToLowerInvariant(),
+                    ["key"] = s.Key, ["name"] = new string(' ', s.Level * 2) + s.Name, ["mode"] = s.Mixed ? "mixed" : ToolHost.Name(s.Mode), ["risk"] = s.Risk?.ToString().ToLowerInvariant(),
                     ["description"] = s.Description.Length > 90 ? s.Description[..90] + "…" : s.Description,
                 }).ToArray();
                 return Task.FromResult<JsonNode?>(new JsonArray(list));
@@ -61,26 +65,22 @@ public sealed class McpPlugin : IAvamuxPlugin
         context.AddCommand(new PluginCommand
         {
             Name = "mcp set",
-            Help = "Switches a category, pack or tool on or off (or back to its default): avamux-wide, or for a provider or chat.",
+            Help = "Sets a category, pack or tool to on (used freely), ask (asks before each use) or off, or back to default: avamux-wide, or for a provider or chat.",
             Params =
             [
                 PluginCommandParam.Arg("key", "category:<id>, pack:<id> or tool:<name> (see `avamux mcp tools`).", true),
-                PluginCommandParam.Arg("value", "on, off or default.", true), provider, chat,
+                PluginCommandParam.Arg("value", "on, ask, off, or default (follow the next level; nobody chose: reads on, the rest ask).", true), provider, chat,
             ],
             Run = a =>
             {
                 var key = a.Require("key");
-                bool? on = a.Require("value").ToLowerInvariant() switch
-                {
-                    "on" or "true" or "yes" => true,
-                    "off" or "false" or "no" => false,
-                    "default" or "reset" or "inherit" => null,
-                    var v => throw new ArgumentException($"'{v}' is not on, off or default."),
-                };
+                var value = a.Require("value");
+                AiToolMode? on = value.ToLowerInvariant() is "default" or "reset" or "inherit" ? null
+                    : ToolHost.Parse(value) ?? throw new ArgumentException($"'{value}' is not on, ask, off or default.");
                 if (a.Str("chat") is { Length: > 0 } c) host.SetForChat(c, key, on);
                 else if (a.Str("provider") is { Length: > 0 } p) host.SetForProvider(p, key, on);
                 else host.SetGlobal(key, on);
-                return Task.FromResult<JsonNode?>($"{key}: {(on is null ? "default" : on.Value ? "on" : "off")}");
+                return Task.FromResult<JsonNode?>($"{key}: {(on is null ? "default" : ToolHost.Name(on.Value))}");
             },
         });
         context.AddCommand(new PluginCommand
@@ -93,7 +93,7 @@ public sealed class McpPlugin : IAvamuxPlugin
                 var settings = host.Snapshot();
                 var list = host.Profiles.Select(p => (JsonNode)new JsonObject
                 {
-                    ["id"] = p.Id, ["name"] = p.Name, ["tools"] = string.Join(", ", p.On),
+                    ["id"] = p.Id, ["name"] = p.Name, ["tools"] = ToolsText(p),
                     ["usedBy"] = string.Join(", ", new[] { settings.DefaultProfile == p.Id ? "avamux (default)" : null }
                         .Concat(settings.ProviderProfiles.Where(x => x.Value == p.Id).Select(x => "provider " + x.Key))
                         .Concat(a.Str("chat") is { } c && host.ChatProfile(c) == p.Id ? ["this chat"] : Array.Empty<string>())
@@ -110,17 +110,23 @@ public sealed class McpPlugin : IAvamuxPlugin
             Params =
             [
                 PluginCommandParam.Arg("name", "Its name (\"Networking and network troubleshooting\").", true),
-                PluginCommandParam.Option("tools", "What it turns on, comma separated: tool:<name>, pack:<id> or category:<id> (a bare name is a tool).", true),
+                PluginCommandParam.Option("tools", "What it offers, comma separated: tool:<name>, pack:<id> or category:<id> (a bare name is a tool), each with =on, =ask or =off, or nothing for the tool's own default (reads on, the rest ask).", true),
                 PluginCommandParam.Option("description", "A line about what it is for."),
             ],
             Run = a =>
             {
                 var name = a.Require("name");
-                var on = a.Require("tools").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(k => k.Contains(':') ? k : "tool:" + k).ToList();
+                var tools = new Dictionary<string, AiToolMode?>();
+                foreach (var item in a.Require("tools").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var eq = item.IndexOf('=');
+                    var key = eq < 0 ? item : item[..eq].Trim();
+                    if (!key.Contains(':')) key = "tool:" + key;
+                    tools[key] = eq < 0 ? null : ToolHost.Parse(item[(eq + 1)..]) ?? throw new ArgumentException($"'{item}': write on, ask or off after =.");
+                }
                 var existing = host.Profile(name);
-                var saved = host.SaveProfile(new AiToolProfile(existing?.Id ?? "", existing is null ? name : existing.Name, a.Str("description") ?? existing?.Description ?? "", on));
-                return Task.FromResult<JsonNode?>($"{saved.Name} ({saved.Id}): {string.Join(", ", saved.On)}");
+                var saved = host.SaveProfile(new AiToolProfile(existing?.Id ?? "", existing is null ? name : existing.Name, a.Str("description") ?? existing?.Description ?? "", tools));
+                return Task.FromResult<JsonNode?>($"{saved.Name} ({saved.Id}): {ToolsText(saved)}");
             },
         });
         context.AddCommand(new PluginCommand

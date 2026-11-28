@@ -566,25 +566,26 @@ public sealed class ChatPage : UserControl, IPage
         };
 
         var switches = host.Switches(scope);
-        void All(bool on)
+        // All of them at once: each category set for this chat (what was set for single tools goes).
+        var everything = switches.Where(x => x.Level == 0).Select(x => x.Mode).Distinct().ToList();
+        var all = ModePicker(everything.Count == 1 && switches.Where(x => x.Level == 0).All(x => !x.Mixed) ? everything[0] : null, false, mode =>
         {
-            foreach (var sw in switches.Where(x => x.ChatOverride)) host.SetForChat(chatId, sw.Key, null);
-            foreach (var sw in switches.Where(x => x.Level == 0)) host.SetForChat(chatId, sw.Key, on);
+            foreach (var sw in switches.Where(x => x.Level == 0)) host.SetForChat(chatId, sw.Key, mode);
             Redraw();
-        }
+        });
         var buttons = Ui.Row(4,
-            Ui.TextButton("All", () => All(true)), Ui.TextButton("None", () => All(false)),
+            new TextBlock { Text = "All", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) }, all,
             Ui.TextButton("Reset", () =>
             {
                 foreach (var sw in switches.Where(x => x.ChatOverride)) host.SetForChat(chatId, sw.Key, null);
                 host.SetChatProfile(chatId, null);
                 Redraw();
-            }),
+            }, "Back to what the provider and avamux say"),
             Ui.TextButton("Save as profile…", () => _ = SaveToolsAsProfileAsync(host, scope)));
-        ToolTip.SetTip(buttons.Children[2], "Back to what the provider and avamux say");
 
-        var panel = new StackPanel { Spacing = 1, MinWidth = 340 };
+        var panel = new StackPanel { Spacing = 1, MinWidth = 420 };
         panel.Children.Add(new TextBlock { Text = _chatId is null ? "Tools for the new chat" : "Tools for this chat", FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(new TextBlock { Text = "On: used freely. Ask: you are asked each time. Off: not offered.", FontSize = 11.5, Foreground = Ui.Dim, Margin = new Thickness(0, 2, 0, 0) });
         panel.Children.Add(new TextBlock { Text = "Profile", FontSize = 11.5, Foreground = Ui.Dim, Margin = new Thickness(0, 6, 0, 2) });
         panel.Children.Add(profiles);
         panel.Children.Add(new Border { Child = buttons, Margin = new Thickness(0, 6, 0, 2) });
@@ -594,22 +595,35 @@ public sealed class ChatPage : UserControl, IPage
             // A category's only pack, named as the category ("Files", "Files"), is not shown twice.
             if (sw.Level == 1 && i > 0 && switches[i - 1].Level == 0 && switches[i - 1].Name == sw.Name
                 && !switches.Skip(i + 1).TakeWhile(x => x.Level > 0).Any(x => x.Level == 1)) continue;
-            var label = sw.Name + (sw.Risk is AiToolRisk.Destructive ? "  (always asks)" : sw.Risk is { } r && r != AiToolRisk.Read ? "  (asks)" : "");
-            Control text = new TextBlock { Text = label, FontSize = sw.Level == 0 ? 13 : 12, FontWeight = sw.Level < 2 ? FontWeight.SemiBold : FontWeight.Normal };
-            if (sw.ChatOverride) text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { text, new TextBlock { Text = "changed here", FontSize = 11, Foreground = Ui.Tk("accent"), VerticalAlignment = VerticalAlignment.Center } } };
-            var box = new CheckBox { IsChecked = sw.Partial ? null : sw.On, Content = text, Margin = new Thickness(sw.Level * 18, sw.Level == 0 ? 6 : 0, 0, 0), MinHeight = 24 };
-            ToolTip.SetTip(box, sw.Description);
+            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(sw.Level * 18, sw.Level == 0 ? 6 : 0, 8, 0) };
+            label.Children.Add(new TextBlock { Text = sw.Name, FontSize = sw.Level == 0 ? 13 : 12, FontWeight = sw.Level < 2 ? FontWeight.SemiBold : FontWeight.Normal, VerticalAlignment = VerticalAlignment.Center });
+            if (sw.Risk is AiToolRisk.Destructive) label.Children.Add(new TextBlock { Text = "cannot be undone", FontSize = 11, Foreground = Ui.Tk("danger"), VerticalAlignment = VerticalAlignment.Center });
+            if (sw.Mixed) label.Children.Add(new TextBlock { Text = "mixed", FontSize = 11, Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center });
+            if (sw.ChatOverride) label.Children.Add(new TextBlock { Text = "changed here", FontSize = 11, Foreground = Ui.Tk("accent"), VerticalAlignment = VerticalAlignment.Center });
+            ToolTip.SetTip(label, sw.Description);
             var key = sw.Key;
-            box.IsCheckedChanged += (_, _) =>
+            var picker = ModePicker(sw.Mixed ? null : sw.Mode, sw.ChatOverride, mode =>
             {
-                var want = box.IsChecked == true;
-                host.SetForChat(chatId, key, null);
-                if (host.Switches(scope).FirstOrDefault(x => x.Key == key) is { } now && (now.On != want || now.Partial)) host.SetForChat(chatId, key, want);
+                host.SetForChat(chatId, key, mode);
                 Dispatcher.UIThread.Post(Redraw);
-            };
-            panel.Children.Add(box);
+            });
+            panel.Children.Add(new DockPanel { Margin = new Thickness(0, 1), Children = { picker.Dock(Dock.Right), label } });
         }
         return new ScrollViewer { Content = panel, MaxHeight = 560 };
+    }
+
+    /// <summary>Off / Ask / On; clicking the chosen one again on a row set here goes back to what it would be otherwise.</summary>
+    internal static StackPanel ModePicker(AiToolMode? current, bool setHere, Action<AiToolMode?> changed)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var (mode, text, tip) in new[] { (AiToolMode.Off, "Off", "Not offered"), (AiToolMode.Ask, "Ask", "Asks you before each use"), (AiToolMode.On, "On", "Used freely") })
+        {
+            var b = new Avalonia.Controls.Primitives.ToggleButton { Content = text, IsChecked = current == mode, Padding = new Thickness(9, 2), MinWidth = 42, FontSize = 12, HorizontalContentAlignment = HorizontalAlignment.Center };
+            ToolTip.SetTip(b, current == mode && setHere ? tip + " (click again to follow the provider and avamux)" : tip);
+            b.Click += (_, _) => changed(current == mode && setHere ? null : mode);
+            panel.Children.Add(b);
+        }
+        return panel;
     }
 
     /// <summary>Saves the tools this chat has on now as a profile, and gives the chat that profile.</summary>
@@ -617,11 +631,11 @@ public sealed class ChatPage : UserControl, IPage
     {
         var name = await Ui.PromptAsync(Ui.Owner(this), "Save tools as a profile", "Name (\"Read only research\", \"Networking\"…)", "");
         if (string.IsNullOrWhiteSpace(name)) return;
-        var on = host.ToolsFor(scope).Select(t => "tool:" + t.Tool.Name).ToList();
-        var saved = host.SaveProfile(new AiToolProfile("", name.Trim(), "", on));
+        var tools = host.ToolsFor(scope).ToDictionary(t => "tool:" + t.Tool.Name, t => (AiToolMode?)(t.Ask ? AiToolMode.Ask : AiToolMode.On));
+        var saved = host.SaveProfile(new AiToolProfile("", name.Trim(), "", tools));
         foreach (var sw in host.Switches(scope).Where(x => x.ChatOverride)) host.SetForChat(scope.ChatId!, sw.Key, null);
         host.SetChatProfile(scope.ChatId!, saved.Id);
-        Ui.Toast(this, "Profile saved", $"{saved.Name}: {on.Count} tools. Settings → Plugins → MCP tools edits it.");
+        Ui.Toast(this, "Profile saved", $"{saved.Name}: {tools.Count} tools. Settings → Plugins → MCP tools edits it.");
     }
 
     // ---- the model server a pi chat needs ----

@@ -66,7 +66,8 @@ Because avamux holds the conversation, it gives the model all of it on every tur
 **Tools** come from the [MCP tools](mcp.md) plugin, which is ready to install but not installed with avamux. Once it
 is installed, avamux chats get files and a shell, as pi has them, and the tools other plugins add. They also get
 instructions from `AGENTS.md` and `CLAUDE.md`, and skills. The **Tools** button in the chat's header chooses which tools
-the chat may use. Reads run freely; anything that changes something asks first. Without the plugin, an avamux chat is
+the chat may use, and how: each is on (used freely), ask (you are asked each time) or off. Until you choose, reads
+are on and everything else asks. Without the plugin, an avamux chat is
 a plain conversation.
 
 **Long conversations are compacted**, as pi does it:

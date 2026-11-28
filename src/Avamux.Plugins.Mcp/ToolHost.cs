@@ -5,10 +5,12 @@ using Avamux.Plugins;
 namespace Avamux.Plugins.Mcp;
 
 /// <summary>
-/// Hands tools to models, as the switches say. A switch is a key ("category:shell", "pack:files", "tool:bash") set on
-/// or off at one of three levels: avamux-wide, for a provider, or for a chat. For each tool the narrowest level that
-/// says anything decides (chat, then provider, then avamux-wide), and within a level the most specific key (tool, then
-/// pack, then category). Anything nobody switched is on. Kept in config.json in the plugin's data folder.
+/// Hands tools to models, as the settings say. A setting is a key ("category:shell", "pack:files", "tool:bash") set to
+/// on (used freely), ask (the user is asked before each use) or off, at one of three levels: avamux-wide, for a
+/// provider, or for a chat; or a profile stands in for the provider and avamux-wide levels. For each tool the narrowest
+/// level that says anything decides (chat, then profile or provider, then avamux-wide), and within a level the most
+/// specific key (tool, then pack, then category). Nobody chose: reads are on, everything else asks. Kept in
+/// config.json in the plugin's data folder.
 /// </summary>
 public sealed class ToolHost : IAiToolHost
 {
@@ -43,11 +45,11 @@ public sealed class ToolHost : IAiToolHost
     public sealed class Settings
     {
         /// <summary>avamux-wide.</summary>
-        public Dictionary<string, bool> Switches { get; set; } = [];
+        public Dictionary<string, AiToolMode> Switches { get; set; } = [];
         /// <summary>Per provider id.</summary>
-        public Dictionary<string, Dictionary<string, bool>> Providers { get; set; } = [];
+        public Dictionary<string, Dictionary<string, AiToolMode>> Providers { get; set; } = [];
         /// <summary>Per chat id.</summary>
-        public Dictionary<string, Dictionary<string, bool>> Chats { get; set; } = [];
+        public Dictionary<string, Dictionary<string, AiToolMode>> Chats { get; set; } = [];
         /// <summary>The profiles, by id. Null until first loaded: then the starter ones are written.</summary>
         public Dictionary<string, ProfileData>? Profiles { get; set; }
         /// <summary>The profile new chats and providers without one use; null: none (the switches alone decide).</summary>
@@ -62,31 +64,73 @@ public sealed class ToolHost : IAiToolHost
     {
         public string Name { get; set; } = "";
         public string Description { get; set; } = "";
-        public List<string> On { get; set; } = [];
+        /// <summary>What it names, each with on, ask, off, or null for the tool's own default.</summary>
+        public Dictionary<string, AiToolMode?> Tools { get; set; } = [];
+        /// <summary>Written before profiles had modes: keys with the tool's own default. Read once into <see cref="Tools"/>.</summary>
+        public List<string>? On { get; set; }
     }
+
+    private static Dictionary<string, AiToolMode?> Defaults(params string[] keys) => keys.ToDictionary(k => k, _ => (AiToolMode?)null);
 
     /// <summary>The profiles a fresh setup starts with (they can be changed or removed).</summary>
     public static readonly IReadOnlyList<AiToolProfile> Starters =
     [
         new("read-only", "Read only", "Look, don't touch: read, list and search files, fetch and search the web.",
-            ["tool:read", "tool:ls", "tool:find", "tool:grep", "category:web"]),
-        new("coding", "Coding", "Files and a shell, as pi has them.", ["category:files", "category:shell"]),
-        new("no-tools", "No tools", "A plain conversation.", []),
+            Defaults("tool:read", "tool:ls", "tool:find", "tool:grep", "category:web")),
+        new("coding", "Coding", "Files and a shell, as pi has them.", Defaults("category:files", "category:shell")),
+        new("no-tools", "No tools", "A plain conversation.", Defaults()),
     ];
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, Converters = { new ModeConverter() },
+    };
+
+    /// <summary>Modes as "on", "ask" and "off"; true and false (switches written before there was ask) read as on and off.</summary>
+    private sealed class ModeConverter : JsonConverter<AiToolMode>
+    {
+        public override AiToolMode Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+        {
+            JsonTokenType.True => AiToolMode.On,
+            JsonTokenType.False => AiToolMode.Off,
+            JsonTokenType.String => Parse(reader.GetString()) ?? throw new JsonException($"'{reader.GetString()}' is not on, ask or off."),
+            _ => throw new JsonException("A tool mode is on, ask or off."),
+        };
+
+        public override void Write(Utf8JsonWriter writer, AiToolMode value, JsonSerializerOptions options) => writer.WriteStringValue(Name(value));
+    }
+
+    public static string Name(AiToolMode mode) => mode switch { AiToolMode.On => "on", AiToolMode.Ask => "ask", _ => "off" };
+
+    public static AiToolMode? Parse(string? text) => text?.Trim().ToLowerInvariant() switch
+    {
+        "on" or "true" or "yes" or "allow" => AiToolMode.On,
+        "ask" => AiToolMode.Ask,
+        "off" or "false" or "no" => AiToolMode.Off,
+        _ => null,
+    };
+
+    /// <summary>A tool's mode when nobody chose one: reads are on, everything else asks.</summary>
+    public static AiToolMode DefaultMode(AiToolRisk risk) => risk == AiToolRisk.Read ? AiToolMode.On : AiToolMode.Ask;
 
     private Settings Load()
     {
         Settings s;
         try { s = File.Exists(_file) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(_file), Json) ?? new() : new(); }
         catch (JsonException) { s = new(); }
+        var save = false;
         if (s.Profiles is null)
         {
-            s.Profiles = Starters.ToDictionary(p => p.Id, p => new ProfileData { Name = p.Name, Description = p.Description, On = [.. p.On] });
-            _settings = s;
-            try { Save(); } catch (IOException) { }
+            s.Profiles = Starters.ToDictionary(p => p.Id, p => new ProfileData { Name = p.Name, Description = p.Description, Tools = new(p.Tools) });
+            save = true;
         }
+        foreach (var p in s.Profiles.Values.Where(p => p.On is not null))
+        {
+            foreach (var key in p.On!) p.Tools.TryAdd(key, null);
+            p.On = null;
+            save = true;
+        }
+        if (save) { _settings = s; try { Save(); } catch (IOException) { } }
         return s;
     }
 
@@ -120,11 +164,14 @@ public sealed class ToolHost : IAiToolHost
         return key;
     }
 
-    private void Set(Func<Settings, Dictionary<string, bool>?> level, Func<Settings, Dictionary<string, bool>> create, string key, bool? on)
+    private void Set(Func<Settings, Dictionary<string, AiToolMode>?> level, Func<Settings, Dictionary<string, AiToolMode>> create, string key, AiToolMode? mode)
     {
+        var under = Under(key);
         lock (_gate)
         {
-            if (on is { } v) create(_settings)[key] = v;
+            // Setting a category or pack sets all of it: what was set for its packs and tools at this level goes.
+            if (level(_settings) is { } here) foreach (var k in under) here.Remove(k);
+            if (mode is { } v) create(_settings)[key] = v;
             else level(_settings)?.Remove(key);
             _settings.Providers = _settings.Providers.Where(p => p.Value.Count > 0).ToDictionary();
             _settings.Chats = _settings.Chats.Where(p => p.Value.Count > 0).ToDictionary();
@@ -133,11 +180,36 @@ public sealed class ToolHost : IAiToolHost
         RaiseChanged();
     }
 
-    public void SetGlobal(string key, bool? on) => Set(s => s.Switches, s => s.Switches, CheckKey(key), on);
-    public void SetForProvider(string providerId, string key, bool? on) =>
-        Set(s => s.Providers.GetValueOrDefault(providerId), s => s.Providers.TryGetValue(providerId, out var d) ? d : s.Providers[providerId] = [], CheckKey(key), on);
-    public void SetForChat(string chatId, string key, bool? on) =>
-        Set(s => s.Chats.GetValueOrDefault(chatId), s => s.Chats.TryGetValue(chatId, out var d) ? d : s.Chats[chatId] = [], CheckKey(key), on);
+    public void SetGlobal(string key, AiToolMode? mode) => Set(s => s.Switches, s => s.Switches, CheckKey(key), mode);
+    public void SetForProvider(string providerId, string key, AiToolMode? mode) =>
+        Set(s => s.Providers.GetValueOrDefault(providerId), s => s.Providers.TryGetValue(providerId, out var d) ? d : s.Providers[providerId] = [], CheckKey(key), mode);
+    public void SetForChat(string chatId, string key, AiToolMode? mode) =>
+        Set(s => s.Chats.GetValueOrDefault(chatId), s => s.Chats.TryGetValue(chatId, out var d) ? d : s.Chats[chatId] = [], CheckKey(key), mode);
+
+    /// <summary>The pack and tool keys inside a category or pack key (nothing for a tool).</summary>
+    public List<string> Under(string key)
+    {
+        var packs = _packs();
+        var named = Named(packs);
+        if (key.StartsWith("category:", StringComparison.Ordinal))
+        {
+            var category = key[9..];
+            return [.. packs.Where(p => p.Category == category).Select(p => "pack:" + p.Id), .. named.Where(n => n.Pack.Category == category).Select(n => "tool:" + n.Name)];
+        }
+        if (key.StartsWith("pack:", StringComparison.Ordinal)) return named.Where(n => n.Pack.Id == key[5..]).Select(n => "tool:" + n.Name).ToList();
+        return [];
+    }
+
+    /// <summary>
+    /// A tool's mode within a profile alone: the most specific key it names (a null mode is the tool's own default),
+    /// or off. For the profile editor.
+    /// </summary>
+    public static AiToolMode InProfile(IReadOnlyDictionary<string, AiToolMode?> tools, AiToolRisk risk, params string[] keys)
+    {
+        foreach (var key in keys)
+            if (tools.TryGetValue(key, out var mode)) return mode ?? DefaultMode(risk);
+        return AiToolMode.Off;
+    }
 
     /// <summary>Forgets a chat's switches (when it is deleted).</summary>
     public void ForgetChat(string chatId) { lock (_gate) if (_settings.Chats.Remove(chatId) | _settings.ChatProfiles.Remove(chatId)) Save(); }
@@ -159,7 +231,7 @@ public sealed class ToolHost : IAiToolHost
 
     public IReadOnlyList<AiToolProfile> Profiles
     {
-        get { lock (_gate) return (_settings.Profiles ?? []).Select(p => new AiToolProfile(p.Key, p.Value.Name, p.Value.Description, [.. p.Value.On])).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList(); }
+        get { lock (_gate) return (_settings.Profiles ?? []).Select(p => new AiToolProfile(p.Key, p.Value.Name, p.Value.Description, new Dictionary<string, AiToolMode?>(p.Value.Tools))).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList(); }
     }
 
     public AiToolProfile? Profile(string idOrName)
@@ -173,7 +245,7 @@ public sealed class ToolHost : IAiToolHost
     public AiToolProfile SaveProfile(AiToolProfile profile)
     {
         if (string.IsNullOrWhiteSpace(profile.Name)) throw new ArgumentException("A profile needs a name.");
-        foreach (var key in profile.On) CheckKey(key, allowUnused: true);
+        foreach (var key in profile.Tools.Keys) CheckKey(key, allowUnused: true);
         var id = profile.Id;
         lock (_gate)
         {
@@ -186,7 +258,7 @@ public sealed class ToolHost : IAiToolHost
                 id = stem;
                 for (var n = 2; _settings.Profiles.ContainsKey(id); n++) id = $"{stem}-{n}";
             }
-            _settings.Profiles[id] = new ProfileData { Name = profile.Name.Trim(), Description = profile.Description.Trim(), On = profile.On.Distinct().ToList() };
+            _settings.Profiles[id] = new ProfileData { Name = profile.Name.Trim(), Description = profile.Description.Trim(), Tools = new(profile.Tools) };
             Save();
         }
         RaiseChanged();
@@ -238,24 +310,29 @@ public sealed class ToolHost : IAiToolHost
     public string? ChatProfile(string chatId) { lock (_gate) return _settings.ChatProfiles.GetValueOrDefault(chatId); }
 
     /// <summary>
-    /// The chat's own switches, then: with a profile in force, the profile (a key it names is on, anything else off);
-    /// without one, the provider's switches and avamux-wide ones (anything not switched is on).
+    /// A tool's mode: the chat's own setting, then the profile in force (a key it names, else off) or, without one, the
+    /// provider's settings and avamux-wide ones; nobody chose: on for reads, ask for the rest.
     /// </summary>
-    private bool Resolve(AiToolScope scope, params string[] keys)
+    private AiToolMode Resolve(AiToolScope scope, AiToolRisk risk, params string[] keys)
     {
         var profile = ProfileFor(scope);
         lock (_gate)
         {
             if (scope.ChatId is { } c && _settings.Chats.TryGetValue(c, out var chat))
                 foreach (var key in keys)
-                    if (chat.TryGetValue(key, out var on)) return on;
-            if (profile is not null) return keys.Any(profile.On.Contains);
+                    if (chat.TryGetValue(key, out var mode)) return mode;
+            if (profile is not null)
+            {
+                foreach (var key in keys)
+                    if (profile.Tools.TryGetValue(key, out var mode)) return mode ?? DefaultMode(risk);
+                return AiToolMode.Off;
+            }
             foreach (var level in new[] { _settings.Providers.GetValueOrDefault(scope.ProviderId), _settings.Switches })
                 if (level is not null)
                     foreach (var key in keys)
-                        if (level.TryGetValue(key, out var on)) return on;
+                        if (level.TryGetValue(key, out var mode)) return mode;
         }
-        return true;
+        return DefaultMode(risk);
     }
 
     /// <summary>
@@ -276,21 +353,25 @@ public sealed class ToolHost : IAiToolHost
         return list;
     }
 
-    private bool IsOn(AiToolScope scope, AiToolPack pack, string name) => Resolve(scope, "tool:" + name, "pack:" + pack.Id, "category:" + pack.Category);
+    private AiToolMode ModeOf(AiToolScope scope, AiToolPack pack, AiTool tool, string name) =>
+        Resolve(scope, tool.Risk, "tool:" + name, "pack:" + pack.Id, "category:" + pack.Category);
 
     public IReadOnlyList<AiOfferedTool> ToolsFor(AiToolScope scope) =>
-        Named().Where(n => IsOn(scope, n.Pack, n.Name))
-            .Select(n => new AiOfferedTool(n.Name == n.Tool.Name ? n.Tool : new AiTool
+        Named().Select(n => (n, Mode: ModeOf(scope, n.Pack, n.Tool, n.Name))).Where(x => x.Mode != AiToolMode.Off)
+            .Select(x => new AiOfferedTool(x.n.Name == x.n.Tool.Name ? x.n.Tool : new AiTool
             {
-                Name = n.Name, Description = n.Tool.Description, Snippet = n.Tool.Snippet, Guidelines = n.Tool.Guidelines,
-                InputSchema = n.Tool.InputSchema, Risk = n.Tool.Risk, Run = n.Tool.Run,
-            }, n.Pack)).ToList();
+                Name = x.n.Name, Description = x.n.Tool.Description, Snippet = x.n.Tool.Snippet, Guidelines = x.n.Tool.Guidelines,
+                InputSchema = x.n.Tool.InputSchema, Risk = x.n.Tool.Risk, Run = x.n.Tool.Run,
+            }, x.n.Pack, x.Mode == AiToolMode.Ask)).ToList();
 
     public IReadOnlyList<AiToolSwitch> Switches(AiToolScope scope)
     {
-        Dictionary<string, bool>? chat = null;
+        Dictionary<string, AiToolMode>? chat = null;
         lock (_gate) if (scope.ChatId is { } c) _settings.Chats.TryGetValue(c, out chat);
         bool Over(string key) => chat?.ContainsKey(key) == true;
+        // A category or pack is what all its tools are; when they differ it is mixed.
+        static (AiToolMode Mode, bool Mixed) Of(List<AiToolMode> modes) =>
+            modes.Distinct().Count() == 1 ? (modes[0], false) : (modes.Max(), true);
         var list = new List<AiToolSwitch>();
         var packs = _packs();
         var named = Named(packs);
@@ -300,15 +381,16 @@ public sealed class ToolHost : IAiToolHost
             var (name, description) = CategoryNames.TryGetValue(category, out var n) ? n : (category, "");
             var ck = "category:" + category;
             var inCategory = packs.Where(p => p.Category == category).ToList();
-            var categoryTools = named.Where(n => n.Pack.Category == category).Select(n => IsOn(scope, n.Pack, n.Name)).ToList();
-            list.Add(new AiToolSwitch(ck, name, description, 0, categoryTools.Any(x => x), Over(ck), Partial: categoryTools.Distinct().Count() > 1));
+            var (cm, cmixed) = Of(named.Where(x => x.Pack.Category == category).Select(x => ModeOf(scope, x.Pack, x.Tool, x.Name)).ToList());
+            list.Add(new AiToolSwitch(ck, name, description, 0, cm, Over(ck), Mixed: cmixed));
             foreach (var pack in inCategory)
             {
                 var pk = "pack:" + pack.Id;
-                var tools = named.Where(n => n.Pack == pack).Select(n => (n.Tool, n.Name, On: IsOn(scope, pack, n.Name))).ToList();
-                list.Add(new AiToolSwitch(pk, pack.Name, pack.Description, 1, tools.Any(x => x.On), Over(pk), Partial: tools.Select(x => x.On).Distinct().Count() > 1));
-                foreach (var (tool, toolName, on) in tools)
-                    list.Add(new AiToolSwitch("tool:" + toolName, toolName, tool.Description, 2, on, Over("tool:" + toolName), tool.Risk));
+                var tools = named.Where(x => x.Pack == pack).Select(x => (x.Tool, x.Name, Mode: ModeOf(scope, pack, x.Tool, x.Name))).ToList();
+                var (pm, pmixed) = tools.Count == 0 ? (AiToolMode.Off, false) : Of(tools.Select(t => t.Mode).ToList());
+                list.Add(new AiToolSwitch(pk, pack.Name, pack.Description, 1, pm, Over(pk), Mixed: pmixed));
+                foreach (var (tool, toolName, mode) in tools)
+                    list.Add(new AiToolSwitch("tool:" + toolName, toolName, tool.Description, 2, mode, Over("tool:" + toolName), tool.Risk));
             }
         }
         return list;

@@ -27,45 +27,58 @@ public class McpPluginTests
     private static List<string> Names(ToolHost host, string provider = "p", string? chat = null) =>
         host.ToolsFor(new AiToolScope(provider, chat, "/")).Select(t => t.Tool.Name).ToList();
 
+    private static List<string> Asked(ToolHost host, string provider = "p", string? chat = null) =>
+        host.ToolsFor(new AiToolScope(provider, chat, "/")).Where(t => t.Ask).Select(t => t.Tool.Name).ToList();
+
     [Fact]
-    public void Switches_go_from_the_narrowest_level_and_the_most_specific_key()
+    public void Each_tool_is_on_ask_or_off_from_the_narrowest_level_and_the_most_specific_key()
     {
         using var box = new Sandbox();
         var host = new ToolHost(box.Root, Packs);
-        // Everything is on to begin with; a second tool of the same name is offered under its pack's name.
+        // Nobody chose: everything is offered (a second tool of the same name under its pack's name); reads are on, the rest ask.
         Assert.Equal(["read", "write", "bash", "router_info", "router_read"], Names(host));
+        Assert.Equal(["write", "bash"], Asked(host));
 
-        host.SetGlobal("category:shell", false);
-        host.SetGlobal("pack:router", false);
+        host.SetGlobal("category:shell", AiToolMode.Off);
+        host.SetGlobal("pack:router", AiToolMode.Off);
         Assert.Equal(["read", "write"], Names(host));
 
-        // A tool switched on wins over its category being off, at the same level.
-        host.SetGlobal("tool:bash", true);
-        Assert.Contains("bash", Names(host));
+        // The user decides how much they are asked: write runs freely, bash comes back but asks.
+        host.SetGlobal("tool:write", AiToolMode.On);
+        host.SetGlobal("tool:bash", AiToolMode.Ask);
+        Assert.Equal(["read", "write", "bash"], Names(host));
+        Assert.Equal(["bash"], Asked(host));
 
         // A provider can differ from avamux-wide, and a chat from its provider.
-        host.SetForProvider("p", "category:files", false);
+        host.SetForProvider("p", "category:files", AiToolMode.Off);
         Assert.Equal(["bash"], Names(host));
         Assert.Equal(["read", "write", "bash"], Names(host, provider: "other"));
-        host.SetForChat("c1", "tool:write", true);
+        host.SetForChat("c1", "tool:write", AiToolMode.Ask);
         Assert.Equal(["write", "bash"], Names(host, chat: "c1"));
-        Assert.Equal(["bash"], Names(host, chat: "c2"));
+        Assert.Equal(["write", "bash"], Asked(host, chat: "c1"));
 
         var switches = host.Switches(new AiToolScope("p", "c1", "/"));
         Assert.True(switches.Single(s => s.Key == "tool:write").ChatOverride);
-        Assert.True(switches.Single(s => s.Key == "pack:files").Partial); // write on for the chat, read off for the provider
+        Assert.Equal(AiToolMode.Ask, switches.Single(s => s.Key == "tool:write").Mode);
+        Assert.True(switches.Single(s => s.Key == "pack:files").Mixed); // write asks, read is off
         Assert.Equal(["category:files", "pack:files", "tool:read", "tool:write"], switches.Take(4).Select(s => s.Key));
 
-        // Kept on disk; going back to the default removes the key.
+        // Setting a group sets all of it at that level: what was set for its tools there goes.
+        host.SetForChat("c1", "category:files", AiToolMode.On);
+        Assert.Empty(Asked(host, chat: "c1").Where(n => n is "read" or "write"));
+        Assert.Equal(["category:files"], host.Snapshot().Chats["c1"].Keys);
+
+        // Kept on disk (written as "on", "ask", "off"; true and false from before still read); default removes the key.
+        File.WriteAllText(Path.Combine(box.Root, "config.json"), File.ReadAllText(Path.Combine(box.Root, "config.json")).Replace("\"tool:bash\": \"ask\"", "\"tool:bash\": true"));
         var again = new ToolHost(box.Root, Packs);
-        Assert.Equal(["write", "bash"], Names(again, chat: "c1"));
-        again.SetForChat("c1", "tool:write", null);
+        Assert.Equal(AiToolMode.On, again.Snapshot().Switches["tool:bash"]);
+        again.SetForChat("c1", "category:files", null);
         Assert.Empty(again.Snapshot().Chats);
-        Assert.Throws<ArgumentException>(() => again.SetGlobal("pack:nope", false));
+        Assert.Throws<ArgumentException>(() => again.SetGlobal("pack:nope", AiToolMode.Off));
     }
 
     [Fact]
-    public void A_profile_in_force_says_exactly_which_tools_and_a_chat_can_still_change_single_ones()
+    public void A_profile_in_force_says_exactly_which_tools_and_how_and_a_chat_can_still_change_single_ones()
     {
         using var box = new Sandbox();
         var host = new ToolHost(box.Root, Packs);
@@ -73,17 +86,19 @@ public class McpPluginTests
         Assert.Equal(["Coding", "No tools", "Read only"], host.Profiles.Select(p => p.Name));
         Assert.Null(host.ProfileFor(new AiToolScope("p", "c", "/")));
 
-        var net = host.SaveProfile(new AiToolProfile("", "Networking and network troubleshooting", "Routers and pings", ["category:network", "tool:bash", "tool:read"]));
+        var net = host.SaveProfile(new AiToolProfile("", "Networking and network troubleshooting", "Routers and pings",
+            new Dictionary<string, AiToolMode?> { ["category:network"] = AiToolMode.On, ["tool:bash"] = AiToolMode.Ask, ["tool:read"] = null }));
         Assert.Equal("networking-and-network-troubleshooting", net.Id);
-        host.SetGlobal("category:shell", false); // avamux-wide switches do not count while a profile is in force
+        host.SetGlobal("category:shell", AiToolMode.Off); // avamux-wide settings do not count while a profile is in force
 
         host.SetChatProfile("c1", net.Id);
         Assert.Equal(["read", "bash", "router_info", "router_read"], Names(host, chat: "c1"));
-        host.SetForChat("c1", "tool:router_read", false);
-        host.SetForChat("c1", "tool:write", true);
+        Assert.Equal(["bash"], Asked(host, chat: "c1")); // read: its own default (on); router: on as the profile says
+        host.SetForChat("c1", "tool:router_read", AiToolMode.Off);
+        host.SetForChat("c1", "tool:write", AiToolMode.Ask);
         Assert.Equal(["read", "write", "bash", "router_info"], Names(host, chat: "c1"));
         var switches = host.Switches(new AiToolScope("p", "c1", "/"));
-        Assert.True(switches.Single(x => x.Key == "pack:router").Partial); // router_info on, router_read switched off here
+        Assert.True(switches.Single(x => x.Key == "pack:router").Mixed);
         Assert.True(switches.Single(x => x.Key == "tool:write").ChatOverride);
 
         // A provider's profile applies to its chats; avamux's default to the rest; "" is no profile for one chat.
@@ -91,8 +106,9 @@ public class McpPluginTests
         Assert.Equal(["read"], Names(host, chat: "c2"));
         host.SetDefaultProfile("coding");
         Assert.Equal(["read", "write", "bash"], Names(host, provider: "other", chat: "c3"));
+        Assert.Equal(["write", "bash"], Asked(host, provider: "other", chat: "c3"));
         host.SetChatProfile("c4", "");
-        Assert.Equal(["read", "write", "router_info", "router_read"], Names(host, chat: "c4")); // the switches: shell is off
+        Assert.Equal(["read", "write", "router_info", "router_read"], Names(host, chat: "c4")); // the settings: shell is off
 
         // Choices made for a chat before it existed move to it; a deleted chat's are forgotten.
         host.SetChatProfile("draft-1", "no-tools");
@@ -107,9 +123,21 @@ public class McpPluginTests
         Assert.Equal(["read", "write", "bash"], Names(host, chat: "c2")); // back to avamux's default, coding
         var again = new ToolHost(box.Root, Packs);
         Assert.Equal(["read", "write", "bash", "router_info"], Names(again, chat: "c1"));
-        Assert.Contains(again.Profiles, p => p.Name == "Networking and network troubleshooting");
-        Assert.Throws<ArgumentException>(() => again.SaveProfile(new AiToolProfile("", " ", "", [])));
+        Assert.Equal(AiToolMode.Ask, again.Profile(net.Id)!.Tools["tool:bash"]);
+        Assert.Throws<ArgumentException>(() => again.SaveProfile(new AiToolProfile("", " ", "", new Dictionary<string, AiToolMode?>())));
         Assert.Throws<KeyNotFoundException>(() => again.SetChatProfile("c1", "nope"));
+    }
+
+    [Fact]
+    public void Profiles_written_before_modes_are_read_with_each_tools_own_default()
+    {
+        using var box = new Sandbox();
+        File.WriteAllText(Path.Combine(box.Root, "config.json"), """{"Profiles":{"old":{"Name":"Old","Description":"","On":["tool:read","tool:bash"]}}}""");
+        var host = new ToolHost(box.Root, Packs);
+        host.SetChatProfile("c", "old");
+        Assert.Equal(["read", "bash"], Names(host, chat: "c"));
+        Assert.Equal(["bash"], Asked(host, chat: "c"));
+        Assert.DoesNotContain("\"On\"", File.ReadAllText(Path.Combine(box.Root, "config.json")));
     }
 
     private static AiToolCall Call(string cwd, string json, CancellationToken ct = default) =>
@@ -239,7 +267,7 @@ public class McpPluginTests
         Assert.Equal(["read", "write", "edit", "ls", "find", "grep", "bash"], offered);
 
         // Switched off for this chat: the next turn offers no shell.
-        app.Ai.ToolHost!.SetForChat(chat.Id, "category:shell", false);
+        app.Ai.ToolHost!.SetForChat(chat.Id, "category:shell", AiToolMode.Off);
         await app.Ai.Chats.SendAsync(chat.Id, "thanks");
         Assert.DoesNotContain("bash", ((JsonArray)server.Requests[^1]["tools"]!).Select(t => t!["function"]!["name"]!.ToString()));
 

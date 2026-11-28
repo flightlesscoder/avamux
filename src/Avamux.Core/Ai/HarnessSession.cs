@@ -315,14 +315,13 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
     }
 
     /// <summary>
-    /// Whether a tool may run: reads always; destructive tools only when the user says so each time; the rest when the
-    /// provider has full access, the user allowed the tool for this chat, or allows it now. Null when it may.
+    /// Whether a tool may run: freely when its mode is on (the user's settings: on, ask or off), when the provider has
+    /// full access, or when the user allowed it for this chat; otherwise when the user allows it now. Null when it may.
     /// </summary>
     private async Task<string?> PermitAsync(ToolCallRequest call, AiOfferedTool offered, JsonObject input, CancellationToken ct)
     {
         var risk = offered.Tool.Risk;
-        if (risk == AiToolRisk.Read) return null;
-        if (risk != AiToolRisk.Destructive && (_options.Provider.FullAccess || _allowed.Contains(call.Name))) return null;
+        if (!offered.Ask || _options.Provider.FullAccess || _allowed.Contains(call.Name)) return null;
         var id = "ask-" + Guid.NewGuid().ToString("N")[..8];
         var answer = new TaskCompletionSource<AiAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_asks) _asks[id] = (answer, call.Name);
@@ -332,7 +331,14 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
         try { a = await answer.Task.WaitAsync(ct); }
         finally { lock (_asks) _asks.Remove(id); }
         if (a.Decision == AiDecision.Deny) return $"The user did not allow {call.Name}{(string.IsNullOrWhiteSpace(a.Reason) ? "." : ": " + a.Reason)}";
-        if (a.Decision == AiDecision.AllowForSession && risk != AiToolRisk.Destructive) _allowed.Add(call.Name);
+        if (a.Decision == AiDecision.AllowForSession)
+        {
+            _allowed.Add(call.Name);
+            // Kept with the chat: its Tools list shows the tool as on from now.
+            if (_options.ChatId is { } chat && _provider.App.Ai.ToolHost is { } host)
+                try { host.SetForChat(chat, "tool:" + call.Name, AiToolMode.On); }
+                catch (Exception ex) { Log.Warn("ai", $"Could not keep {call.Name} allowed for the chat: {ex.Message}"); }
+        }
         return null;
     }
 

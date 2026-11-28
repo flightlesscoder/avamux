@@ -51,13 +51,15 @@ public class ChatToolsTests
         profile.SelectedItem = profile.Items.OfType<ComboBoxItem>().First(i => i.Content as string == "Read only");
         h.Settle(minMs: 50);
         // The list now shows what Read only gives: read on, bash off.
-        list = List(tools);
-        CheckBox Box(string name) => list.Children.OfType<CheckBox>().First(b => (b.Content as TextBlock)?.Text?.StartsWith(name) == true
-            || b.Content is StackPanel s && (s.Children[0] as TextBlock)?.Text?.StartsWith(name) == true);
-        Assert.True(Box("read").IsChecked);
-        Assert.False(Box("bash").IsChecked);
-        Box("write").IsChecked = true; // and one more tool, for this chat
+        Avalonia.Controls.Primitives.ToggleButton Mode(string name, string mode) => List(tools).Children.OfType<DockPanel>()
+            .First(r => r.Children.OfType<StackPanel>().Any(l => (l.Children.FirstOrDefault() as TextBlock)?.Text == name))
+            .Children.OfType<StackPanel>().First(p => p.Children.FirstOrDefault() is Avalonia.Controls.Primitives.ToggleButton)
+            .Children.OfType<Avalonia.Controls.Primitives.ToggleButton>().First(b => b.Content as string == mode);
+        Assert.True(Mode("read", "On").IsChecked);
+        Assert.True(Mode("bash", "Off").IsChecked);
+        ClickAt(h, Mode("write", "Ask")); // and one more tool for this chat, asking first
         h.Settle(minMs: 50);
+        Assert.True(Mode("write", "Ask").IsChecked);
 
         // The first message creates the chat: what was chosen is the chat's now.
         h.Input.Text = "hello";
@@ -66,8 +68,9 @@ public class ChatToolsTests
         var chat = h.Services.Ai.Chats.List()[0];
         var host = h.Services.Ai.ToolHost!;
         Assert.Equal("read-only", host.ChatProfile(chat.Id));
-        var on = host.ToolsFor(new AiToolScope("h", chat.Id, chat.Folder)).Select(t => t.Tool.Name).ToList();
-        Assert.Equal(["read", "write", "ls", "find", "grep"], on);
+        var on = host.ToolsFor(new AiToolScope("h", chat.Id, chat.Folder)).ToList();
+        Assert.Equal(["read", "write", "ls", "find", "grep"], on.Select(t => t.Tool.Name));
+        Assert.Equal(["write"], on.Where(t => t.Ask).Select(t => t.Tool.Name));
     }
 }
 
@@ -79,7 +82,7 @@ public class McpSettingsTests
     {
         using var h = new ChatHarness(x => { x.Services.Plugins.AddBuiltIn(() => new mcp::Avamux.Plugins.Mcp.McpPlugin()); x.Services.Plugins.Start(); });
         var host = (mcp::Avamux.Plugins.Mcp.ToolHost)h.Services.Ai.ToolHost!;
-        host.SaveProfile(new AiToolProfile("", "Networking and network troubleshooting", "Routers, gateways, pings", ["category:network", "tool:bash", "tool:read"]));
+        host.SaveProfile(new AiToolProfile("", "Networking and network troubleshooting", "Routers, gateways, pings", new Dictionary<string, AiToolMode?> { ["category:network"] = null, ["tool:bash"] = AiToolMode.Ask, ["tool:read"] = null }));
         var entry = h.Services.Plugins.Get("mcp");
         var view = (Control)entry.SettingsViews.Single()();
         h.Window.Content = new ScrollViewer { Content = view };

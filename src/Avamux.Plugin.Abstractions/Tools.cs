@@ -3,11 +3,13 @@ using System.Text.Json.Nodes;
 namespace Avamux.Plugins;
 
 /// <summary>
-/// How much a tool can change, which decides whether avamux asks before it runs: reads run freely; writing, running
-/// programs, network and admin actions ask unless allowed for the chat or the provider has full access; destructive
-/// ones (a reboot, deleting a rule) always ask.
+/// How much a tool can change. It decides a tool's mode until someone chooses one (<see cref="AiToolMode"/>): reads
+/// are on, everything else asks. The tool lists show it, and destructive ones (a reboot, deleting a rule) are marked.
 /// </summary>
 public enum AiToolRisk { Read, Write, Execute, Network, Admin, Destructive }
+
+/// <summary>How a tool may be used: not at all, after asking the user each time, or freely.</summary>
+public enum AiToolMode { Off, Ask, On }
 
 /// <summary>Well-known tool categories, each switched on or off as a whole (a pack may name another).</summary>
 public static class AiToolCategories
@@ -76,8 +78,8 @@ public sealed class AiToolResult
 /// <summary>Which chat tools are asked for: the provider, the chat (null for one-off runs) and its folder.</summary>
 public sealed record AiToolScope(string ProviderId, string? ChatId, string WorkingDirectory);
 
-/// <summary>A tool as offered in a scope, with where it came from.</summary>
-public sealed record AiOfferedTool(AiTool Tool, AiToolPack Pack);
+/// <summary>A tool as offered in a scope, with where it came from, and whether the user is asked before each use.</summary>
+public sealed record AiOfferedTool(AiTool Tool, AiToolPack Pack, bool Ask = false);
 
 /// <summary>
 /// What hands tools to models: the MCP plugin, while it is installed and on (<see cref="IPluginContext.SetToolHost"/>).
@@ -89,8 +91,8 @@ public interface IAiToolHost
     IReadOnlyList<AiOfferedTool> ToolsFor(AiToolScope scope);
     /// <summary>Every pack, with whether each is on for the scope, for the chat's Tools list.</summary>
     IReadOnlyList<AiToolSwitch> Switches(AiToolScope scope);
-    /// <summary>Switches a category, pack or tool (its <see cref="AiToolSwitch.Key"/>) for one chat; null goes back to the default.</summary>
-    void SetForChat(string chatId, string key, bool? on);
+    /// <summary>Sets a category, pack or tool (its <see cref="AiToolSwitch.Key"/>) to on, ask or off for one chat; null follows the provider and avamux again.</summary>
+    void SetForChat(string chatId, string key, AiToolMode? mode);
     /// <summary>Raised when switches, profiles or packs changed.</summary>
     event Action? Changed;
 
@@ -111,14 +113,19 @@ public interface IAiToolHost
 }
 
 /// <summary>
-/// A named set of tools. While a profile is in force for a chat it says exactly which tools the chat gets (its own
-/// switches still change single tools on top); <paramref name="On"/> holds "category:…", "pack:…" or "tool:…" keys, so
-/// a profile naming a category also gets tools added to it later.
+/// A named set of tools. While a profile is in force for a chat it says exactly which tools the chat gets and how (its
+/// own settings still change single tools on top). <paramref name="Tools"/> maps "category:…", "pack:…" or "tool:…"
+/// keys to on, ask or off, or to null for the tool's own default (on for reads, ask for the rest); anything it does not
+/// name is off. A profile naming a category also gets tools added to it later.
 /// </summary>
-public sealed record AiToolProfile(string Id, string Name, string Description, IReadOnlyList<string> On);
+public sealed record AiToolProfile(string Id, string Name, string Description, IReadOnlyDictionary<string, AiToolMode?> Tools);
 
 /// <param name="Key">"category:files", "pack:files" or "tool:read".</param>
 /// <param name="Level">0 for a category, 1 for a pack, 2 for a tool.</param>
+/// <param name="Mode">What it is: for a category or pack, what all its tools are (see <paramref name="Mixed"/>).</param>
 /// <param name="ChatOverride">Set for this chat (otherwise it follows avamux's and the provider's settings).</param>
-/// <param name="Partial">A category or pack with some of its tools on and some off.</param>
-public sealed record AiToolSwitch(string Key, string Name, string Description, int Level, bool On, bool ChatOverride, AiToolRisk? Risk = null, bool Partial = false);
+/// <param name="Mixed">A category or pack whose tools are not all the same.</param>
+public sealed record AiToolSwitch(string Key, string Name, string Description, int Level, AiToolMode Mode, bool ChatOverride, AiToolRisk? Risk = null, bool Mixed = false)
+{
+    public bool On => Mode != AiToolMode.Off;
+}

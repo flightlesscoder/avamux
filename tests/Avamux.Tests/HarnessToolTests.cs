@@ -11,9 +11,10 @@ public class HarnessToolTests
     /// <summary>Stands in for the MCP plugin: hands out a fixed set of tools.</summary>
     private sealed class Host(params AiToolPack[] packs) : IAiToolHost
     {
-        public IReadOnlyList<AiOfferedTool> ToolsFor(AiToolScope scope) => packs.SelectMany(p => p.Tools.Select(t => new AiOfferedTool(t, p))).ToList();
+        // As the MCP plugin does until someone chooses: reads on, the rest ask.
+        public IReadOnlyList<AiOfferedTool> ToolsFor(AiToolScope scope) => packs.SelectMany(p => p.Tools.Select(t => new AiOfferedTool(t, p, t.Risk != AiToolRisk.Read))).ToList();
         public IReadOnlyList<AiToolSwitch> Switches(AiToolScope scope) => [];
-        public void SetForChat(string chatId, string key, bool? on) { }
+        public void SetForChat(string chatId, string key, AiToolMode? mode) { }
         public event Action? Changed { add { } remove { } }
         public IReadOnlyList<AiToolProfile> Profiles => [];
         public AiToolProfile? ProfileFor(AiToolScope scope) => null;
@@ -130,22 +131,16 @@ public class HarnessToolTests
     }
 
     [Fact]
-    public async Task Full_access_skips_questions_but_destructive_tools_always_ask()
+    public async Task Full_access_runs_what_would_ask_without_asking()
     {
         await using var b = new Box(fullAccess: true);
         var chat = b.Chats.Create(new AiChatRequest { ProviderId = "h", WorkingDirectory = b.Sandbox.Root });
         b.Server.Script.Enqueue((null, "change", """{"path":"a"}"""));
         b.Server.Script.Enqueue((null, "wipe", """{"path":"everything"}"""));
         b.Server.Script.Enqueue(("Done.", null, null));
-        var sending = b.Chats.SendAsync(chat.Id, "go");
-        await Until(() => b.Chats.Requests(chat.Id).Count == 1);
-        var ask = Assert.IsType<AiPermissionRequest>(b.Chats.Requests(chat.Id)[0].Request);
-        Assert.Equal("wipe", ask.Tool);
-        Assert.Contains("cannot be undone", ask.Summary);
-        Assert.Single(b.Ran); // change ran without asking
-        await b.Chats.AnswerAsync(chat.Id, ask.Id, new AiAnswer { Decision = AiDecision.Allow });
-        await sending.WaitAsync(TimeSpan.FromSeconds(20));
+        await b.Chats.SendAsync(chat.Id, "go").WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(2, b.Ran.Count);
+        Assert.Empty(b.Chats.Requests(chat.Id));
     }
 
     [Fact]

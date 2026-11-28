@@ -2,7 +2,7 @@
 
 MCP tools gives models tools in AI Chat's [avamux](ai-chat.md#avamux) harness: files and a shell, as
 [pi](https://github.com/badlogic/pi-mono) has them, and any tools other plugins add. It decides which tools each chat
-gets, and the chat asks you before risky ones run.
+gets, and how: each category, pack and tool is on (used freely), ask (you are asked each time) or off.
 
 It is **not installed with avamux**. It comes ready to install: **Settings → Plugins → Ready to install**, or
 
@@ -25,57 +25,67 @@ that do well with pi do well here.
 
 Other plugins add packs of their own (see [For plugins](#for-plugins)).
 
-## Asking first
+## On, ask or off
 
-Every tool says how much it can change:
+Every category, pack and tool is **on**, **ask** or **off**, and you decide which:
 
-| Risk | Tools | What happens |
-|---|---|---|
-| Read | `read`, `ls`, `find`, `grep` | Runs. |
-| Write, execute, network, admin | `write`, `edit`, `bash`, … | Asks in the chat: **Allow**, **Allow for this chat**, or **Deny** with a reason the model is told. Runs without asking when the provider has full access (`avamux ai provider set avamux --full-access true`). |
-| Destructive | a reboot, deleting a rule … | Asks every time, even with full access. |
+| Mode | What happens |
+|---|---|
+| On | The model uses it freely. |
+| Ask | Each use waits in the chat for **Allow**, **Allow for this chat**, or **Deny** (with a reason the model is told). Allow for this chat sets the tool to on for that chat, where its Tools list shows it. |
+| Off | It is not offered at all. |
+
+Until you choose, reads (`read`, `ls`, `find`, `grep`) are on and everything else asks. Destructive tools (a reboot,
+deleting a rule) are marked "cannot be undone", whatever you set them to. A provider with full access
+(`avamux ai provider set avamux --full-access true`) uses everything that would ask without asking.
 
 `avamux ai chat requests <chat>` lists what a chat waits for, and `avamux ai chat answer <chat> <request> allow |
 allow-chat | deny [--reason …]` answers it.
 
-## Which tools a chat gets
+## Which tools a chat gets, and how
 
 Tools come in **categories** (files, shell, web, media, workloads, avamux, conversation, network, external), each
-category in **packs**, and each pack has **tools**. Any of these can be switched off or on at three levels:
+category in **packs**, and each pack has **tools**. Any of these can be set to on, ask or off at three levels:
 
 - **avamux-wide**: Settings → Plugins → MCP tools.
-- **For a provider**: `avamux mcp set <key> on|off --provider <id>`.
-- **For one chat**: the **Tools** button in the chat's header (avamux chats only). It has **All**, **None** and
-  **Reset** (back to what the provider and avamux say), and works before the chat's first message.
+- **For a provider**: `avamux mcp set <key> on|ask|off --provider <id>`.
+- **For one chat**: the **Tools** button in the chat's header (avamux chats only). It has **All** (Off, Ask, On for
+  everything) and **Reset** (back to what the provider and avamux say), and works before the chat's first message.
 
 For each tool, the narrowest level that says anything decides: the chat, then the provider, then avamux-wide (unless a
-[profile](#profiles) is in force, which takes the place of the provider and avamux-wide switches). Within a
-level, the most specific switch decides: the tool, then its pack, then its category. So "shell off avamux-wide, but
-`bash` on for this chat" works. Anything nobody switched is on.
+[profile](#profiles) is in force, which takes the place of the provider and avamux-wide settings). Within a level, the
+most specific setting decides: the tool, then its pack, then its category. So "shell off avamux-wide, but `bash` on
+ask for this chat" works.
+
+- Setting a category or pack sets all of its tools at that level.
+- A category or pack whose tools differ shows as mixed.
+- Clicking the chosen mode again on something set at that level goes back to what it would be otherwise.
 
 ```sh
-avamux mcp status                          # packs, how many tools are on, what is switched
-avamux mcp tools [--provider p] [--chat c] # every category, pack and tool, and whether it is on
+avamux mcp status                          # packs, how many tools are offered, what is set
+avamux mcp tools [--provider p] [--chat c] # every category, pack and tool, and its mode
 avamux mcp set category:shell off          # avamux-wide
-avamux mcp set tool:bash on --chat 20261127-211538-2dc236
+avamux mcp set tool:write on               # write freely, without asking
+avamux mcp set tool:bash ask --chat 20261127-211538-2dc236
 avamux mcp set pack:files default --provider avamux   # back to what avamux-wide says
 ```
 
-The switches are kept in `plugin-data/mcp/config.json` in the data folder.
+The settings are kept in `plugin-data/mcp/config.json` in the data folder.
 
 ## Profiles
 
-A profile is a named set of tools: "Read only", "Coding", "Networking and network troubleshooting". While a profile is
-in force for a chat, it says exactly which tools the chat gets, whatever the switches above say. The chat's own check
-boxes still turn single tools on or off on top of it.
+A profile is a named set of tools, each on, ask or off: "Read only", "Coding", "Networking and network
+troubleshooting". While a profile is in force for a chat, it says exactly which tools the chat gets and how, whatever
+the settings above say. The chat's own settings still change single tools on top of it.
 
-A profile names tools (`tool:read`), packs (`pack:files`) or whole categories (`category:network`). A profile that
-names a category also gets tools added to that category later.
+A profile names tools (`tool:read`), packs (`pack:files`) or whole categories (`category:network`), each with a mode, or
+with none for the tool's own default (reads on, the rest ask). Anything it does not name is off. A profile that names a
+category also gets tools added to that category later.
 
 Which profile is in force, from the narrowest level:
 
 1. **The chat's**: chosen at the top of its Tools list. This works before the first message too, and the choice stays
-   with the chat. "No profile" there means the switches decide, even when the provider or avamux has a profile.
+   with the chat. "No profile" there means the settings decide, even when the provider or avamux has a profile.
 2. **The provider's**: `avamux mcp use <profile> --provider <id>`.
 3. **avamux's default** for new chats: Settings → Plugins → MCP tools ("New chats use"), or `avamux mcp use <profile>`.
 
@@ -83,14 +93,16 @@ New setups start with three profiles, which can be changed or removed: **Read on
 web), **Coding** (files and the shell) and **No tools**.
 
 To make one:
-- **Settings → Plugins → MCP tools → New profile…**: a name, a line about it, and check boxes for what it turns on.
-- **Save as profile…** in a chat's Tools list: saves the tools the chat has on now, and gives the chat that profile.
+- **Settings → Plugins → MCP tools → New profile…**: a name, a line about it, and Off / Ask / On for each category,
+  pack and tool.
+- **Save as profile…** in a chat's Tools list: saves the tools the chat has now, each as on or ask, and gives the chat
+  that profile.
 - The command line, as below.
 
 ```sh
 avamux mcp profiles
-avamux mcp profile add "Networking and network troubleshooting" --tools category:network,bash,read,category:web \
-  --description "Routers, gateways, pings and lookups"
+avamux mcp profile add "Networking and network troubleshooting" \
+  --tools category:network=on,bash=ask,read,category:web --description "Routers, gateways, pings and lookups"
 avamux mcp use "Read only" --chat 20261127-211538-2dc236   # none: no profile; default: follow the provider, then avamux
 avamux mcp use coding --provider avamux
 avamux mcp profile remove "No tools"
