@@ -766,6 +766,72 @@ public class WorkloadTests
         Assert.True(stop["ok"]!.GetValue<bool>(), stop.ToJsonString());
         Assert.Equal(WorkloadState.Stopped, (await box.Find(p))!.State);
     }
+
+    [Fact]
+    public async Task Profiles_that_share_a_pid_file_and_alias_are_told_apart_by_the_model_loaded()
+    {
+        // One server, several models it can be started with (as a plugin's writer models are): only the profile whose
+        // model is loaded shows as running, whichever comes first in the list.
+        await using var box = new Box();
+        var port = FreePort();
+        var pidFile = Path.Combine(box.Sandbox.Root, "run", "shared.pid");
+        var a = box.Server("first", port);
+        var b = box.Server("second", port);
+        foreach (var p in new[] { a, b }) { p.Alias = "shared"; p.PidFile = pidFile; box.App.Workloads.PutProfile(p); }
+        await box.App.Workloads.StartAsync(b.Id).WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Equal(WorkloadState.Stopped, (await box.Find(a))!.State);
+        Assert.Equal(WorkloadState.Running, (await box.Find(b))!.State);
+        // Starting the other swaps them (same port, same group).
+        await box.App.Workloads.StartAsync(a.Id).WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Equal(WorkloadState.Running, (await box.Find(a))!.State);
+        Assert.Equal(WorkloadState.Stopped, (await box.Find(b))!.State);
+    }
+
+    private sealed class Listed(string id, params WorkloadInfo[] items) : IWorkloadSource
+    {
+        public WorkloadInfo[] Items { get; set; } = items;
+        public string Id => id;
+        public string Name => "Listed " + id;
+        public string Machine => "This computer";
+        public event Action? Changed { add { } remove { } }
+        public Task<WorkloadSnapshot> ListAsync(CancellationToken ct = default) => Task.FromResult(new WorkloadSnapshot(Items));
+        public List<string> Acted { get; } = [];
+        public Task<string> ActAsync(string workloadId, string action, CancellationToken ct = default) { Acted.Add($"{workloadId} {action}"); return Task.FromResult("done"); }
+        public Task<string> LogAsync(string workloadId, int lines = 200, CancellationToken ct = default) => Task.FromResult("");
+    }
+
+    [Fact]
+    public async Task A_container_a_source_describes_is_listed_once_as_that_source_has_it()
+    {
+        await using var box = new Box();
+        // Stands in for the containers source (podman's list), and a plugin's that runs one of them.
+        box.App.Workloads.AddSource(new Listed(WorkloadService.ContainersSourceId, new WorkloadInfo { Id = "suite-ui", Name = "suite-ui", Kind = WorkloadKind.Container, State = WorkloadState.Running },
+            new WorkloadInfo { Id = "other-ui", Name = "other-ui", Kind = WorkloadKind.Container, State = WorkloadState.Running }));
+        box.App.Workloads.AddSource(new Listed("suite", new WorkloadInfo { Id = "ui", Name = "The suite's UI", Container = "suite-ui", State = WorkloadState.Running }));
+        var items = (await box.App.Workloads.ListAsync()).Items;
+        Assert.DoesNotContain(items, e => e.SourceId == WorkloadService.ContainersSourceId && e.Info.Id == "suite-ui");
+        Assert.Contains(items, e => e.SourceId == WorkloadService.ContainersSourceId && e.Info.Id == "other-ui");
+        Assert.Contains(items, e => e.SourceId == "suite" && e.Info.Id == "ui");
+    }
+
+    [Fact]
+    public async Task What_a_plugins_source_started_is_asked_about_on_quit_and_stopped_with_its_own_action()
+    {
+        await using var box = new Box();
+        var running = new WorkloadInfo { Id = "ui", Name = "A front-end", State = WorkloadState.Running, ByAvamux = true, Actions = [new(WorkloadActions.Stop, "Stop")] };
+        var source = new Listed("suite", running);
+        box.App.Workloads.AddSource(source);
+        Assert.False(box.App.Workloads.MayHaveStarted);
+        box.App.Workloads.NoteStarted("suite", "ui");
+        Assert.True(box.App.Workloads.MayHaveStarted);
+        Assert.Equal(["A front-end"], (await box.App.Workloads.RunningStartedByAvamuxAsync()).Select(e => e.Info.Name));
+        await box.App.Workloads.StopAllStartedAsync();
+        Assert.Equal(["ui stop"], source.Acted);
+        // Once it is not running, it is forgotten.
+        source.Items = [new WorkloadInfo { Id = "ui", Name = "A front-end", State = WorkloadState.Stopped }];
+        Assert.Empty(await box.App.Workloads.RunningStartedByAvamuxAsync());
+        Assert.False(box.App.Workloads.MayHaveStarted);
+    }
 }
 
 /// <summary>

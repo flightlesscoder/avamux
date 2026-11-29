@@ -77,20 +77,32 @@ internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
     /// </summary>
     private Found? Match(WorkloadProfile p, List<Found> found, HashSet<int> claimed)
     {
-        if (Launcher.ReadPid(svc.PidFileOf(p)) is { } pid && found.FirstOrDefault(f => f.Proc.Pid == pid || IsAncestor(f, pid)) is { } byPid && !claimed.Contains(byPid.Proc.Pid))
+        if (Launcher.ReadPid(svc.PidFileOf(p)) is { } pid && found.FirstOrDefault(f => f.Proc.Pid == pid || IsAncestor(f, pid)) is { } byPid && !claimed.Contains(byPid.Proc.Pid)
+            && LoadsItsModel(p, byPid))
             return byPid;
         if (p.Kind == WorkloadProfile.CommandKind) return null;
         var alias = p.Kind == WorkloadProfile.LlamaCpp ? p.EffectiveAlias : p.Alias;
         foreach (var f in found.Where(f => f.Kind.Kind == WorkloadKind.Server && !claimed.Contains(f.Proc.Pid)))
         {
             if (alias.Length == 0) continue;
-            if (f.Proc.Arg("--alias", "-a") == alias) return f;
+            if (f.Proc.Arg("--alias", "-a") == alias && LoadsItsModel(p, f)) return f;
             if (p.Kind == WorkloadProfile.ScriptKind && f.Kind.Program == alias && (p.Port == 0 || f.Ports.Contains(p.Port))) return f;
         }
         return null;
     }
 
     private static bool IsAncestor(Found f, int pid) => f.Proc.ParentPid == pid;
+
+    /// <summary>
+    /// A llama.cpp profile is the process only when that loads the profile's model: profiles that share a pid file and
+    /// alias (one server, several models it can be started with) are told apart by it. True when either is not known.
+    /// </summary>
+    private static bool LoadsItsModel(WorkloadProfile p, Found f)
+    {
+        if (p.Kind != WorkloadProfile.LlamaCpp || p.Model.Length == 0 || f.Proc.Arg("--model", "-m") is not { Length: > 0 } running) return true;
+        try { return WorkloadService.RealPath(WorkloadService.AiPath(p.Model)) == WorkloadService.RealPath(running); }
+        catch { return string.Equals(Path.GetFileName(p.Model), Path.GetFileName(running), StringComparison.Ordinal); }
+    }
 
     public async Task<WorkloadSnapshot> ListAsync(CancellationToken ct = default)
     {

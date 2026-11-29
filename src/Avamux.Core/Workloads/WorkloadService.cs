@@ -46,7 +46,7 @@ public sealed class StartOptions
 /// </summary>
 public sealed class WorkloadService : IAsyncDisposable
 {
-    public const string LocalSourceId = "local";
+    public const string LocalSourceId = "local", ContainersSourceId = "containers";
     /// <summary>Below this much free GPU memory after a start, avamux warns: a server this close to full can die on its next allocation.</summary>
     public const long LowVramMiB = 800;
     /// <summary>Other programs holding more than this much GPU memory are named before a start.</summary>
@@ -221,6 +221,9 @@ public sealed class WorkloadService : IAsyncDisposable
         // A process another source on this computer describes (a queue's model server) is shown once, as that source has it.
         var described = items.Where(e => e.SourceId != LocalSourceId && e.Machine == Local.Machine && e.Info.Pid is not null).Select(e => e.Info.Pid!.Value).ToHashSet();
         if (described.Count > 0) items.RemoveAll(e => e.SourceId == LocalSourceId && e.Info.Id.StartsWith(LocalSource.PidPrefix, StringComparison.Ordinal) && described.Contains(e.Info.Pid ?? 0));
+        // A container another source describes (as part of what it runs) is shown once, as that source has it.
+        var containers = items.Where(e => e.SourceId != ContainersSourceId && e.Info.Container is { Length: > 0 }).Select(e => e.Info.Container!).ToHashSet(StringComparer.Ordinal);
+        if (containers.Count > 0) items.RemoveAll(e => e.SourceId == ContainersSourceId && containers.Contains(e.Info.Id));
         var overview = new WorkloadOverview(items, problems, await gpuTask, DateTime.Now);
         _last = overview;
         RememberVram(items);
@@ -722,9 +725,35 @@ public sealed class WorkloadService : IAsyncDisposable
         lock (_gate) started = new(_state.Started);
         if (started.Count == 0) return [];
         var local = await Local.ListAsync(ct);
-        return local.Items.Where(i => i.ByAvamux && i.State is not (WorkloadState.Stopped or WorkloadState.Failed or WorkloadState.Done))
+        var list = local.Items.Where(i => i.ByAvamux && Live(i))
             .Select(i => new WorkloadEntry(Local.Id, Local.Name, Local.Machine, i)).ToList();
+        // What plugins' sources noted they started (NoteStarted), while it still runs.
+        var extra = Sources.Where(x => x != Local && x != Tasks && x != Containers).ToList();
+        foreach (var source in extra.Where(x => started.Keys.Any(k => k.StartsWith(x.Id + ":", StringComparison.Ordinal))))
+        {
+            WorkloadSnapshot snap;
+            try { snap = await source.ListAsync(ct).WaitAsync(SourceTimeout, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { continue; }
+            foreach (var key in started.Keys.Where(k => k.StartsWith(source.Id + ":", StringComparison.Ordinal)))
+            {
+                var info = snap.Items.FirstOrDefault(i => source.Id + ":" + i.Id == key);
+                if (info is not null && Live(info)) list.Add(new WorkloadEntry(source.Id, source.Name, source.Machine, info));
+                else Forget(key);
+            }
+        }
+        return list;
+
+        static bool Live(WorkloadInfo i) => i.State is not (WorkloadState.Stopped or WorkloadState.Failed or WorkloadState.Done or WorkloadState.Cancelled);
     }
+
+    /// <summary>
+    /// A plugin's source started something that outlives avamux (a front-end, a helper server): avamux then asks about
+    /// it with its own servers when it quits ("Close AI servers?"), and stops it with the source's Stop action.
+    /// </summary>
+    public void NoteStarted(string sourceId, string workloadId) { lock (_gate) { _state.Started[sourceId + ":" + workloadId] = DateTime.Now; Save(); } }
+
+    /// <summary>What <see cref="NoteStarted"/> noted has stopped (or is no longer avamux's to ask about).</summary>
+    public void NoteStopped(string sourceId, string workloadId) => Forget(sourceId + ":" + workloadId);
 
     /// <summary>Stops every server avamux started.</summary>
     public async Task StopAllStartedAsync(CancellationToken ct = default)

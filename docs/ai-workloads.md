@@ -157,6 +157,13 @@ Plugins extend AI Workloads in two ways.
 - `AddLeaseProvider(IWorkloadLeaseProvider)`: a profile, or an RPC server it uses, can need a lease from another
   machine's queue before it starts. The lease is released when the server stops, and losing it stops the server.
   `avamux ai workloads leases` lists the ones held.
+- A source that describes a container (`WorkloadInfo.Container`, its podman or docker name) has it shown once, as the
+  source has it: the list of containers leaves it out.
+- What a source starts that outlives avamux (a front-end, a helper server) can be noted with
+  `Workloads.NoteStarted(sourceId, workloadId)`: avamux then asks about it with its own servers when it quits
+  ("Close AI servers?") and stops it with the source's Stop action. `NoteStopped` forgets it.
+- Profiles that share a pid file and an alias (one server, several models it can be started with) are told apart by
+  the model the running server loaded: only the profile of that model shows as running.
 
 **Your own setup**, through hooks on avamux's services (`AppServices`), so machine-specific conventions live in a
 plugin and not in avamux:
