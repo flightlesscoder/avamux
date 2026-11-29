@@ -4,6 +4,7 @@ using System.Text;
 using Avamux.Core;
 using Avamux.Core.Workloads;
 using Avamux.Plugins;
+using Avamux.TestSupport;
 
 namespace Avamux.Tests;
 
@@ -90,6 +91,21 @@ public class WorkloadTests
         Assert.Equal(WorkloadState.Stopped, (await box.Find(p))!.State);
         Assert.False(ProcessScanner.Alive(w.Pid!.Value));
         Assert.Empty(await box.App.Workloads.RunningStartedByAvamuxAsync());
+    }
+
+    [Fact]
+    public async Task A_profile_whose_port_another_program_holds_is_refused_saying_which_program()
+    {
+        await using var box = new Box();
+        // A web app on the port: every path answers with its page, as a single-page app's server does.
+        await using var web = new Http { Handle = (_, _, _) => (200, "text/html; charset=UTF-8", "<!doctype html><html></html>"u8.ToArray()) };
+        var p = box.Server("pictures", web.Port);
+        var check = await box.App.Workloads.CheckStartAsync(p.Id);
+        var note = Assert.Single(check.Notes, n => n.StartsWith("Port ", StringComparison.Ordinal));
+        Assert.Contains($"Port {web.Port} is taken by another program", note);
+        Assert.Contains($"pid {Environment.ProcessId}", note);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => box.App.Workloads.StartAsync(p.Id));
+        Assert.Equal(note, refused.Message);
     }
 
     [Fact]

@@ -40,6 +40,20 @@ public class MediaTests
         new() { Name = name, Kind = WorkloadProfile.CommandKind, Command = "true", Url = url, Capabilities = [.. caps], Group = "" };
 
     [Fact]
+    public async Task A_web_page_on_a_servers_port_is_not_taken_for_the_server_answering()
+    {
+        // Another program on one profile's port answers every path with its page (200, HTML): that profile is not
+        // running, and the one listed before it stays first.
+        await using var web = new Http { Handle = (_, _, _) => (200, "text/html; charset=UTF-8", "<!doctype html><html></html>"u8.ToArray()) };
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Workloads.PutProfile(Command("Illustrious", $"http://127.0.0.1:{WorkloadTests.FreePort()}", "image"));
+        app.Workloads.PutProfile(Command("Chroma", web.Url, "image"));
+        var candidates = await app.Media.CandidatesAsync(app.Media.GetPreset("image"));
+        Assert.Equal(["Illustrious", "Chroma"], candidates.Select(c => c.Name));
+    }
+
+    [Fact]
     public async Task An_image_job_goes_to_sd_servers_job_api_with_its_settings_and_the_pictures_are_saved()
     {
         await using var sd = new Http();

@@ -193,10 +193,17 @@ public sealed partial class MediaService
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromMilliseconds(600));
         foreach (var path in new[] { "/health", "/v1/models" })
-            try { using var r = await _http.GetAsync(baseUrl.TrimEnd('/') + path, cts.Token); if ((int)r.StatusCode < 500 && r.IsSuccessStatusCode) return true; }
+            try
+            {
+                using var r = await _http.GetAsync(baseUrl.TrimEnd('/') + path, cts.Token);
+                // A web page is something else on the port (a web app that answers every path with its index.html), not a model server.
+                if (r.IsSuccessStatusCode && !IsWebPage(r)) return true;
+            }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { if (cts.IsCancellationRequested) return false; }
         return false;
     }
+
+    private static bool IsWebPage(HttpResponseMessage r) => r.Content.Headers.ContentType?.MediaType is "text/html" or "application/xhtml+xml";
 
     private bool UsesKokoro(MediaPreset preset, IReadOnlyList<WorkloadProfile> candidates) =>
         preset.Mode == MediaModes.Speech && (preset.Profile == Kokoro || preset.Profile.Length == 0 && candidates.Count == 0);
@@ -439,7 +446,10 @@ public sealed partial class MediaService
     {
         using var caps = await _http.GetAsync(url + "/sdcpp/v1/capabilities", ct);
         if (!caps.IsSuccessStatusCode) return null;
-        return JsonNode.Parse(await caps.Content.ReadAsStringAsync(ct)) as JsonObject ?? [];
+        var text = await caps.Content.ReadAsStringAsync(ct);
+        if (IsWebPage(caps) || text.TrimStart() is not ['{', ..])
+            throw new InvalidOperationException($"{url} is not an sd-server: it answers with {(IsWebPage(caps) ? "a web page" : "something else")}. Another program may have its port.");
+        return JsonNode.Parse(text) as JsonObject ?? [];
     }
 
     /// <summary>

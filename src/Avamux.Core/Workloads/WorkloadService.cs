@@ -516,10 +516,28 @@ public sealed class WorkloadService : IAsyncDisposable
         if (mine is { Info.State: not WorkloadState.Stopped and not WorkloadState.Failed }) notes.Add($"{p.Name} is already running.");
         if (p.Model.Length > 0 && p.Kind == WorkloadProfile.LlamaCpp && !File.Exists(AiPath(p.Model))) notes.Add($"The model file is not there: {p.Model}");
         if (p.Kind == WorkloadProfile.LlamaCpp && !File.Exists(AiPath(p.Binary))) notes.Add($"llama-server is not there: {(p.Binary.Length > 0 ? p.Binary : "(not set)")}");
+        // Something else on the port (a web app, another server avamux does not know): the start could only fail.
+        if (mine is null or { Info.State: WorkloadState.Stopped or WorkloadState.Failed } && conflicts.Count == 0 && LocalPort(p) is { } port
+            && ProcessScanner.IsListening(port) && !(await ServerProbe.ProbeAsync(ServerProbe.LocalUrl(port), ct)).Answering)
+        {
+            var holder = ProcessScanner.Holder(port);
+            if (holder is null || !overview.Items.Any(e => e.SourceId == LocalSourceId && e.Info.Pid == holder.Pid))
+                notes.Add($"Port {port} is taken by another program, which is not a model server" + (holder is null ? "" :
+                    $": {holder.Name} (pid {holder.Pid}{(holder.Args.Count > 1 ? ", " + Shorten(string.Join(' ', holder.Args.Skip(1)), 60) : "")})") + ". Give one of them another port.");
+        }
         var freed = conflicts.Sum(c => c.Info.VramMiB ?? 0);
         long? free = overview.Gpu.Gpus.Count > 0 ? overview.Gpu.FreeMiB + freed : null;
         return new StartCheck(p, conflicts, busy, holders, free, notes);
     }
+
+    /// <summary>The port on this machine a profile's server listens on; null for one elsewhere, or without one.</summary>
+    private static int? LocalPort(WorkloadProfile p)
+    {
+        if (p.Kind is WorkloadProfile.Api or WorkloadProfile.Rpc || p.BaseUrl is not { } url || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        return uri.IsLoopback || uri.Host is "0.0.0.0" ? uri.Port : null;
+    }
+
+    private static string Shorten(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
     private readonly Dictionary<string, string> _refused = [];
 
@@ -548,7 +566,7 @@ public sealed class WorkloadService : IAsyncDisposable
         {
             var check = await CheckStartAsync(p.Id, ct);
             if (check.Notes.FirstOrDefault(n => n.EndsWith("already running.", StringComparison.Ordinal)) is { } running) return running;
-            if (check.Notes.FirstOrDefault(n => n.Contains(" is not there", StringComparison.Ordinal)) is { } missing) throw new InvalidOperationException(missing);
+            if (check.Notes.FirstOrDefault(n => n.Contains(" is not there", StringComparison.Ordinal) || n.StartsWith("Port ", StringComparison.Ordinal)) is { } missing) throw new InvalidOperationException(missing);
             if (check.Conflicts.Count > 0 && !options.StopOthers)
                 throw new InvalidOperationException($"In the way: {string.Join(", ", check.Conflicts.Select(c => c.Info.Name))}. Stop it first, or swap.");
             if (check.Busy.Count > 0 && !options.Force)
