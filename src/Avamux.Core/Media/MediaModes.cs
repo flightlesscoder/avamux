@@ -52,8 +52,9 @@ public static class MediaModes
         ]),
         new(Video, "Video", WorkloadCapabilities.Video, "Short videos from a description (and from a first frame you attach).", "Describe the scene…",
         [
-            new("size", "Size", "Width × height.", "", ["704x384", "832x480", "480x832", "1280x704"]),
-            new("frames", "Frames", "How many frames.", "", ["17", "33", "49", "81"]), new("fps", "Frames a second", "", "16"),
+            new("size", "Size", "Width × height.", "", ["704x384", "832x480", "480x832", "768x512", "1280x704", "704x1280"]),
+            new("frames", "Frames", "How many frames (LTX: 8n+1, Wan: 4n+1; rounded up by the server).", "", ["17", "33", "49", "81", "121"]), new("fps", "Frames a second", "", "16"),
+            new("sound", "Sound", "With a model that makes sound with the video (LTX-2): keep it, or leave it out.", "yes", ["yes", "no"]),
             new("steps", "Steps", "", ""), new("cfg", "Guidance", "", ""), Prefix, Negative, Seed,
         ]),
         new(Speech, "Speech", WorkloadCapabilities.Speech, "Speaks text in a voice (and copies a voice from a clip you attach, where the engine can).", "What to say…",

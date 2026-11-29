@@ -364,8 +364,10 @@ public sealed partial class MediaService
         {
             if (I(r.Settings, "frames") is { } frames) body["video_frames"] = frames;
             if (I(r.Settings, "fps") is { } fps) body["fps"] = fps;
-            // webm plays in avamux's player; avi only outside it.
-            body["output_format"] = formats.Any(f => f?.ToString() == "webm") ? "webm" : formats.FirstOrDefault()?.ToString() ?? "avi";
+            // webm plays in avamux's player; avi only outside it. A model that makes sound (LTX-2's audio VAE) writes
+            // its soundtrack only into avi (sd-server's webm is silent, and refuses audio): avi then, made webm below.
+            body["output_format"] = Sounds(caps) && formats.Any(f => f?.ToString() == "avi") ? "avi"
+                : formats.Any(f => f?.ToString() == "webm") ? "webm" : formats.FirstOrDefault()?.ToString() ?? "avi";
         }
         var started = Stopwatch.StartNew();
         var res = await SdJobAsync(profile, url, kind, body, video ? "Making the video" : "Making the picture", progress, ct);
@@ -375,8 +377,14 @@ public sealed partial class MediaService
             var ext = res["output_format"]?.ToString() ?? "avi";
             var file = NewFile(r.OutDir, "video", ext);
             await File.WriteAllBytesAsync(file, Convert.FromBase64String(res["b64_json"]?.ToString() ?? ""), ct);
+            var sound = ext == "avi" && Sounds(caps);
+            if (sound)
+            {
+                progress(new MediaProgress("Making it playable…"));
+                file = await PlayableAsync(file, keepSound: S(r.Settings, "sound") != "no", ct);
+            }
             result.Files.Add(Saved(file));
-            result.Text = $"{res["frame_count"]} frames at {res["fps"]} a second, in {started.Elapsed.TotalSeconds:0} s.";
+            result.Text = $"{res["frame_count"]} frames at {res["fps"]} a second{(sound && S(r.Settings, "sound") != "no" ? ", with sound" : "")}, in {started.Elapsed.TotalSeconds:0} s.";
         }
         else
         {
@@ -390,6 +398,30 @@ public sealed partial class MediaService
         }
         if (prompt != r.Prompt) result.Text = $"Prompt: {prompt}\n\n{result.Text}";
         return result;
+    }
+
+    /// <summary>Whether the server's model makes sound with its video: an audio VAE is loaded (LTX-2).</summary>
+    internal static bool Sounds(JsonObject caps) =>
+        caps["runtime"]?["models"] is JsonObject models && models.TryGetPropertyValue("audio_vae", out var v) && v is not null && v.ToString().Length > 0;
+
+    /// <summary>
+    /// An avi (sd-server's only container with sound) as webm, VP9 and Opus, which avamux's player plays with its sound;
+    /// the avi when ffmpeg is not there or fails.
+    /// </summary>
+    private static async Task<string> PlayableAsync(string avi, bool keepSound, CancellationToken ct)
+    {
+        var webm = Path.ChangeExtension(avi, ".webm");
+        List<string> args = ["-hide_banner", "-loglevel", "error", "-y", "-i", avi, "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "28", "-pix_fmt", "yuv420p"];
+        args.AddRange(keepSound ? ["-c:a", "libopus", "-b:a", "128k"] : ["-an"]);
+        args.Add(webm);
+        try
+        {
+            var r = await Shell.RunAsync("ffmpeg", args, null, null, TimeSpan.FromMinutes(10), ct);
+            if (r.ExitCode == 0 && File.Exists(webm) && new FileInfo(webm).Length > 0) { File.Delete(avi); return webm; }
+            Log.Warn("media", "ffmpeg could not make the video webm: " + r.Stderr.Trim());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Warn("media", "ffmpeg could not make the video webm: " + ex.Message); }
+        return avi;
     }
 
     /// <summary>What an sd-server with the job API says of itself; null for an older one (the WebUI API only).</summary>

@@ -103,7 +103,8 @@ Some LoRAs also need a trigger word in the prompt; their own page says which.
 ### Make a short video
 
 Use **Media → Video**. Describe one shot: what moves and how, the setting, then the camera ("slow pan left", "close-up,
-tracking"). Attach a picture to start from it as the first frame. Wan reads a paragraph; LTX-Video likes long, detailed
+tracking"). Attach a picture to start from it as the first frame. **LTX-2** makes the sound with the picture: say what
+is heard too (what someone says, in quotes; the sounds; the music). **Sound** in the chat's settings leaves it out. Wan reads a paragraph; LTX-Video likes long, detailed
 prompts, and its frame counts are a multiple of 8 plus 1 (17, 33, 49 …).
 
 ## Sound

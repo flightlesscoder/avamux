@@ -10,7 +10,7 @@ nothing is downloaded, and nothing runs until a job needs it.
 |---|---|---|
 | Image | Pictures from a description; attach a picture to change it | `image` (sd-server) |
 | Edit | A picture changed: by instruction, in a marked area, things removed, made larger ([below](#editing-pictures)) | `image` (sd-server) |
-| Video | Short videos from a description, or from a first frame you attach | `video` (sd-server with Wan, LTX …) |
+| Video | Short videos from a description, or from a first frame you attach; with LTX-2, their sound too | `video` (sd-server with Wan, LTX …) |
 | Speech | Speech from text; attach a clip to copy a voice (Chatterbox, XTTS) | `speech` (an OpenAI-style speech server), or Kokoro |
 | Transcription | Text from the speech in audio or video you attach | `transcription` (whisper-server, or an audio model such as Voxtral) |
 | Vision | Descriptions of pictures you attach, the text in them, answers about them | `vision` (a chat model with a projector) |
@@ -188,7 +188,7 @@ pictures). Making things asks first, by default; reading pictures and transcribi
 
 | Runtime | How avamux talks to it |
 |---|---|
-| sd-server | Its job API (`/sdcpp/v1/img_gen`, `vid_gen`, polled), starting from the defaults the server was launched with; video as webm when the server can write it. Older servers: `/sdapi/v1/txt2img`. |
+| sd-server | Its job API (`/sdcpp/v1/img_gen`, `vid_gen`, polled), starting from the defaults the server was launched with; video as webm when the server can write it. A model that makes sound (an audio VAE is loaded: LTX-2) is asked for avi, the only container sd-server writes sound into, and ffmpeg makes that a webm (VP9 and Opus) that plays with its sound (setting `sound`: `no` leaves it out). Older servers: `/sdapi/v1/txt2img`. |
 | whisper-server | `/inference` (or the path it was given), after ffmpeg makes the recording 16 kHz mono WAV. |
 | Audio chat models | The recording as an `input_audio` part before the words, which are not "Transcribe this audio" (models trained on that refuse it). |
 | Speech servers | `/v1/audio/speech` (OpenAI style), with a voice name or a reference clip. |

@@ -438,7 +438,7 @@ public static class ModelCatalog
     public static string FamilyLabel(string family) => family switch
     {
         "sdxl (illustrious)" => "SDXL · Illustrious", "sdxl (pony)" => "SDXL · Pony", "sdxl (noobai)" => "SDXL · NoobAI", "sdxl" => "SDXL",
-        "sd1" => "SD 1.5", "sd3" => "SD 3", "flux" => "FLUX", "chroma" => "Chroma", "wan" => "Wan", "ltx" => "LTX-Video", "pixart" => "PixArt",
+        "sd1" => "SD 1.5", "sd3" => "SD 3", "flux" => "FLUX", "chroma" => "Chroma", "wan" => "Wan", "ltx" => "LTX", "pixart" => "PixArt",
         "auraflow" => "AuraFlow", "auraflow (pony v7)" => "Pony V7", "kokoro" => "Kokoro", "chatterbox" => "Chatterbox", "xtts" => "XTTS",
         "whisper" => "Whisper", "piper" => "Piper", "flux (kontext)" => "FLUX · Kontext", "flux (fill)" => "FLUX · Fill", "flux2" => "FLUX.2",
         "qwen-image" => "Qwen-Image", "qwen-image (edit)" => "Qwen-Image-Edit",
@@ -525,7 +525,8 @@ public static class PromptHints
             "Keep to one shot, and describe motion rather than a list of things. With a first frame attached, say what happens next.",
         "ltx" =>
             "LTX-Video likes long, detailed prompts in plain sentences: start with the main action, then movements and gestures, how the people and things look, the background, the camera angle and movement, the light and colours.\n" +
-            "Frames are a multiple of 8 plus 1 (17, 33, 49 …).",
+            "LTX-2 makes the sound too: say what is heard (what someone says, in quotes; the sounds; the music), and it is made with the picture.\n" +
+            "Frames are a multiple of 8 plus 1 (17, 33, 49 … 121 is 5 s at 24 a second); sizes a multiple of 32.",
         "kokoro" =>
             "It speaks the text as written; punctuation sets the pauses.\n" +
             "Voices are named by language and voice: af_heart, af_bella, af_nova, am_adam, am_michael (American), bf_emma, bm_george (British) … — the first letter is the language, the second f or m.",
