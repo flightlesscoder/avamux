@@ -136,13 +136,65 @@ These are best effort and not tested by avamux.
 On the **Media** side of the model picker (below), a new chat becomes a media chat: pictures, video, speech,
 transcription, vision or receipts, on your own models, with the chat's own settings for its mode. See [Media](media.md).
 
+## Help chats
+
+A Help chat is a conversation about avamux itself, with a chat model of yours. Open one with **Ask about avamux…** in
+the command palette, or on the **Help** side of the model picker. Ask it anything about avamux:
+- what a page, button or setting does, and how to do something with it;
+- which of your models, presets and settings suit a job, and why;
+- a prompt for a picture, written the way that preset's model reads best;
+- how to edit a picture, combine reference pictures, transcribe a recording or copy a voice;
+- where logs, crash reports, chats and settings are kept;
+- how to find out why something failed.
+
+It answers. It has no tools, cannot see the screen and changes nothing, so paste what it needs to see: an error, a
+log, a picture.
+
+**What it knows.** The model is given:
+- avamux's own documentation: these pages, built into avamux;
+- every command of the CLI with its arguments;
+- every setting with its default and what it does;
+- the help files of installed plugins (`help.md`, and `docs/*.md`, in a plugin's folder);
+- how to write prompts for each model family your presets run on;
+- your setup, read when the chat starts:
+  - the folders avamux uses;
+  - the plugins, on or off;
+  - the AI Chat providers;
+  - the chat models, with their tags, context and card use;
+  - the AI Workloads profiles, and which run now;
+  - other machines and what they offer;
+  - the media presets with their settings;
+  - the settings you changed. Secrets are left out.
+
+When the model runs somewhere other than your own machines (a hosted API), what private presets add to prompts is
+left out too.
+
+**Room.** All of that comes to about 100k tokens. A model whose context has room for it gets it whole, once. Others
+get your setup and a list of contents up front. With each question they also get the parts of the documentation that
+best answer it, found by its words. What was given earlier stays in the conversation, so the server's prompt cache
+keeps it. With a 32k context, the first question gets about 8k tokens of documentation, and later ones a little less each. Larger contexts and
+bigger models answer better.
+
+**Its model.** Help chats run on the chat models the avamux harness reaches: AI Workloads profiles, servers that run
+now, other machines' models. Choose one on the Help side of the model picker. The one chosen last is where the next
+Help chat starts (`ai.helpModel`); with none chosen, a running one. A small model on the CPU answers simple questions
+well. For "which model and settings should I use" and for prompts, a larger one does better.
+
+```sh
+avamux ai ask "Where are crash reports kept?"            # a Help chat; the answer is printed
+avamux ai ask "Which preset should I use to remove something from a photo?" --model profile:qwen
+avamux ai chat send <chat> "And from the command line?"  # carry on in the same chat
+avamux ai knowledge --question "how do I make a picture larger"   # what a question finds, and how big it all is
+avamux ai knowledge --setup                              # your setup, as Help chats see it
+```
+
 ## The model picker
 
 The button at the top of a chat says what it runs on ("pi · Qwen3.6 35B · high", "Image · Chroma Fine"). It, or
 **Ctrl+M**, opens the model picker:
 
-- **Left**: **Agents** (each provider: Claude Code, pi, avamux …) or **Media** (each mode). A chat keeps its kind once
-  it has begun; within it the agent can change.
+- **Left**: **Agents** (each provider: Claude Code, pi, avamux …), **Media** (each mode) or **Help** ([questions about
+  avamux](#help-chats)). A chat keeps its kind once it has begun; within it the agent can change.
 - **Middle**: the agent's models or the mode's presets, grouped (running ones first, then this PC, other machines,
   APIs). Search by name or tag, or switch on a tag ("Running", "Vision", "Workstation") to see only those. A name that is not
   listed can be typed and used as it is.
@@ -272,6 +324,7 @@ avamux ai chat requests <chat>                # what it waits for: permission re
 avamux ai chat answer <chat> <request> allow  # or allow-chat, or deny --reason "…"
 avamux ai chat answer <chat> <request> "the dog"   # a question: its answer (several: --answer … for each)
 avamux ai chat private <chat> [on|off]        # private chats are left out unless --private is given
+avamux ai ask "How do I split a terminal?"     # a Help chat (see Help chats)
 ```
 
 `ai run` and `ai chat new` take `--provider`, `--model`, `--effort` and `--folder`.
@@ -284,5 +337,6 @@ avamux ai chat private <chat> [on|off]        # private chats are left out unles
 | `ai.chatProvider` | empty | The provider new chats start with. Empty: the first one. |
 | `ai.chatFolder` | empty | The agent's working folder for chats and actions. Empty: the wiki. |
 | `ai.expandThinking` | false | Show thinking open rather than folded. |
+| `ai.helpModel` | empty | The chat model Help chats start with. Empty: a running one. |
 
 Chats in progress also show on the [AI Workloads](ai-workloads.md) page's Tasks tab, where they can be stopped.

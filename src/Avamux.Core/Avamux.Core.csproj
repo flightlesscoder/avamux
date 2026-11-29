@@ -15,6 +15,11 @@
     <EmbeddedResource Include="Browser\SKILL.md" />
     <EmbeddedResource Include="Ai\pi-extension.ts" LogicalName="Avamux.Core.Ai.pi-extension.ts" />
     <EmbeddedResource Include="Ai\kokoro_helper.py" LogicalName="Avamux.Core.Ai.kokoro_helper.py" />
+    <!-- What Help chats know of avamux: its documentation, read from the build (see AvamuxKnowledge). -->
+    <EmbeddedResource Include="..\..\docs\*.md" LogicalName="Avamux.Docs.%(Filename).md" />
+    <EmbeddedResource Include="..\..\README.md" LogicalName="Avamux.Docs.README.md" />
+    <!-- Read for what each setting does (its comments). -->
+    <EmbeddedResource Include="Config\AppSettings.cs" LogicalName="Avamux.Core.Config.AppSettings.cs" />
     <InternalsVisibleTo Include="Avamux.Tests" />
   </ItemGroup>
 </Project>

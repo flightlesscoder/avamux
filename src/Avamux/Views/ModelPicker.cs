@@ -18,17 +18,21 @@ namespace Avamux.Views;
 /// </summary>
 public sealed class ModelPicker : AppWindow
 {
-    /// <param name="Media">A media chat: <paramref name="Source"/> is then a mode and <paramref name="Model"/> a preset.</param>
+    /// <param name="Media">A media chat: <paramref name="Source"/> is then a mode and <paramref name="Model"/> a preset.
+    /// A Help chat is an agent choice whose source is <see cref="HelpProvider.ProviderId"/>.</param>
     public sealed record Choice(bool Media, string Source, string Model, string? Effort);
 
     private readonly bool _kindFixed;
     private bool _media;
+    /// <summary>A Help chat: a chat model given what avamux knows of itself (the one source is the Help provider).</summary>
+    private bool _help;
     private string? _source;
     private string? _selected;
     private string? _effort;
     private readonly Dictionary<string, string> _chosenIn = [];
     private readonly ToggleButton _agentsTab = Tab("Agents", "A conversation with an agent: Claude Code, pi, avamux …");
     private readonly ToggleButton _mediaTab = Tab("Media", "Pictures, video, speech, transcription, vision, receipts, music — on the workloads that serve them");
+    private readonly ToggleButton _helpTab = Tab("Help", "Ask about avamux: a chat model of yours that knows avamux's features, your models and presets, and where things are kept");
     private readonly ListBox _sources = new() { Background = Brushes.Transparent };
     private readonly TextBox _search = new() { PlaceholderText = "Search, or type a model's name…", FontSize = 12.5 };
     private readonly WrapPanel _filters = new() { Margin = new Thickness(0, 6, 0, 0) };
@@ -52,6 +56,7 @@ public sealed class ModelPicker : AppWindow
     {
         _kindFixed = kindFixed;
         _media = current.Media;
+        _help = !current.Media && current.Source == HelpProvider.ProviderId;
         _source = current.Source;
         _selected = current.Model;
         _effort = current.Effort is { Length: > 0 } e ? e : null;
@@ -65,9 +70,11 @@ public sealed class ModelPicker : AppWindow
         Background = Ui.Tk("panel");
 
         _agentsTab.CornerRadius = new CornerRadius(4, 0, 0, 4);
-        _mediaTab.CornerRadius = new CornerRadius(0, 4, 4, 0);
+        _mediaTab.CornerRadius = new CornerRadius(0);
+        _helpTab.CornerRadius = new CornerRadius(0, 4, 4, 0);
         _agentsTab.Click += (_, _) => SwitchKind(false);
         _mediaTab.Click += (_, _) => SwitchKind(true);
+        _helpTab.Click += (_, _) => SwitchKind(false, help: true);
         _sources.SelectionChanged += (_, _) =>
         {
             if (_filling || _sources.SelectedItem is not ListBoxItem { Tag: string id } || id == _source) return;
@@ -103,7 +110,7 @@ public sealed class ModelPicker : AppWindow
                 new Border
                 {
                     Padding = new Thickness(10, 10, 10, 8),
-                    Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _agentsTab, _mediaTab } },
+                    Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _agentsTab, _mediaTab, _helpTab } },
                 }.Dock(Dock.Top),
                 _sources,
             },
@@ -160,11 +167,12 @@ public sealed class ModelPicker : AppWindow
 
     // ---- agents or media, and which one ----
 
-    private void SwitchKind(bool media)
+    private void SwitchKind(bool media, bool help = false)
     {
-        if (_kindFixed && media != _media) { RefreshKind(); return; }
-        if (media == _media) { RefreshKind(); return; }
+        if (_kindFixed && (media != _media || help != _help)) { RefreshKind(); return; }
+        if (media == _media && help == _help) { RefreshKind(); return; }
         _media = media;
+        _help = help;
         _source = null;
         _selected = null;
         _activeFilters.Clear();
@@ -174,11 +182,14 @@ public sealed class ModelPicker : AppWindow
 
     private void RefreshKind()
     {
-        _agentsTab.IsChecked = !_media;
+        _agentsTab.IsChecked = !_media && !_help;
         _mediaTab.IsChecked = _media;
-        _agentsTab.IsEnabled = !_kindFixed || !_media;
-        _mediaTab.IsEnabled = !_kindFixed || _media;
-        if (_kindFixed) ToolTip.SetTip(_media ? _agentsTab : _mediaTab, "A chat keeps its kind once it has begun: start a new chat for this.");
+        _helpTab.IsChecked = _help;
+        foreach (var (tab, on) in new[] { (_agentsTab, !_media && !_help), (_mediaTab, _media), (_helpTab, _help) })
+        {
+            tab.IsEnabled = !_kindFixed || on;
+            if (_kindFixed && !on) ToolTip.SetTip(tab, "A chat keeps its kind once it has begun: start a new chat for this.");
+        }
         _search.PlaceholderText = _media ? "Search the presets…" : "Search, or type a model's name…";
         _filling = true;
         try
@@ -187,8 +198,11 @@ public sealed class ModelPicker : AppWindow
             if (_media)
                 foreach (var m in MediaModes.All)
                     _sources.Items.Add(SourceItem(m.Id, m.Name, m.Description, ModeIcon(m.Id)));
+            else if (_help)
+                _sources.Items.Add(SourceItem(HelpProvider.ProviderId, "Ask about avamux",
+                    "Its features, which of your models and settings suit a job, prompts for them, where things are kept, what went wrong. It answers; it does not act.", Icons.HelpCircle));
             else
-                foreach (var p in Ai.Providers.Where(p => p.Id != MediaProvider.ProviderId))
+                foreach (var p in Ai.Providers.Where(p => p.Id is not (MediaProvider.ProviderId or HelpProvider.ProviderId)))
                     _sources.Items.Add(SourceItem(p.Id, p.Name, Ai.Kind(p.Kind)?.Description ?? p.Kind, p.Kind switch
                     {
                         HarnessProvider.KindId => Icons.Sparkles, "claude-code" => Icons.Robot, "pi" => Icons.Console, _ => Icons.Forum,
@@ -568,7 +582,8 @@ public sealed class ModelPicker : AppWindow
     /// <summary>For tests: shows an agent's models or a mode's presets, as a click on it would.</summary>
     internal void ShowSource(bool media, string source)
     {
-        if (media != _media) SwitchKind(media);
+        var help = !media && source == HelpProvider.ProviderId;
+        if (media != _media || help != _help) SwitchKind(media, help);
         _sources.SelectedItem = _sources.Items.OfType<ListBoxItem>().First(i => (string)i.Tag! == source);
     }
 

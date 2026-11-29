@@ -152,6 +152,36 @@ public sealed partial class CommandRegistry
             else id = await s.Ai.ChatHost.OpenChatAsync(request);
             return id;
         });
+        Add("ai ask", "Ask avamux Help about avamux (its features, which model or settings for a job, prompts, where things are kept) and print the answer. The conversation is a Help chat in AI Chat: carry on with `ai chat send`.",
+            [Rest("question", "The question.", true), model, effort, O("title", "Title (default: from the question)."), F("open", "Open it in the window too.")], async a =>
+        {
+            var request = new AiChatRequest { ProviderId = HelpProvider.ProviderId, Model = a.Str("model"), Effort = a.Str("effort"), Title = a.Str("title") };
+            var chat = a.Flag("open") && s.Ai.ChatHost is { } host ? s.Ai.Chats.Find(await host.OpenChatAsync(request))! : s.Ai.Chats.Create(request);
+            await s.Ai.Chats.SendAsync(chat.Id, a.Require("question"));
+            var reply = ChatService.Thread(chat).LastOrDefault();
+            if (reply?.Error is { } err && reply.Text.Length == 0) throw new InvalidOperationException(err);
+            return new JsonObject { ["chat"] = chat.Id, ["answer"] = reply?.Text.Trim() ?? "" };
+        });
+        Add("ai knowledge", "What a Help chat's model is given: how big avamux's reference is, the sections a question finds (--question), or all of it (--full).",
+            [O("question", "A question: list the sections it finds."), O("window", "The model's context, in tokens (default 32768): how much a question may be given."), F("full", "Print the whole of it: the setup, then every section."), F("setup", "Print this user's setup as Help sees it.")], async a =>
+        {
+            var k = await AvamuxKnowledge.BuildAsync(s, ownMachines: true);
+            if (a.Flag("full")) return k.Setup + "\n\n" + string.Join("\n\n", k.Sections.Select(x => x.Text));
+            if (a.Flag("setup")) return k.Setup;
+            var window = a.Int("window") ?? (int)HelpContext.UnknownWindow;
+            var result = new JsonObject
+            {
+                ["sections"] = k.Sections.Count, ["tokens"] = k.SectionTokens + k.SetupTokens, ["setupTokens"] = k.SetupTokens,
+                ["window"] = window, ["budget"] = HelpContext.Budget(window), ["whole"] = k.SetupTokens + k.SectionTokens + 1500 <= HelpContext.Budget(window),
+                ["bySource"] = new JsonObject(k.Sections.GroupBy(x => x.Source).Select(g => KeyValuePair.Create(g.Key, (JsonNode?)JsonValue.Create(g.Sum(x => x.Tokens))))),
+            };
+            if (a.Str("question") is { Length: > 0 } q)
+            {
+                var budget = (int)Math.Clamp((HelpContext.Budget(window) - AvamuxKnowledge.TokensOf(HelpPrompt.System(k, false))) * 0.6, 1024, 24000);
+                result["found"] = new JsonArray(k.Search(q, budget).Select(x => (JsonNode)new JsonObject { ["section"] = x.Id, ["tokens"] = x.Tokens }).ToArray());
+            }
+            return result;
+        });
         Add("ai chat send", "Send a message in a conversation and print the reply.", [P("chat", "Chat id or title.", true), privateFlag, Rest("message", "The message.", true)], async a =>
         {
             var chat = OpenChat(a);

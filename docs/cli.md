@@ -66,7 +66,7 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | `search` | One search over everything. | [Search](search.md) |
 | `system`, `disk` | System readings; disk scans. | [System](system.md) |
 | `caffeine` | Keeping the computer awake. | [Caffeine](caffeine.md) |
-| `ai` | AI Chat's providers and chats, one-off prompts, Kokoro speech, and AI Workloads (`ai workloads …`). | [AI Chat](ai-chat.md#from-the-command-line), [AI Workloads](ai-workloads.md#from-the-command-line) |
+| `ai` | AI Chat's providers and chats, one-off prompts, questions about avamux (`ai ask`), Kokoro speech, and AI Workloads (`ai workloads …`). | [AI Chat](ai-chat.md#from-the-command-line), [AI Workloads](ai-workloads.md#from-the-command-line) |
 | `page` | Custom pages. | [Custom pages](custom-pages.md#from-the-command-line) |
 | `plugin` | Plugins. | [Plugins](plugins.md#installing-and-managing) |
 | `dock` | The dock or taskbar: show, apps, pin, unpin, move, edit, space, set, backups, backup, restore, launchers. (The Dock plugin.) | [Dock](dock.md) |

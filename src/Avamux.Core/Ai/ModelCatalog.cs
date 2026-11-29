@@ -84,7 +84,7 @@ public static class ModelCatalog
         if (m.Images) info.Tag("Vision", TagKind.Ability, "It can look at pictures you attach.");
         switch (config.Kind)
         {
-            case HarnessProvider.KindId: DescribeHarness(app, config, m, info, overview); break;
+            case HarnessProvider.KindId or HelpProvider.KindId: DescribeHarness(app, config, m, info, overview); break;
             case "pi":
                 var slash = m.Id.IndexOf('/');
                 info.Where = slash > 0 ? $"pi's provider {m.Id[..slash]}" : "pi's default";

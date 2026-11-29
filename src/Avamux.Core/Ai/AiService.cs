@@ -38,10 +38,12 @@ public sealed class AiService : IAiService, IAsyncDisposable
         Directory.CreateDirectory(Dir);
         PiExtensionPath = WritePiExtension();
         Harness = new HarnessProvider(app);
-        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), Harness, new CommandProvider(), new Media.MediaProvider(app)];
+        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), Harness, new CommandProvider(), new Media.MediaProvider(app), new HelpProvider(app)];
         _state = Load();
         // Media chats' one setup: not listed among providers, never saved.
         _provided.Add(("avamux", new AiProviderConfig { Id = Media.MediaProvider.ProviderId, Kind = Media.MediaProvider.KindId, Name = "Media" }));
+        // Help chats' one setup, the same way.
+        _provided.Add(("avamux", new AiProviderConfig { Id = HelpProvider.ProviderId, Kind = HelpProvider.KindId, Name = "Help" }));
         Chats = new ChatService(app, this);
         app.Plugins.Changed += () => KindsChanged?.Invoke();
     }
@@ -137,7 +139,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// </summary>
     public bool RunsOnOwnMachines(string providerId)
     {
-        if (Config(providerId) is not { } config || config.Kind != HarnessProvider.KindId) return false;
+        if (Config(providerId) is not { } config || !HarnessProvider.Runs(config.Kind)) return false;
         try
         {
             var target = Harness.Resolve(config, null);
@@ -261,7 +263,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
     {
         if (model.Length == 0 || providerId is null) return model;
         if (providerId == Media.MediaProvider.ProviderId) return _app.Media.Preset(model)?.Name ?? model;
-        if (Config(providerId) is not { Kind: HarnessProvider.KindId }) return model;
+        if (Config(providerId) is not { } c || !HarnessProvider.Runs(c.Kind)) return model;
         return Harness.Label(model);
     }
 

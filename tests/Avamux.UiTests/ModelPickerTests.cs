@@ -99,4 +99,32 @@ public class ModelPickerTests
         h.Settle(minMs: 200);
         Assert.Equal("Image · Pony HQ", h.Choice);
     }
+
+    [AvaloniaFact]
+    public void Help_is_a_kind_of_chat_of_its_own_on_the_same_chat_models()
+    {
+        using var h = Harness();
+        var picker = h.OpenPicker();
+        // Not one of the agents.
+        var sources = picker.GetVisualDescendants().OfType<ListBox>().First();
+        Assert.DoesNotContain(sources.Items.OfType<ListBoxItem>(), i => i.Tag as string == HelpProvider.ProviderId);
+        picker.ShowSource(false, HelpProvider.ProviderId);
+        h.WaitFor(() => picker.Loaded && picker.Listed.Any(m => m.Id == "profile:moe"), 10000);
+        Assert.Contains(picker.Listed, m => m.Id == "remote:box|phi");
+        Capture(picker, "picker-help");
+        picker.Pick("profile:small");
+        h.WaitFor(() => !picker.IsVisible);
+        h.Settle(minMs: 200);
+        Assert.Equal("Help · Small 4B", h.Choice);
+        Assert.Equal("profile:small", h.Services.Config.Settings.Ai.HelpModel); // the next Help chat starts on it
+        Assert.Contains(h.Texts(), t => t.StartsWith("Ask anything about avamux", StringComparison.Ordinal) && t.Contains("on Small 4B"));
+        Assert.Equal("Ask about avamux…", h.Input.PlaceholderText);
+        // No folder and no tools: it answers, it does not act.
+        Assert.DoesNotContain(h.Page.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && (ToolTip.GetTip(b) as string)?.StartsWith("Works in ", StringComparison.Ordinal) == true);
+
+        // The picker opens on it again.
+        var again = h.OpenPicker();
+        Assert.True(again.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First(b => b.Content as string == "Help").IsChecked);
+        again.Close();
+    }
 }

@@ -244,7 +244,7 @@ public sealed partial class ChatPage : UserControl, IPage
         _serverProfiles.SelectionChanged += (_, _) =>
         {
             if (_fillingServer || _loadingHeader || _serverProfiles.SelectedItem is not ComboBoxItem { Tag: string id }) return;
-            if (ServerChoice() is not ({ } config, var model) || Ai.Kind(config.Kind) is not HarnessProvider || model == "profile:" + id) return;
+            if (ServerChoice() is not ({ } config, var model) || !HarnessProvider.Runs(config.Kind) || model == "profile:" + id) return;
             Later(async () => { await ConfigureAsync(model: "profile:" + id); RefreshHeader(); });
         };
         AttachedToVisualTree += (_, _) => _serverTimer.Start();
@@ -321,6 +321,7 @@ public sealed partial class ChatPage : UserControl, IPage
         var title = Ui.Row(5);
         if (c.Pinned) title.Children.Add(new PathIcon { Data = Icons.Pin, Width = 11, Height = 11, Foreground = Ui.Dim });
         if (c.Private) title.Children.Add(new PathIcon { Data = Icons.Lock, Width = 11, Height = 11, Foreground = Ui.Dim });
+        if (c.ProviderId == HelpProvider.ProviderId) title.Children.Add(new PathIcon { Data = Icons.HelpCircle, Width = 11, Height = 11, Foreground = Ui.Dim });
         title.Children.Add(new TextBlock { Text = c.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 });
         if (waiting) title.Children.Add(Ui.Dot("warn", 8));
         else if (busy) title.Children.Add(Ui.Dot("info", 8));
@@ -413,6 +414,18 @@ public sealed partial class ChatPage : UserControl, IPage
         _ring.Set(null, null, null);
     }
 
+    /// <summary>Whether the chat shown (or the one the next message starts) is a Help chat.</summary>
+    private bool HelpChat => !MediaChat && (Current?.ProviderId ?? _shownProvider) == HelpProvider.ProviderId;
+
+    /// <summary>A new Help chat (the command palette's "Ask about avamux…"), with a question already typed when given one.</summary>
+    public async Task NewHelpChatAsync(string? question = null)
+    {
+        NewChat();
+        await ConfigureAsync(provider: HelpProvider.ProviderId);
+        if (question is { Length: > 0 }) { _input.Text = question; _input.CaretIndex = question.Length; }
+        _input.Focus();
+    }
+
     public void NewChat()
     {
         // Tools chosen for a chat that was never sent are dropped.
@@ -468,7 +481,7 @@ public sealed partial class ChatPage : UserControl, IPage
         _input.PlaceholderText = busy
             ? (MediaChat ? "The job is running; Enter sends the next one after it, Esc stops it"
                 : "Enter steers the reply (it takes your message after the tools running now), Alt+Enter sends it after the reply, Esc stops")
-            : MediaPlaceholder ?? _placeholder;
+            : MediaPlaceholder ?? (HelpChat ? "Ask about avamux…" : _placeholder);
         RefreshQueued();
     }
 
@@ -552,12 +565,14 @@ public sealed partial class ChatPage : UserControl, IPage
             _shownProvider = providerId;
             _shownEffort = kind?.Capabilities.EffortLevels.Count > 0 ? chat?.Effort ?? _pendingEffort ?? config?.Effort ?? "" : null;
             _tools.IsVisible = _only is null && kind is HarnessProvider && Ai.ToolHost is not null;
-            _shownModel = chat?.Model ?? _pendingModel ?? config?.Model ?? "";
+            _shownModel = chat?.Model ?? _pendingModel ?? (providerId == HelpProvider.ProviderId ? App.Services.Config.Settings.Ai.HelpModel : config?.Model) ?? "";
             if (config is not null && kind is not null && !media && !_modelNames.ContainsKey(config.Id)) _ = LoadModelsAsync(config);
             var folder = chat?.Folder ?? _pendingFolder ?? Ai.DefaultFolder;
             ((TextBlock)((StackPanel)_folder.Content!).Children.OfType<TextBlock>().FirstOrDefault()!)?.SetValue(TextBlock.TextProperty, System.IO.Path.GetFileName(folder.TrimEnd('/')));
             ToolTip.SetTip(_folder, "Works in " + folder + " (click to change)");
             RefreshMediaControls(chat, media, _shownModel);
+            // A Help chat answers about avamux: it works in no folder.
+            if (HelpChat) _folder.IsVisible = false;
             RefreshChoice();
             RefreshPrivacy();
             PicturesHiddenChanged?.Invoke();
@@ -591,6 +606,14 @@ public sealed partial class ChatPage : UserControl, IPage
             text = preset is null ? "Media" : preset.Name == mode?.Name ? $"Media · {mode.Name}" : $"{mode?.Name} · {preset.Name}";
             tip = "A media chat: its mode and preset. Click to see them all, with what each runs on and how to write for it (Ctrl+M).";
         }
+        else if (HelpChat)
+        {
+            _choiceIcon.Data = Icons.HelpCircle;
+            var model = ModelName(HelpProvider.ProviderId, _shownModel);
+            text = model.Length > 0 ? "Help · " + model : "Help";
+            if (_shownEffort is { Length: > 0 } e) text += " · " + e;
+            tip = "A Help chat: ask about avamux. It answers from avamux's documentation and your setup, on a chat model of yours.\nClick to choose the model (Ctrl+M).";
+        }
         else if (_shownProvider is { } id && Ai.Config(id) is { } config)
         {
             _choiceIcon.Data = config.Kind switch { HarnessProvider.KindId => Icons.Sparkles, "claude-code" => Icons.Robot, "pi" => Icons.Console, _ => Icons.Forum };
@@ -621,6 +644,9 @@ public sealed partial class ChatPage : UserControl, IPage
             : new ModelPicker.Choice(false, _shownProvider ?? "", _shownModel ?? "", _shownEffort);
         var choice = await ModelPicker.ShowAsync(this, current, kindFixed: _chatId is not null);
         if (choice is null) return;
+        // The model Help chats start with is the one last chosen for one.
+        if (!choice.Media && choice.Source == HelpProvider.ProviderId && choice.Model.Length > 0 && choice.Model != App.Services.Config.Settings.Ai.HelpModel)
+            App.Services.Config.Set("ai.helpModel", System.Text.Json.Nodes.JsonValue.Create(choice.Model));
         if (choice.Media)
         {
             if (!media) await ConfigureAsync(provider: Avamux.Core.Media.MediaProvider.ProviderId, model: choice.Model);
@@ -769,7 +795,7 @@ public sealed partial class ChatPage : UserControl, IPage
             if (_serverAgain || ServerChoice() is var (nowConfig, nowModel) && (nowConfig?.Id != config.Id || nowModel != model)) { CheckServer(); return; }
             var check = t.IsCompletedSuccessfully ? t.Result : null;
             if (check is null || check.Answering) { _serverBar.IsVisible = false; return; }
-            var harness = Ai.Kind(config.Kind) is HarnessProvider;
+            var harness = HarnessProvider.Runs(config.Kind);
             var whose = check.Name is { Length: > 0 } name ? harness ? name : $"{config.Name}'s provider {name}" : config.Name;
             _serverText.Text = check.Serving is { } other
                 ? $"Port {check.Port} is serving {other}, not {check.Name ?? "this chat's model"}. Start it there (that stops {other}):"
@@ -823,6 +849,14 @@ public sealed partial class ChatPage : UserControl, IPage
         if (MediaChat)
         {
             _empty.Text = MediaEmptyText();
+            return;
+        }
+        if (HelpChat)
+        {
+            var on = ModelName(HelpProvider.ProviderId, _shownModel) is { Length: > 0 } m ? m : "the first chat model that runs";
+            _empty.Text = "Ask anything about avamux: what a page or setting does, which of your models and settings suit a job, " +
+                "a prompt for a picture, how to edit or combine pictures, where logs are kept, why something failed.\n" +
+                $"It answers from avamux's documentation and your setup, on {on} (choose another above). It cannot see your screen or act: paste what it needs to see.";
             return;
         }
         if (_shownProvider is not { } id || Ai.Config(id) is not { } config)

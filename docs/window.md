@@ -30,7 +30,7 @@ shortcut (`Ctrl+Shift+P`) work too; empty switches it off.
 It lists:
 
 - every page, to go to;
-- New Terminal, New AI Chat, Open Today's Note, Boss Screen;
+- New Terminal, New AI Chat, Ask about avamux… (a [Help chat](ai-chat.md#help-chats)), Edit a Picture…, Open Today's Note, Boss Screen;
 - the wiki's pages, to open.
 
 Type to narrow the list: every word typed has to be found in the title, in order, either as one piece or letter by

@@ -213,6 +213,8 @@ public sealed class AiSettings
     public string Placement { get; set; } = "local-first";
     /// <summary>The provider new chats start with (an id from Settings → AI Chat). Empty: the first one.</summary>
     public string ChatProvider { get; set; } = "";
+    /// <summary>The chat model Help chats (questions about avamux) start with, as the model picker's Help tab names it. Empty: a running one.</summary>
+    public string HelpModel { get; set; } = "";
     /// <summary>The agent's working folder for chats and actions. Empty: the wiki folder.</summary>
     public string ChatFolder { get; set; } = "";
     /// <summary>Show the model's thinking (when the provider shows it) open rather than folded away.</summary>

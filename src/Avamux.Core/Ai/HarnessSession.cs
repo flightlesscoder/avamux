@@ -32,6 +32,9 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
     private volatile bool _yield;
 
     public void YieldSoon() { if (IsBusy) _yield = true; }
+
+    /// <summary>A Help chat: the model is given what avamux knows of itself (see <see cref="HelpProvider"/>).</summary>
+    internal HelpContext? Help { get; init; }
     private CancellationTokenSource? _cts;
     private TaskCompletionSource? _turn;
     private bool _announced;
@@ -174,6 +177,7 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
     /// <summary>The system prompt, built again only when the tools change, so the prompt cache keeps its prefix.</summary>
     private string SystemFor(IReadOnlyList<AiOfferedTool> tools)
     {
+        if (Help is { } help) return help.System(_options.SystemPrompt);
         var key = string.Join(",", tools.Select(t => t.Tool.Name));
         if (_system is { } s && s.Key == key) return s.Prompt;
         if (tools.Count > 0)
@@ -214,7 +218,15 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
                 Emit(new AiTurnFinished(true, "compacted"));
                 return;
             }
-            _messages.Add(Tagged(UserMessage(Expand(message.Text), message.Attachments), id: message.Id));
+            var asked = Expand(message.Text);
+            if (Help is { } help)
+            {
+                if (!help.Ready) Emit(new AiStatus("Reading what avamux knows of itself…"));
+                await LearnWindowAsync(target, cts.Token);
+                await help.PrepareAsync(target, _window, cts.Token);
+                asked = help.Ask(asked, Estimate(""));
+            }
+            _messages.Add(Tagged(UserMessage(asked, message.Attachments), id: message.Id));
             for (var step = 0; ; step++)
             {
                 if (step >= MaxSteps) { Emit(new AiStatus($"Stopped after {MaxSteps} steps.")); break; }
@@ -584,6 +596,8 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
         _messages.Add(Tagged(HarnessCompaction.SummaryMessage(summary), kind: "summary"));
         _messages.AddRange(rest);
         _summary = summary;
+        // A Help chat's reference went with what was compacted: it can be given again.
+        Help?.Forget();
         Emit(new AiCompacted(summary, keptFromId, old.Count));
     }
 

@@ -23,6 +23,9 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
 {
     public const string KindId = "avamux";
     public const string DefaultUrl = "http://127.0.0.1:8080";
+
+    /// <summary>Whether chats of a provider kind run on the harness: its own, and Help chats.</summary>
+    public static bool Runs(string kind) => kind is KindId or HelpProvider.KindId;
     public string Kind => KindId;
     public string DisplayName => "avamux";
     public string Description => "avamux runs the conversation itself, with a model server of yours (llama.cpp or any OpenAI-compatible API).";
@@ -232,7 +235,7 @@ public sealed class HarnessProvider(AppServices app) : IAiProvider
     /// <summary>For the bar AI Chat shows when a chat's server is not answering: the local port a model id needs.</summary>
     public LocalEndpoint? EndpointOf(AiProviderConfig config, string? model)
     {
-        if (config.Kind != KindId) return null;
+        if (!Runs(config.Kind)) return null;
         try
         {
             var t = Resolve(config, model);
