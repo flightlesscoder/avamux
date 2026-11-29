@@ -404,31 +404,45 @@ public sealed class MainWindow : AppWindow
         if (IsCustom(key)) Custom.ClearAttention(key);
     }
 
-    public void Toast(string title, string message)
+    public void Toast(string title, string message) => Toast(title, message, null);
+
+    /// <summary>A toast with a button (Force the swap …): it stays until clicked or closed, rather than going by itself.</summary>
+    public void Toast(string title, string message, (string Label, Action Run)? action)
     {
+        var body = new StackPanel
+        {
+            Children =
+            {
+                new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Ui.Tk("text"), TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Tk("textSoft"), IsVisible = message.Length > 0 },
+            },
+        };
         var toast = new Border
         {
             Background = Ui.Tk("panelHi"), BorderBrush = Ui.Tk("lineStrong"), BorderThickness = new Thickness(1),
             CornerRadius = Ui.R(8), Padding = new Thickness(14, 10), MaxWidth = 380,
-            Child = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Ui.Tk("text"), TextWrapping = TextWrapping.Wrap },
-                    new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Tk("textSoft"), IsVisible = message.Length > 0 },
-                },
-            },
+            Child = body,
         };
         void Remove()
         {
             _toasts.Children.Remove(toast);
             if (_toasts.Children.Count == 0) _toastPopup.IsOpen = false;
         }
-        toast.PointerPressed += (_, _) => Remove();
+        if (action is { } a)
+        {
+            var button = new Button { Content = a.Label, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            button.Classes.Add("accent");
+            button.Click += (_, e) => { e.Handled = true; Remove(); a.Run(); };
+            var close = new Button { Content = "Close", Margin = new Thickness(8, 8, 0, 0) };
+            close.Click += (_, e) => { e.Handled = true; Remove(); };
+            body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { button, close } });
+        }
+        else toast.PointerPressed += (_, _) => Remove();
         _toasts.Children.Add(toast);
         while (_toasts.Children.Count > 4) _toasts.Children.RemoveAt(0);
         _toastPopup.IsOpen = IsVisible;
-        DispatcherTimer.RunOnce(Remove, TimeSpan.FromSeconds(6));
+        // One with a button waits for it (a while), so there is time to decide.
+        DispatcherTimer.RunOnce(Remove, TimeSpan.FromSeconds(action is null ? 6 : 60));
     }
 
     private bool _serversAsked;

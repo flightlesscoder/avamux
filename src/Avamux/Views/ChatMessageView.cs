@@ -178,11 +178,27 @@ public sealed partial class ChatMessageView : UserControl
         if (m.Attachments.Count > 0) column.Children.Add(ReplyFiles(m));
         foreach (var note in m.Notes) column.Children.Add(new TextBlock { Text = note, Foreground = Ui.Dim, FontSize = 11.5, FontStyle = FontStyle.Italic, TextWrapping = TextWrapping.Wrap });
         if (m.Error is { } error)
+        {
+            var box = new StackPanel { Spacing = 6, Children = { new SelectableTextBlock { Text = error, Foreground = Ui.Tk("error"), TextWrapping = TextWrapping.Wrap, FontSize = 12.5 } } };
+            // A swap refused because what it would stop is answering someone: force it, then send the message again.
+            if (!m.IsWriting && App.Services.Workloads.RefusedSwap(error) is { } profile)
+            {
+                var force = new Button { Content = "Force the swap and try again", FontSize = 12, Padding = new Thickness(10, 3), HorizontalAlignment = HorizontalAlignment.Left };
+                ToolTip.SetTip(force, "Stops what is in the way now, cutting off the request it is answering, starts this one's server, and sends the message again");
+                force.Click += async (_, _) =>
+                {
+                    force.IsEnabled = false;
+                    if (await Ui.ForceSwapAsync(this, profile)) await _page.RunAsync(() => Chats.RetryAsync(_row.ChatId, m.Id));
+                    else force.IsEnabled = true;
+                };
+                box.Children.Add(force);
+            }
             column.Children.Add(new Border
             {
                 Background = new SolidColorBrush(Ui.Color("error"), 0.14), CornerRadius = Ui.R(6), Padding = new Thickness(10, 6),
-                Child = new SelectableTextBlock { Text = error, Foreground = Ui.Tk("error"), TextWrapping = TextWrapping.Wrap, FontSize = 12.5 },
+                Child = box,
             });
+        }
         if (m.Stopped) column.Children.Add(new TextBlock { Text = "Stopped.", Foreground = Ui.Dim, FontSize = 11.5 });
         if (!m.IsWriting)
         {

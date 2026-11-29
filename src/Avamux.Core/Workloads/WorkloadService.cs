@@ -20,6 +20,15 @@ public sealed record WorkloadOverview(IReadOnlyList<WorkloadEntry> Items, IReadO
 public sealed record StartCheck(WorkloadProfile Profile, IReadOnlyList<WorkloadEntry> Conflicts, IReadOnlyList<WorkloadEntry> Busy,
     IReadOnlyList<(int Pid, string Name, long MiB)> GpuHolders, long? FreeVramMiB, IReadOnlyList<string> Notes);
 
+/// <summary>
+/// A start refused because what it would swap out is answering a request right now. <see cref="ProfileId"/> is the
+/// profile that was to start: <see cref="WorkloadService.ForceSwapAsync"/> starts it anyway.
+/// </summary>
+public sealed class WorkloadBusyException(string profileId, string message) : InvalidOperationException(message)
+{
+    public string ProfileId { get; } = profileId;
+}
+
 public sealed class StartOptions
 {
     /// <summary>A context size for this start (llama.cpp profiles, and scripts that take one).</summary>
@@ -512,6 +521,18 @@ public sealed class WorkloadService : IAsyncDisposable
         return new StartCheck(p, conflicts, busy, holders, free, notes);
     }
 
+    private readonly Dictionary<string, string> _refused = [];
+
+    /// <summary>
+    /// The profile a refused swap was for, by the message it was refused with (what a chat shows as its error), so a
+    /// "Force the swap" there knows what to start.
+    /// </summary>
+    public string? RefusedSwap(string message) { lock (_refused) return _refused.GetValueOrDefault(message.Trim()); }
+
+    /// <summary>Starts a profile even though what it swaps out is answering a request (that request is cut off).</summary>
+    public Task<string> ForceSwapAsync(string profileId, CancellationToken ct = default) =>
+        StartAsync(profileId, new StartOptions { StopOthers = true, Force = true }, ct);
+
     /// <summary>
     /// Starts a profile: stops what is in its way (same port or group), takes the leases it needs, starts the RPC servers
     /// it uses, starts it and waits until it answers. Returns what happened, including warnings (little GPU memory left).
@@ -531,7 +552,11 @@ public sealed class WorkloadService : IAsyncDisposable
             if (check.Conflicts.Count > 0 && !options.StopOthers)
                 throw new InvalidOperationException($"In the way: {string.Join(", ", check.Conflicts.Select(c => c.Info.Name))}. Stop it first, or swap.");
             if (check.Busy.Count > 0 && !options.Force)
-                throw new InvalidOperationException($"{string.Join(", ", check.Busy.Select(c => c.Info.Name))} is answering a request right now. Wait, or force the swap.");
+            {
+                var refused = new WorkloadBusyException(p.Id, $"{string.Join(", ", check.Busy.Select(c => c.Info.Name))} is answering a request right now. Wait, or force the swap.");
+                lock (_refused) _refused[refused.Message] = p.Id;
+                throw refused;
+            }
 
             op = Begin(p.Id, WorkloadState.Starting, "Starting");
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, op.Cts.Token);

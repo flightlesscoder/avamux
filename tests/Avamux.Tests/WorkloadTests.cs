@@ -109,7 +109,7 @@ public class WorkloadTests
     }
 
     [Fact]
-    public async Task A_busy_server_is_not_swapped_out_unless_forced()
+    public async Task A_busy_server_is_not_swapped_out_unless_forced_and_the_refusal_says_what_to_force()
     {
         await using var box = new Box();
         var busy = Path.Combine(box.Sandbox.Root, "busy");
@@ -118,9 +118,12 @@ public class WorkloadTests
         await box.App.Workloads.StartAsync(a.Id).WaitAsync(TimeSpan.FromSeconds(60));
         File.WriteAllText(busy, "");
         Assert.Equal(WorkloadState.Busy, (await box.Find(a))!.State);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => box.App.Workloads.StartAsync(b.Id));
+        var ex = await Assert.ThrowsAsync<WorkloadBusyException>(() => box.App.Workloads.StartAsync(b.Id));
         Assert.Contains("answering a request", ex.Message);
-        await box.App.Workloads.StartAsync(b.Id, new StartOptions { Force = true }).WaitAsync(TimeSpan.FromSeconds(60));
+        // The refusal says what was to start, also by its message (as a chat shows it): "Force the swap" there starts it.
+        Assert.Equal(b.Id, ex.ProfileId);
+        Assert.Equal(b.Id, box.App.Workloads.RefusedSwap(ex.Message));
+        await box.App.Workloads.ForceSwapAsync(b.Id).WaitAsync(TimeSpan.FromSeconds(60));
         Assert.Equal(WorkloadState.Stopped, (await box.Find(a))!.State);
     }
 

@@ -78,7 +78,7 @@ models file and offers each of its servers as a profile.
 Profiles in one group never run together. Servers on this computer are in `gpu` to begin with, so starting one first
 stops whatever holds the GPU or its port, and says so first.
 
-- It refuses while the server in the way is answering a request, unless you insist (`--force`). `--no-swap` refuses
+- It refuses while the server in the way is answering a request, unless you insist (`--force`). In the window the refusal comes with **Force the swap** (on the toast, or **Force the swap and try again** on a chat's error), which cuts that request off and starts this one. `--no-swap` refuses
   instead of stopping anything.
 - It also names other programs holding GPU memory (a game, say), and warns when a server would be left with less than
   800 MiB of the card.

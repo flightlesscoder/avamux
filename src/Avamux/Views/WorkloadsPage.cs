@@ -420,7 +420,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
                 var result = await Task.Run(() => Workloads.ActAsync(e.Id, a.Id));
                 if (result.Length > 0) Ui.Toast(_page, e.Info.Name, result);
             }
-            catch (Exception ex) { Ui.Toast(_page, $"Could not {a.Label.ToLowerInvariant()} {e.Info.Name}", ex.GetBaseException().Message); }
+            catch (Exception ex) { Ui.StartFailed(_page, $"Could not {a.Label.ToLowerInvariant()} {e.Info.Name}", ex); }
             finally
             {
                 _busy = false;
@@ -487,7 +487,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
             return true;
         }
         catch (OperationCanceledException) { Ui.Toast(from, profile.Name, "The start was cancelled."); }
-        catch (Exception ex) { Ui.Toast(from, "Could not start " + profile.Name, ex.GetBaseException().Message); }
+        catch (Exception ex) { Ui.StartFailed(from, "Could not start " + profile.Name, ex); }
         return false;
     }
 
