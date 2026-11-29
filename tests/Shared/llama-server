@@ -9,6 +9,9 @@ Takes --port, --alias, --ctx-size and --model like the real one, and answers /he
   FAKE_LLAMA_COMMIT        the commit --version reports (default abc1234)
   FAKE_LLAMA_STOP_SECONDS  how long it keeps answering after SIGTERM, as a server finishing its work does (default 0)
   FAKE_LLAMA_NEXT_TOKEN    "object": /slots gives next_token as an object, as some builds do (default: an array)
+  FAKE_LLAMA_REQUESTS      a file: each POST (path and body) is appended to it as a line of JSON
+POST /v1/chat/completions echoes the last user message (streamed or not), /completion goes on with " and so it went
+on.", and /v1/embeddings gives small vectors made from the words.
 """
 import json, os, signal, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -72,6 +75,54 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, [{"id": 0, "id_task": tasks, "is_processing": busy, "next_token": next_token}])
         if self.path == "/v1/models":
             return self.send(200, {"object": "list", "data": [{"id": alias}]})
+        self.send(404, {"error": "not found"})
+
+    def stream(self, events):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for e in events:
+            self.wfile.write(b"data: " + json.dumps(e).encode() + b"\n\n")
+            self.wfile.flush()
+            time.sleep(0.02)
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def do_POST(self):
+        # Chat (streamed: "Echo: " and the last user message), plain completion (" and so it went on."), embeddings.
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"{}")
+        if time.time() - started < load:
+            return self.send(503, {"error": {"message": "Loading model"}})
+        log = os.environ.get("FAKE_LLAMA_REQUESTS")
+        if log:
+            with open(log, "a") as f:
+                f.write(json.dumps({"path": self.path, "body": body}) + "\n")
+        if self.path == "/v1/chat/completions":
+            users = [m for m in body.get("messages", []) if m.get("role") == "user"]
+            last = users[-1]["content"] if users else ""
+            if isinstance(last, list):
+                last = " ".join(p.get("text", "") for p in last if isinstance(p, dict))
+            words = ("Echo: " + str(last)).split(" ")
+            events = [{"choices": [{"delta": {"content": w + (" " if i < len(words) - 1 else "")}}]} for i, w in enumerate(words)]
+            if not body.get("stream"):
+                return self.send(200, {"choices": [{"message": {"role": "assistant", "content": "Echo: " + str(last)}}]})
+            events.append({"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": {"predicted_per_second": 42.0}, "usage": {"prompt_tokens": 10, "completion_tokens": len(words)}})
+            print(f"stop processing: n_tokens = {10 + len(words)}", flush=True)
+            return self.stream(events)
+        if self.path == "/completion":
+            pieces = [" and", " so", " it", " went", " on."]
+            events = [{"content": p, "stop": False} for p in pieces] + [{"content": "", "stop": True, "tokens_evaluated": 5, "tokens_predicted": 5, "timings": {"predicted_per_second": 40.0}}]
+            return self.stream(events)
+        if self.path == "/v1/embeddings":
+            texts = body.get("input", [])
+            if isinstance(texts, str):
+                texts = [texts]
+            def vec(t):
+                v = [0.0] * 16
+                for w in t.lower().split():
+                    v[sum(map(ord, w)) % 16] += 1.0
+                return v
+            return self.send(200, {"data": [{"index": i, "embedding": vec(t)} for i, t in enumerate(texts)]})
         self.send(404, {"error": "not found"})
 
 def on_term(*a):

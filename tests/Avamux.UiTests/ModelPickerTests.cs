@@ -127,4 +127,34 @@ public class ModelPickerTests
         Assert.True(again.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First(b => b.Content as string == "Help").IsChecked);
         again.Close();
     }
+
+    [AvaloniaFact]
+    public void A_plugins_media_mode_is_listed_under_media_with_its_presets_grouped()
+    {
+        using var h = Harness();
+        h.Services.Workloads.PutProfile(new WorkloadProfile { Id = "teller", Name = "Teller 12B (writer)", Kind = WorkloadProfile.LlamaCpp, Binary = "/bin/true", Port = 4, Context = 131072, Group = "", Capabilities = ["chat", "tales"] });
+        using var mode = MediaModes.Added.Add(new MediaMode("tales", "Tales", "tales", "Stories with your own models.", "Tell me…", [new MediaSetting("tone", "Tone", "")])
+        {
+            Icon = "book-open-variant", Plain = false, From = "Tales plugin",
+            Converse = o => h.Services.Ai.Harness.StartSession(new AiSessionOptions { Provider = o.Provider, WorkingDirectory = o.WorkingDirectory }),
+        });
+        using var presets = h.Services.Media.PresetSources.Add(() =>
+        [
+            new MediaPreset { Id = "tales-draft", Name = "✍️ Draft", Mode = "tales", Profile = "teller", Group = "One-tap modes", Description = "Fast scene drafting." },
+            new MediaPreset { Id = "tales-teller", Name = "Teller 12B", Mode = "tales", Profile = "teller", Group = "Writer models · Small" },
+        ]);
+        var picker = h.OpenPicker();
+        picker.ShowSource(true, "tales");
+        h.WaitFor(() => picker.Loaded && picker.Listed.Any(m => m.Id == "tales-teller"), 10000);
+        Assert.Equal(["tales-draft", "tales-teller"], picker.Listed.Select(m => m.Id));
+        var texts = Texts(picker);
+        Assert.Contains("ONE-TAP MODES", texts);
+        Assert.Contains("WRITER MODELS · SMALL", texts);
+        Assert.Contains("Tales", texts);
+        Capture(picker, "picker-plugin-mode");
+        picker.Pick("tales-draft");
+        h.WaitFor(() => !picker.IsVisible);
+        h.Settle(minMs: 200);
+        Assert.Equal("Tales · ✍️ Draft", h.Choice);
+    }
 }
