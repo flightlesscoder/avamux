@@ -369,12 +369,19 @@ public static class ImageOps
     /// A bigger canvas with the picture on it: the new margins filled with its edges stretched out and blurred, so a
     /// model has colours to start from where it paints the rest.
     /// </summary>
-    public static SKBitmap Pad(SKBitmap source, int left, int top, int right, int bottom)
+    /// <param name="plain">A flat colour for the margins instead (for models told to fill in plain borders).</param>
+    public static SKBitmap Pad(SKBitmap source, int left, int top, int right, int bottom, SKColor? plain = null)
     {
         var w = source.Width + left + right;
         var h = source.Height + top + bottom;
         var result = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Opaque));
         using var canvas = new SKCanvas(result);
+        if (plain is { } colour)
+        {
+            canvas.Clear(colour);
+            canvas.DrawBitmap(source, left, top);
+            return result;
+        }
         using var image = SKImage.FromBitmap(source);
         using var shader = image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear), SKMatrix.CreateTranslation(left, top));
         var sigma = Math.Max(4, Math.Max(Math.Max(left, right), Math.Max(top, bottom)) / 4f);

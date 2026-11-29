@@ -126,6 +126,17 @@ public class ImageEditingTests
             Assert.Equal(2, job.References.Count);
             Assert.Equal((1152, 896), (job.WorkWidth, job.WorkHeight));
         }
+        // A marked area, to an instruction model: the area as its reference, no mask on its noise; the soft mask keeps the change in.
+        using (var job = EditJob.Prepare(photo, [], "a red jacket", Settings(("mask", mask)), EditStyle.Instruct, "qwen-image (edit)"))
+        {
+            Assert.Equal(EditOperations.Inpaint, job.Operation);
+            Assert.Null(job.Init);
+            Assert.Null(job.MaskImage);
+            Assert.Null(job.Strength);
+            Assert.Single(job.References);
+            Assert.NotNull(job.Soft);
+            Assert.Equal("Add a red jacket", job.Prompt);
+        }
         // … and to a model that cannot follow one: it redraws, and says why.
         using (var job = EditJob.Prepare(photo, [], "make it night", Settings(), EditStyle.Plain, "sdxl"))
         {

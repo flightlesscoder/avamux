@@ -123,7 +123,7 @@ public static class EditOperations
 /// grown and softened, the area worked on cropped and scaled to the model's own size, and afterwards the results
 /// scaled back and laid over the original through the soft mask, so what is outside it stays exactly as it was.
 /// </summary>
-public sealed class EditJob : IDisposable
+public sealed partial class EditJob : IDisposable
 {
     public required string Operation { get; init; }
     public required EditStyle Style { get; init; }
@@ -189,7 +189,11 @@ public sealed class EditJob : IDisposable
         var grow = Int(s, "grow") ?? 8;
         var feather = Int(s, "feather") ?? Math.Max(4, Math.Min(32, (int)(Math.Max(sw, sh) / 64.0)));
         var (l, t, r, b) = margins;
-        var canvas = l + t + r + b > 0 ? ImageOps.Pad(flat, l, t, r, b) : flat.Copy();
+        // Making it larger, as each instruction model does it best: Qwen-Image-Edit is shown plain grey borders and told to
+        // fill them; others (FLUX.2, Kontext) repaint the blurred margins under a mask on their noise.
+        var plainBorders = op == EditOperations.Outpaint && style == EditStyle.Instruct && family?.StartsWith("qwen-image", StringComparison.Ordinal) == true;
+        var noiseMask = style != EditStyle.Instruct || op == EditOperations.Outpaint && !plainBorders;
+        var canvas = l + t + r + b > 0 ? ImageOps.Pad(flat, l, t, r, b, plainBorders ? new SKColor(128, 128, 128) : null) : flat.Copy();
         Mask? marked = null;
         if (op is EditOperations.Inpaint or EditOperations.Remove or EditOperations.Outpaint || op == EditOperations.Instruct && mask is not null)
         {
@@ -240,26 +244,33 @@ public sealed class EditJob : IDisposable
         }
         else if (op == EditOperations.Remove && style == EditStyle.Instruct && !EditOperations.SaysRemove(text))
             text = text.Length > 0 ? "Remove " + text : "Remove what is in the marked area, and fill it in to match its surroundings.";
-        else if (op == EditOperations.Outpaint && text.Length == 0 && style == EditStyle.Instruct)
-            text = "Fill in the blurred margins so the picture continues naturally beyond its edges.";
+        else if (op == EditOperations.Outpaint && plainBorders)
+            text = "Replace the plain grey borders by extending the scene beyond its edges, matching its light, perspective and style" + (text.Length > 0 ? ": " + text : ".");
+        else if (op == EditOperations.Outpaint && style == EditStyle.Instruct)
+            text = "Fill in the blurred margins so the picture continues naturally beyond its edges" + (text.Length > 0 ? ": " + text : ".");
+        else if (op == EditOperations.Inpaint && style == EditStyle.Instruct && !Instruction().IsMatch(text))
+            text = "Add " + text; // "a red barn" said to an instruction model
 
         double? strength = op switch
         {
             EditOperations.Vary => Dbl(s, "strength") ?? 0.6,
+            _ when style == EditStyle.Instruct => noiseMask ? Dbl(s, "strength") ?? 1.0 : null,
             _ when style == EditStyle.Inpaint => 1.0,
             EditOperations.Remove or EditOperations.Outpaint => Dbl(s, "strength") ?? 1.0,
             EditOperations.Inpaint => Dbl(s, "strength") ?? 0.92,
-            EditOperations.Instruct when marked is not null => Dbl(s, "strength") ?? 1.0,
             _ => null,
         };
 
         var job = new EditJob
         {
             Operation = op, Style = style, Canvas = canvas, SourceSize = (sw, sh), Marked = marked, Soft = soft, Region = region, WorkWidth = ww, WorkHeight = wh,
-            Init = op == EditOperations.Instruct && style == EditStyle.Instruct && marked is null ? null : png,
-            MaskImage = maskPng, Prompt = text, Negative = negative, Strength = strength, Note = note, Margins = margins,
+            // An instruction model is shown the area as a reference and edits it whole (a mask on its noise it does not
+            // follow): the soft mask then keeps the change to what is marked.
+            Init = noiseMask ? png : null,
+            MaskImage = noiseMask ? maskPng : null, Prompt = text, Negative = negative, Strength = strength, Note = note, Margins = margins,
         };
-        if (op == EditOperations.Instruct && style == EditStyle.Instruct)
+        // Shown as a reference only when it edits by it; under a mask on its noise a reference would be copied (blurred margins and all).
+        if (style == EditStyle.Instruct && !noiseMask)
         {
             job.References.Add(png);
             foreach (var extra in references)
@@ -329,6 +340,9 @@ public sealed class EditJob : IDisposable
         if (parts.Length == 4 && parts.All(p => int.TryParse(p, out _))) return (int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3]));
         throw new ArgumentException($"'{text}' is not how much larger: write 256, left,top,right,bottom (0,0,512,0), a shape (16:9) or a factor (1.5x).");
     }
+
+    [GeneratedRegex(@"^\s*(please\s+)?(add|make|change|put|place|replace|remove|turn|give|let|have|set|swap|move|paint|draw|fill|show|dress|wear|use|keep|transform|convert|restyle)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Instruction();
 
     private static int? Int(IReadOnlyDictionary<string, string> s, string key) => EditOperations.Get(s, key) is { } v && int.TryParse(v, out var i) ? i : null;
     private static double? Dbl(IReadOnlyDictionary<string, string> s, string key) =>

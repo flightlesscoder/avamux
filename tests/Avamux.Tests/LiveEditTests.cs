@@ -37,24 +37,36 @@ public class LiveEditTests
         Directory.CreateDirectory(outDir);
         using var box = new Sandbox();
         await using var app = new AppServices(box.Paths);
+        // The model the server runs, as its profile says (how a model edits is known from its file).
+        using var http = new HttpClient();
+        var caps = System.Text.Json.Nodes.JsonNode.Parse(await http.GetStringAsync(LiveEditFactAttribute.Url!.TrimEnd('/') + "/sdcpp/v1/capabilities"))!;
+        var model = caps["model"]?["path"]?.ToString() ?? "";
         app.Workloads.PutProfile(new WorkloadProfile
         {
-            Id = "edit", Name = "flux-2-klein edit model", Kind = WorkloadProfile.CommandKind, Command = "sleep infinity", Url = LiveEditFactAttribute.Url!,
-            Capabilities = ["image"], Group = "",
+            Id = "edit", Name = Path.GetFileNameWithoutExtension(model), Kind = WorkloadProfile.CommandKind, Command = "sleep infinity", Url = LiveEditFactAttribute.Url!,
+            Model = model, Capabilities = ["image"], Group = "",
         });
+        Console.WriteLine($"{model}: {EditModels.StyleOf(app.Workloads.GetProfile("edit"))}");
         async Task<string> Run(string mode, string prompt, string? picture, params (string, string)[] settings)
         {
             var s = settings.ToDictionary(x => x.Item1, x => x.Item2);
             s.TryAdd("seed", "42");
+            // A preset's settings for the edits (AVAMUX_LIVE_EDIT_SETTINGS: "loras=x:1;steps=8;cfg=1").
+            if (mode == MediaModes.Edit && Environment.GetEnvironmentVariable("AVAMUX_LIVE_EDIT_SETTINGS") is { Length: > 0 } more)
+                foreach (var kv in more.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split('=', 2)).Where(x => x.Length == 2)) s.TryAdd(kv[0].Trim(), kv[1].Trim());
             var files = picture is null ? new List<AiAttachment>() : [new AiAttachment(picture, "image/png", Path.GetFileName(picture))];
             var r = await app.Media.RunAsync(new MediaRequest(app.Media.GetPreset(mode), prompt, files, s, outDir), p => Console.WriteLine(p.Text));
             Console.WriteLine(r.Text);
             return Assert.Single(r.Files).Path;
         }
 
-        var start = await Run(MediaModes.Image, "a photo of a brown horse standing in a green meadow, a wooden fence and hills behind it, daylight", null, ("size", "1024x768"));
-        var night = await Run(MediaModes.Edit, "make it night, with a full moon in the sky", start);
-        var gone = await Run(MediaModes.Edit, "remove the horse", start);
+        // A picture to start from (AVAMUX_LIVE_EDIT_PICTURE, 1024×768), else one made by the model.
+        var start = Environment.GetEnvironmentVariable("AVAMUX_LIVE_EDIT_PICTURE") is { Length: > 0 } given ? given
+            : await Run(MediaModes.Image, "a photo of a brown horse standing in a green meadow, a wooden fence and hills behind it, daylight", null, ("size", "1024x768"));
+        // AVAMUX_LIVE_EDIT_AREAS_ONLY: only the edits of a marked area and of making it larger.
+        var areasOnly = Environment.GetEnvironmentVariable("AVAMUX_LIVE_EDIT_AREAS_ONLY") is { Length: > 0 };
+        var night = areasOnly ? start : await Run(MediaModes.Edit, "make it night, with a full moon in the sky", start);
+        var gone = areasOnly ? start : await Run(MediaModes.Edit, "remove the horse", start);
         // The left third marked: a red barn painted there, the rest kept exactly.
         var mask = new Mask(1024, 768);
         mask.Fill(new SKRectI(0, 200, 340, 768));

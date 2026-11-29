@@ -102,6 +102,12 @@ avamux media find field.jpg "the horse" --out horse.png --grow 12
 avamux media run edit "remove the horse" --file field.jpg --setting find="the horse"
 ```
 
+**How each kind of model is given the work.** A model that paints from a description gets the picture with the mask
+on its noise (only the marked part is repainted). An instruction model is instead shown the area (with room around it) as
+a reference and edits it whole, and the soft mask keeps its change to what is marked; a description ("a red barn") is
+told to it as an instruction ("Add a red barn"). To make a picture larger, Qwen-Image-Edit is shown plain grey margins and
+told to extend the scene into them; FLUX.2 and Kontext repaint blurred margins under a mask.
+
 **Larger.** `expand` is `256` (all round), `left,top,right,bottom` (`0,0,512,0`), a shape (`16:9`, grown out from the
 middle) or a factor (`1.5x`). The new margins start as the picture's edges stretched and blurred; describe the whole
 scene.
