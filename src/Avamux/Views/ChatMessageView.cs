@@ -62,7 +62,7 @@ public sealed partial class ChatMessageView : UserControl
     }
 
     private static string Signature(AiChatMessage m) =>
-        $"{m.Text.Length}|{m.Text.GetHashCode()}|{m.Thinking?.Length}|{m.Tools.Count}|{m.Tools.Count(t => t.Done)}|{m.IsWriting}|{m.IsThinking}|{m.Error}|{m.Edited}|{m.Notes.Count}|{m.Stopped}";
+        $"{m.Text.Length}|{m.Text.GetHashCode()}|{m.Thinking?.Length}|{m.Tools.Count}|{m.Tools.Count(t => t.Done)}|{m.IsWriting}|{m.IsThinking}|{m.Error}|{m.Edited}|{m.Notes.Count}|{m.Stopped}|{m.Progress}|{m.ProgressFraction:0.00}";
 
     private void Build(bool force = false)
     {
@@ -154,7 +154,9 @@ public sealed partial class ChatMessageView : UserControl
     {
         var column = new StackPanel { Spacing = 6, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Stretch };
         var waiting = m.IsWriting && m.Text.Length == 0;
-        if (!string.IsNullOrEmpty(m.Thinking) || m.IsThinking || waiting && m.Tools.Count == 0)
+        // Work that says how it is going (a media job, a server starting, a long prompt being read) shows that instead.
+        var working = m.IsWriting && m.Progress is { Length: > 0 };
+        if (!string.IsNullOrEmpty(m.Thinking) || m.IsThinking || waiting && m.Tools.Count == 0 && !working)
             column.Children.Add(Thinking(m, live: m.IsWriting && m.Text.Length == 0 && (m.IsThinking || m.Tools.Count == 0)));
         foreach (var tool in m.Tools) column.Children.Add(Tool(m, tool));
         if (m.Text.Length > 0)
@@ -173,8 +175,7 @@ public sealed partial class ChatMessageView : UserControl
                 column.Children.Add(wrap);
             }
         }
-        if (m.IsWriting && m.Progress is { Length: > 0 } progress)
-            column.Children.Add(new TextBlock { Text = "⏳ " + progress, Foreground = Ui.Dim, FontSize = 12.5, TextWrapping = TextWrapping.Wrap });
+        if (working) column.Children.Add(ProgressCard(m));
         if (m.Attachments.Count > 0) column.Children.Add(ReplyFiles(m));
         foreach (var note in m.Notes) column.Children.Add(new TextBlock { Text = note, Foreground = Ui.Dim, FontSize = 11.5, FontStyle = FontStyle.Italic, TextWrapping = TextWrapping.Wrap });
         if (m.Error is { } error)
@@ -237,6 +238,22 @@ public sealed partial class ChatMessageView : UserControl
         return column;
     }
 
+    /// <summary>What the reply is doing now, with a bar: how far, when that is known, else that it is under way.</summary>
+    private static Control ProgressCard(AiChatMessage m)
+    {
+        var bar = new ProgressBar
+        {
+            Minimum = 0, Maximum = 1, Height = 4, MinHeight = 4, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left,
+            IsIndeterminate = m.ProgressFraction is null, Value = m.ProgressFraction ?? 0,
+        };
+        var text = new TextBlock { Text = m.Progress, Foreground = Ui.Dim, FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+        var percent = m.ProgressFraction is { } f ? new TextBlock { Text = $"{f * 100:0}%", Foreground = Ui.Tk("faint"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center } : null;
+        var row = Ui.Row(8, bar);
+        bar.Width = 320;
+        if (percent is not null) row.Children.Add(percent);
+        return new StackPanel { Spacing = 5, Children = { Ui.Row(6, new PathIcon { Data = Icons.Refresh, Width = 12, Height = 12, Foreground = Ui.Tk("accent") }, text), row } };
+    }
+
     private Control Thinking(AiChatMessage m, bool live)
     {
         var label = new TextBlock { Foreground = Ui.Dim, FontSize = 12.5, FontStyle = FontStyle.Italic, VerticalAlignment = VerticalAlignment.Center };
@@ -248,10 +265,13 @@ public sealed partial class ChatMessageView : UserControl
         else if (live)
         {
             var step = 0;
-            label.Text = "Thinking";
+            // With the time it has taken so far, so a long wait is seen to be one.
+            string Label() => "Thinking" + new string('.', step % 4) + ((DateTime.Now - m.Time).TotalSeconds is >= 5 and var secs
+                ? $"  {Avamux.Core.Media.MediaService.Elapsed(TimeSpan.FromSeconds(secs))}" : "");
+            label.Text = Label();
             _dots?.Stop();
             _dots = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
-            _dots.Tick += (_, _) => label.Text = "Thinking" + new string('.', ++step % 4);
+            _dots.Tick += (_, _) => { step++; label.Text = Label(); };
             _dots.Start();
         }
         else

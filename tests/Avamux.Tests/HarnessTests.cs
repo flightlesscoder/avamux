@@ -32,6 +32,8 @@ public class HarnessTests
         public int Status { get; set; } = 200;
         /// <summary>The next chat request is refused as too big for the context window (once).</summary>
         public bool OverflowOnce { get; set; }
+        /// <summary>Say how far the prompt is read first, as llama-server does when asked (return_progress).</summary>
+        public bool PromptProgress { get; set; }
         /// <summary>Summaries asked for (requests with stream false).</summary>
         public List<JsonObject> Summaries { get; } = [];
 
@@ -98,6 +100,11 @@ public class HarnessTests
                 var text = last["content"] is JsonArray parts2 ? parts2[0]!["text"]!.ToString() : last["content"]?.ToString() ?? "";
                 await w.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
                 async Task Send(object chunk) { await w.WriteAsync("data: " + System.Text.Json.JsonSerializer.Serialize(chunk) + "\n\n"); if (DelayMs > 0) await Task.Delay(DelayMs); }
+                if (PromptProgress && body["return_progress"]?.GetValue<bool>() == true)
+                {
+                    await Send(new { choices = Array.Empty<object>(), prompt_progress = new { total = 1000, cache = 200, processed = 600, time_ms = 2000 } });
+                    await Send(new { choices = Array.Empty<object>(), prompt_progress = new { total = 1000, cache = 200, processed = 1000, time_ms = 4000 } });
+                }
                 (string? Text, string? Tool, string? Args) next = (null, null, null);
                 lock (Script) if (Script.Count > 0) next = Script.Dequeue();
                 if (next.Tool is { } tool)
@@ -167,6 +174,21 @@ public class HarnessTests
         Assert.Equal("fake-a", body["model"]!.ToString());
         Assert.True(body["stream"]!.GetValue<bool>());
         Assert.True(body["cache_prompt"]!.GetValue<bool>()); // a local llama.cpp server keeps its prompt cache
+    }
+
+    [Fact]
+    public async Task A_long_prompt_says_how_far_it_has_been_read_until_the_reply_begins()
+    {
+        await using var b = new Box();
+        b.Server.PromptProgress = true;
+        var session = b.App.Ai.Harness.StartSession(new AiSessionOptions { Provider = b.App.Ai.GetConfig("h"), WorkingDirectory = b.Sandbox.Root });
+        var said = new List<AiProgress>();
+        session.Event += e => { if (e is AiProgress p) lock (said) said.Add(p); };
+        await session.SendAsync(new AiUserMessage { Text = "hello" }).WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("Reading the conversation: 400 of 800 new tokens (200 kept from before), 200 a second", said[0].Text);
+        Assert.Equal(0.5, said[0].Fraction);
+        Assert.Null(said[^1].Text); // gone once it is read
+        await session.DisposeAsync();
     }
 
     [Fact]

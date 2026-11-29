@@ -77,4 +77,50 @@ public class ChatMediaTests
         if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } dir)
             h.Window.CaptureRenderedFrame()?.Save(Path.Combine(dir, "media-chat.png"));
     }
+
+    [AvaloniaFact]
+    public async Task A_running_job_says_how_far_it_is_with_a_bar_rather_than_thinking()
+    {
+        await using var sd = new Http();
+        var polls = 0;
+        var release = new TaskCompletionSource();
+        sd.Handle = (method, path, body) => path switch
+        {
+            "/health" => Http.Json(new JsonObject { ["ok"] = true }),
+            "/sdcpp/v1/capabilities" => Http.Json(new JsonObject
+            {
+                ["defaults_by_mode"] = new JsonObject { ["vid_gen"] = new JsonObject { ["width"] = 64, ["height"] = 64 } },
+                ["output_formats_by_mode"] = new JsonObject { ["vid_gen"] = new JsonArray("webm") },
+            }),
+            "/sdcpp/v1/vid_gen" => Http.Json(new JsonObject { ["id"] = "job_1", ["status"] = "queued" }, 202),
+            "/sdcpp/v1/jobs/job_1" when !release.Task.IsCompleted => Http.Json(new JsonObject
+            {
+                ["status"] = "generating",
+                ["progress"] = new JsonObject { ["stage"] = "sampling", ["completed"] = Math.Min(++polls, 7), ["total"] = 8, ["unit"] = "steps" },
+            }),
+            "/sdcpp/v1/jobs/job_1" => Http.Json(new JsonObject
+            {
+                ["status"] = "completed", ["result"] = new JsonObject { ["output_format"] = "webm", ["frame_count"] = 9, ["fps"] = 24, ["b64_json"] = Convert.ToBase64String(new byte[64]) },
+            }),
+            "/sdcpp/v1/jobs/job_1/cancel" => Http.Json(new JsonObject()),
+            _ => (404, "text/plain", "no"u8.ToArray()),
+        };
+        using var h = new ChatHarness(x => x.Services.Workloads.PutProfile(new WorkloadProfile
+        {
+            Name = "Video server", Kind = WorkloadProfile.CommandKind, Command = "true", Url = sd.Url, Capabilities = ["video"], Group = "",
+        }));
+        h.Choose(MediaModes.Video, "video", media: true);
+        h.Input.Text = "a fox in the snow";
+        h.Input.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        h.WaitFor(() => h.Texts().Any(t => t.Contains("Making the video: drawing, step 2 of 8")), 15000);
+        var bar = h.Page.GetVisualDescendants().OfType<ProgressBar>().Single(b => b.IsEffectivelyVisible);
+        Assert.False(bar.IsIndeterminate);
+        Assert.InRange(bar.Value, 0.2, 0.9);
+        Assert.DoesNotContain(h.Texts(), t => t.StartsWith("Thinking", StringComparison.Ordinal));
+        if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } dir)
+            h.Window.CaptureRenderedFrame()?.Save(Path.Combine(dir, "media-progress.png"));
+        release.SetResult();
+        h.WaitFor(() => !h.Services.Ai.Chats.IsBusy(h.Services.Ai.Chats.List()[0].Id), 15000);
+        Assert.DoesNotContain(h.Page.GetVisualDescendants().OfType<ProgressBar>(), b => b.IsEffectivelyVisible);
+    }
 }

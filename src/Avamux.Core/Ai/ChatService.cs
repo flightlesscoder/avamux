@@ -71,6 +71,8 @@ public sealed class AiChatMessage
     [JsonIgnore] public bool IsThinking { get; set; }
     /// <summary>Assistant messages: how a long job is going, while it runs.</summary>
     [JsonIgnore] public string? Progress { get; set; }
+    /// <summary>How far the work in <see cref="Progress"/> is, 0 to 1, when that is known.</summary>
+    [JsonIgnore] public double? ProgressFraction { get; set; }
 }
 
 public sealed class AiChatTool
@@ -762,7 +764,7 @@ public sealed class ChatService : IAsyncDisposable
                     if (u.CostUsd is { } cost) c.CostUsd = cost;
                     break;
                 case AiStatus s: m.Notes.Add(s.Text); break;
-                case AiProgress pr: m.Progress = pr.Text; break;
+                case AiProgress pr: m.Progress = pr.Text; m.ProgressFraction = pr.Text is null ? null : pr.Fraction; break;
                 case AiFiles files:
                     foreach (var f in files.Files) m.Attachments.Add(new AiChatAttachment(f.Path, f.MimeType, f.Name));
                     break;
@@ -776,6 +778,7 @@ public sealed class ChatService : IAsyncDisposable
                     m.Stopped = f.StopReason == "stopped";
                     m.IsWriting = false;
                     m.Progress = null;
+                    m.ProgressFraction = null;
                     m.IsThinking = false;
                     listChanged = true;
                     break;

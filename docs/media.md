@@ -34,8 +34,10 @@ sizes, and what the preset adds to every prompt. **Settings** has the chat's own
 - The mode's settings: size, steps, guidance, sampler, what to leave out and what every prompt starts with (image and
   video); frames (video); voice, speed and language (speech); language and times (transcription); detail (vision).
 
-Each message is one job. While it runs, the reply says how it is going ("Starting Chroma…", "Making the picture,
-14 s"); Stop cancels it. A workload that is not running is started first, as **AI Workloads → Start** does: what
+Each message is one job. While it runs, the reply says how it is going, with a bar: a server being started says
+what it is doing as it loads ("Starting Chroma: loading the model, 40 s"), and sd-server's jobs their stage and steps
+("Making the video: drawing, step 3 of 8, 1 min 12 s"; then turning it into frames, making the sound, writing the
+file). Stop cancels it. A workload that is not running is started first, as **AI Workloads → Start** does: what
 shares its card or port is stopped, unless it is answering someone. The job shows under AI Workloads → Tasks.
 
 What a job makes is kept with the chat (in its folder, under `media/`) and shown in the reply: pictures as pictures,

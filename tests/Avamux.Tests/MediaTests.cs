@@ -81,6 +81,19 @@ public class MediaTests
     }
 
     [Fact]
+    public void A_jobs_progress_says_its_stage_and_steps_as_sd_server_reports_them()
+    {
+        var t = TimeSpan.FromSeconds(72);
+        var sampling = MediaService.SdProgress(JsonNode.Parse("""{"stage":"sampling","detail":"","pass":1,"completed":3,"total":8,"unit":"steps"}""")!.AsObject(), "Making the video", t);
+        Assert.Equal("Making the video: drawing, step 3 of 8, 1 min 12 s", sampling.Text);
+        Assert.Equal(3 / 8.0, sampling.Fraction);
+        var sound = MediaService.SdProgress(JsonNode.Parse("""{"stage":"audio_decode","completed":null,"total":null}""")!.AsObject(), "Making the video", TimeSpan.FromSeconds(9));
+        Assert.Equal(("Making the video: making the sound, 9 s", (double?)null), (sound.Text, sound.Fraction));
+        Assert.Equal("Making the picture: reading the prompt, 2 s", MediaService.SdProgress(JsonNode.Parse("""{"stage":"conditioning","detail":"positive_prompt"}""")!.AsObject(), "Making the picture", TimeSpan.FromSeconds(2)).Text);
+        Assert.Equal("Making the picture, 2 s", MediaService.SdProgress(null, "Making the picture", TimeSpan.FromSeconds(2)).Text); // an older server
+    }
+
+    [Fact]
     public async Task A_video_with_sound_comes_as_avi_from_sd_server_and_is_made_a_webm_that_keeps_it()
     {
         using var box = new Sandbox();

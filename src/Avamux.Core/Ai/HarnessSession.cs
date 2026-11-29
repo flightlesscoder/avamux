@@ -221,10 +221,11 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
             var asked = Expand(message.Text);
             if (Help is { } help)
             {
-                if (!help.Ready) Emit(new AiStatus("Reading what avamux knows of itself…"));
+                if (!help.Ready) Emit(new AiProgress("Reading what avamux knows of itself…"));
                 await LearnWindowAsync(target, cts.Token);
                 await help.PrepareAsync(target, _window, cts.Token);
                 asked = help.Ask(asked, Estimate(""));
+                Emit(new AiProgress(null));
             }
             _messages.Add(Tagged(UserMessage(asked, message.Attachments), id: message.Id));
             for (var step = 0; ; step++)
@@ -413,6 +414,8 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
         {
             // Keep what the server already computed for the unchanged start of the conversation.
             body["cache_prompt"] = true;
+            // It says how far it has read a long prompt (a slow model takes minutes): shown until the reply begins.
+            body["return_progress"] = true;
             if (_effort == "off") body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
         }
         if (_effort is "low" or "medium" or "high") body["reasoning_effort"] = _effort;
@@ -435,8 +438,10 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
                 throw new InvalidOperationException($"{profile.Name} is not running: {target.BaseUrl} is serving {Path.GetFileName(serving)}. Start {profile.Name} from the bar above the message box (it stops what is there), or choose that model.");
         }
         await LearnWindowAsync(target, ct);
-        var json = Body(target, tools, system).ToJsonString();
-        _lastSentChars = json.Length;
+        var body = Body(target, tools, system);
+        var json = body.ToJsonString();
+        // What the model reads (the messages and the tools), not the request's own settings, sets tokens per character.
+        _lastSentChars = (body["messages"]?.ToJsonString().Length ?? 0) + (body["tools"]?.ToJsonString().Length ?? 0);
         using var request = new HttpRequestMessage(HttpMethod.Post, target.BaseUrl + "/v1/chat/completions")
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
@@ -469,6 +474,7 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
             }
             string? finish = null;
             var thinking = false;
+            var reading_ = false;
             var calls = new SortedDictionary<int, (string Id, string Name, StringBuilder Args)>();
             using var stream = await response.Content.ReadAsStreamAsync(ct);
             using var reader = new StreamReader(stream);
@@ -482,8 +488,22 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
                 catch (System.Text.Json.JsonException) { continue; }
                 if (chunk is null) continue;
                 if (chunk["error"] is JsonObject err) throw new InvalidOperationException($"{target.Name}: {err["message"]}");
+                if (chunk["prompt_progress"] is JsonObject pp && ServerProbe.Long(pp["total"]) is > 0 and var total)
+                {
+                    var cached = ServerProbe.Long(pp["cache"]) ?? 0;
+                    var done = ServerProbe.Long(pp["processed"]) ?? 0;
+                    var reading = Math.Max(1, total - cached);
+                    var read = Math.Clamp(done - cached, 0, reading);
+                    var ms = ServerProbe.Long(pp["time_ms"]) ?? 0;
+                    var rate = ms > 0 && read > 0 ? $", {read * 1000.0 / ms:0} a second" : "";
+                    reading_ = read < reading;
+                    Emit(read < reading
+                        ? new AiProgress($"Reading the conversation: {read:N0} of {reading:N0} new tokens{(cached > 0 ? $" ({cached:N0} kept from before)" : "")}{rate}", (double)read / reading)
+                        : new AiProgress(null));
+                }
                 if (chunk["choices"] is JsonArray { Count: > 0 } choices && choices[0] is JsonObject choice)
                 {
+                    if (reading_) { reading_ = false; Emit(new AiProgress(null)); }
                     var delta = choice["delta"] as JsonObject;
                     if ((delta?["reasoning_content"] ?? delta?["reasoning"])?.ToString() is { Length: > 0 } r)
                     {

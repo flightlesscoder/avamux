@@ -219,8 +219,10 @@ The button at the top of a chat says what it runs on ("pi · Qwen3.6 35B · high
 - **Context**: the ring in the header shows how full the context is.
 - **Usage limits**: beside it, how much of the account's limits is used, as Claude Code last said (`5 h 50% · week
   42%`; the tooltip says when each resets). Plugins read the same readings from `ChatService.RateLimits`.
-- **Thinking** is shown while it happens and folded away after ("Thought for 12 s"); `ai.expandThinking` leaves it
-  open.
+- **Thinking** is shown while it happens, with the time so far, and folded away after ("Thought for 12 s");
+  `ai.expandThinking` leaves it open.
+- **Progress**: work that says how far it is shows it with a bar instead: a media job's stage and steps, a server
+  starting, and a long prompt a llama.cpp server is reading ("Reading the conversation: 4,096 of 12,000 new tokens").
 - **Tool calls** are one line each, which opens to show the input and output.
 - **Replies** are markdown with selectable text, code blocks with a copy button, tables, and pictures (from markdown,
   or files the reply names by path) that open full size and can be saved, copied or shown in their folder.

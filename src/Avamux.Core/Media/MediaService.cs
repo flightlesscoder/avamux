@@ -325,7 +325,17 @@ public sealed partial class MediaService
     {
         if (profile.Kind == WorkloadProfile.Api || await AnswersAsync(profile.BaseUrl!, ct)) return;
         progress(new MediaProgress($"Starting {profile.Name}…"));
-        await _app.Workloads.StartAsync(profile.Id, new StartOptions(), ct);
+        // Loading a big model takes minutes: say what the start is doing (its log's last line while it loads) as it goes.
+        var start = _app.Workloads.StartAsync(profile.Id, new StartOptions(), ct);
+        var watch = Stopwatch.StartNew();
+        while (!start.IsCompleted)
+        {
+            await Task.WhenAny(start, Task.Delay(1000, ct));
+            if (start.IsCompleted) break;
+            var detail = _app.Workloads.OperationOf(profile.Id) is { Finished: null } op && op.Detail.Length > 0 && op.Detail != "Starting" ? op.Detail : null;
+            progress(new MediaProgress($"Starting {profile.Name}{(detail is null ? "" : ": " + detail)}, {Elapsed(watch.Elapsed)}"));
+        }
+        await start;
     }
 
     private static string? S(IReadOnlyDictionary<string, string> settings, string key) => settings.TryGetValue(key, out var v) && v.Trim().Length > 0 ? v.Trim() : null;
@@ -497,7 +507,7 @@ public sealed partial class MediaService
                 switch (state["status"]?.ToString())
                 {
                     case "queued": progress(new MediaProgress($"Waiting in {profile.Name}'s queue (place {state["queue_position"]})")); continue;
-                    case "generating": progress(new MediaProgress($"{doing}, {started.Elapsed.TotalSeconds:0} s")); continue;
+                    case "generating": progress(SdProgress(state["progress"] as JsonObject, doing, started.Elapsed)); continue;
                     case "completed": return state["result"] as JsonObject ?? [];
                     case "failed": throw new InvalidOperationException($"{profile.Name} failed: {Error(state) ?? "it did not say why"}");
                     case "cancelled": throw new OperationCanceledException();
@@ -511,6 +521,41 @@ public sealed partial class MediaService
             throw;
         }
     }
+
+    /// <summary>
+    /// What a job is doing, as sd-server says (its stage, and steps done of how many while sampling), with the time so
+    /// far: "Making the video: step 3 of 8, 1 min 12 s". Servers that say no more: what it does and the time.
+    /// </summary>
+    internal static MediaProgress SdProgress(JsonObject? p, string doing, TimeSpan elapsed)
+    {
+        var time = Elapsed(elapsed);
+        if (p is null) return new MediaProgress($"{doing}, {time}");
+        var stage = p["stage"]?.ToString() ?? "";
+        var detail = p["detail"]?.ToString() ?? "";
+        long? done = ServerProbe.Long(p["completed"]), total = ServerProbe.Long(p["total"]);
+        var pass = ServerProbe.Long(p["pass"]) ?? 0;
+        var what = stage switch
+        {
+            "queued" or "waiting" => "waiting for the server",
+            "preparing" => "getting ready",
+            "conditioning" => detail switch { "negative_prompt" => "reading what to leave out", "image_condition" => "looking at the picture", _ => "reading the prompt" },
+            "sampling" => detail switch { "high_noise" => "drawing (first stage)", "low_noise" => "drawing (second stage)", _ => pass > 1 ? $"drawing (pass {pass})" : "drawing" },
+            "vae_encode" => "reading the picture in",
+            "vae_decode" => doing.Contains("video", StringComparison.OrdinalIgnoreCase) ? "turning it into frames" : "turning it into a picture",
+            "audio_decode" => "making the sound",
+            "upscaling" => "making it bigger",
+            "adetailer" => "fixing faces",
+            "encoding" => "writing the file",
+            "" => null,
+            _ => stage.Replace('_', ' '),
+        };
+        var steps = done is { } d && total is > 0 and var t ? (p["unit"]?.ToString() == "steps" ? $", step {d} of {t}" : $", {d} of {t}") : "";
+        double? fraction = done is { } dd && total is > 0 and var tt ? Math.Clamp((double)dd / tt, 0, 1) : null;
+        return new MediaProgress($"{doing}{(what is null ? "" : ": " + what)}{steps}, {time}", fraction);
+    }
+
+    /// <summary>"45 s", "2 min 05 s".</summary>
+    public static string Elapsed(TimeSpan t) => t.TotalSeconds < 60 ? $"{t.TotalSeconds:0} s" : $"{(int)t.TotalMinutes} min {t.Seconds:00} s";
 
     private static IEnumerable<byte[]> SdImages(JsonObject result) =>
         (result["images"] as JsonArray ?? []).OfType<JsonObject>().Select(i => Convert.FromBase64String(i["b64_json"]?.ToString() ?? ""));
