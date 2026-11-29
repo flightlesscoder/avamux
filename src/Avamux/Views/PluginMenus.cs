@@ -122,6 +122,10 @@ public sealed class AppPluginUi : IPluginUi
     public Task<bool> ConfirmAsync(string title, string message, string action) => Ui.ConfirmAsync(Owner, title, message, action);
     public Task SpeakAsync(string text) => SpeechUi.ToggleAsync(Owner, text, "plugin:" + text.GetHashCode());
 
+    /// <summary>A web page as Custom pages show one, without the window.avamux object (the page is a plugin's, not the user's own).</summary>
+    public object CreateWebView(string url, string? title) =>
+        new CustomWebPage(new Avamux.Core.Nav.CustomPage { Id = "plugin-web-" + Guid.NewGuid().ToString("N")[..8], Name = title ?? url, Kind = Avamux.Core.Nav.CustomPage.Web, Url = url, InjectApi = false });
+
     public IPluginWindow ShowWindow(string title, object content, double width, double height) =>
         ShowWindow(title, content, new PluginWindowOptions { Width = width, Height = height });
 

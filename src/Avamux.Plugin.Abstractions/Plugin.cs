@@ -114,6 +114,13 @@ public interface IPluginContext
     /// <summary>Shows an Avalonia control in a window of avamux's, placed and kept as <paramref name="options"/> say.</summary>
     IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options);
 
+    /// <summary>
+    /// A web page as an Avalonia control, to put in a plugin's own page or window (call from the UI thread): the page
+    /// with back, forward, reload, home and "open in the browser" above it, as Custom pages show one. Links that open a
+    /// new window open in it too. Dispose the control (when it is <see cref="IDisposable"/>) once it is not shown again.
+    /// </summary>
+    object CreateWebView(string url, string? title = null);
+
     /// <summary>Reads text aloud with Kokoro, asking to switch it on first if it is off (call from the UI thread).</summary>
     Task SpeakAsync(string text);
 

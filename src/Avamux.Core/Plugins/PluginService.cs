@@ -58,6 +58,8 @@ public interface IPluginUi
     IPluginWindow ShowWindow(string title, object content, double width, double height);
     IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options);
     Task SpeakAsync(string text);
+    /// <summary>A web page as a control (see <see cref="IPluginContext.CreateWebView"/>).</summary>
+    object CreateWebView(string url, string? title);
 }
 
 public sealed class NullPluginUi : IPluginUi
@@ -71,6 +73,7 @@ public sealed class NullPluginUi : IPluginUi
     public IPluginWindow ShowWindow(string title, object content, double width, double height) => throw new NotSupportedException("There is no window to show it in.");
     public IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options) => throw new NotSupportedException("There is no window to show it in.");
     public Task SpeakAsync(string text) => Task.CompletedTask;
+    public object CreateWebView(string url, string? title) => throw new NotSupportedException("There is no window to show it in.");
 }
 
 /// <summary>
@@ -787,4 +790,10 @@ internal sealed class PluginContext : IPluginContext
     public IPluginWindow ShowWindow(string title, object content, double width = 760, double height = 560) => _owner.Ui.ShowWindow(title, content, width, height);
     public IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options) => _owner.Ui.ShowWindow(title, content, options);
     public Task SpeakAsync(string text) => _owner.Ui.SpeakAsync(text);
+
+    public object CreateWebView(string url, string? title = null)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) throw new ArgumentException($"'{url}' is not a web address (http or https).");
+        return _owner.Ui.CreateWebView(u.ToString(), title);
+    }
 }
