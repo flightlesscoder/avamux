@@ -100,6 +100,8 @@ public class MediaPlacementTests
         };
         using var box = new Sandbox();
         await using var app = new AppServices(box.Paths);
+        // Not the real card: a game played on it meanwhile would hold the jobs up until it ends.
+        app.Workloads.GameCheck = _ => Task.FromResult<string?>(null);
         app.Workloads.PutProfile(new WorkloadProfile { Name = "Card SD", Kind = WorkloadProfile.CommandKind, Command = "true", Url = sd.Url, Capabilities = ["image"], Group = "gpu" });
         var holds = new List<string>();
         app.Workloads.CardHolds.Add((label, progress, ct) =>

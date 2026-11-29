@@ -120,12 +120,16 @@ public sealed class WorkloadService : IAsyncDisposable
         }
     }
 
+    /// <summary>For tests: what is on the card instead of the real one (so a game being played does not hold them up).</summary>
+    internal Func<CancellationToken, Task<string?>>? GameCheck { get; set; }
+
     /// <summary>
     /// Something that is not AI work holding the card (a game), by name; null when there is none. A program holding more
     /// than <paramref name="minMiB"/> that avamux does not know as an AI program counts.
     /// </summary>
     public async Task<string?> GameOnCardAsync(long minMiB = 1500, CancellationToken ct = default)
     {
+        if (GameCheck is { } check) return await check(ct);
         var gpu = await Gpu.ReadAsync(ct);
         var procs = ProcessScanner.List().ToDictionary(p => p.Pid);
         foreach (var (pid, mib) in gpu.UsedByPid.OrderByDescending(kv => kv.Value))
