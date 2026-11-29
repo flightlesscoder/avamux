@@ -419,7 +419,26 @@ internal sealed class HarnessSession : IAiSession, IAiSteerableSession
             if (_effort == "off") body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
         }
         if (_effort is "low" or "medium" or "high") body["reasoning_effort"] = _effort;
+        // The provider's own fields for the server (samplers: temperature, min_p, max_tokens …), over avamux's.
+        if (RequestExtra() is { } extra)
+            foreach (var (k, v) in extra)
+                if (k is not ("messages" or "tools" or "stream")) body[k] = v?.DeepClone();
         return body;
+    }
+
+    private JsonObject? _extra;
+    private string? _extraText;
+
+    /// <summary>The provider option "body": a JSON object whose fields are added to every request (kept parsed until it changes).</summary>
+    private JsonObject? RequestExtra()
+    {
+        var text = _options.Provider.Option("body");
+        if (text.Length == 0) return null;
+        if (text == _extraText) return _extra;
+        _extraText = text;
+        try { _extra = JsonNode.Parse(text) as JsonObject; }
+        catch (System.Text.Json.JsonException ex) { _extra = null; Log.Warn("harness", "The provider's \"body\" option is not JSON: " + ex.Message); }
+        return _extra;
     }
 
     /// <summary>A local llama.cpp server takes fields of its own that hosted APIs would refuse.</summary>

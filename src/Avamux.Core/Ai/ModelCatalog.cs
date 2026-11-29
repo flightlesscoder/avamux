@@ -360,7 +360,7 @@ public static class ModelCatalog
         var info = new ModelInfo
         {
             Id = preset.Id, Name = preset.Name, Description = preset.Description.Length > 0 ? preset.Description : mode.Description,
-            Group = preset.From switch { "avamux" => "The mode", null => "Yours", var f => f },
+            Group = preset.Group ?? preset.From switch { "avamux" => "The mode", null => "Yours", var f => f },
         };
         string? family = null;
         if (preset.Profile.StartsWith(MediaService.RemotePrefix, StringComparison.Ordinal))

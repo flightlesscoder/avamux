@@ -197,7 +197,7 @@ public sealed class ModelPicker : AppWindow
             _sources.Items.Clear();
             if (_media)
                 foreach (var m in MediaModes.All)
-                    _sources.Items.Add(SourceItem(m.Id, m.Name, m.Description, ModeIcon(m.Id)));
+                    _sources.Items.Add(SourceItem(m.Id, m.Name, m.Description, ModeIcon(m)));
             else if (_help)
                 _sources.Items.Add(SourceItem(HelpProvider.ProviderId, "Ask about avamux",
                     "Its features, which of your models and settings suit a job, prompts for them, where things are kept, what went wrong. It answers; it does not act.", Icons.HelpCircle));
@@ -214,6 +214,10 @@ public sealed class ModelPicker : AppWindow
         finally { _filling = false; }
         RefreshEffort();
     }
+
+    /// <summary>A mode's icon: the one a plugin gave its mode, else avamux's for its own.</summary>
+    internal static Geometry ModeIcon(MediaMode? mode) =>
+        mode is { Icon.Length: > 0 } && Icons.Resolve(mode.Icon) is { } own ? own : ModeIcon(mode?.Id ?? MediaModes.Image);
 
     private static Geometry ModeIcon(string mode) => mode switch
     {

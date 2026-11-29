@@ -1,13 +1,29 @@
 using System.Text.Json.Serialization;
 using Avamux.Core.Workloads;
+using Avamux.Plugins;
 
 namespace Avamux.Core.Media;
 
 /// <summary>
 /// A kind of media work, separate from agents: what it makes or reads, what a workload must serve for it, and the
-/// settings it takes. A media chat is in one mode at a time.
+/// settings it takes. A media chat is in one mode at a time. avamux has its own modes; a plugin adds more with
+/// <see cref="MediaModes.Added"/>.
 /// </summary>
-public sealed record MediaMode(string Id, string Name, string Capability, string Description, string Placeholder, IReadOnlyList<MediaSetting> Settings);
+public sealed record MediaMode(string Id, string Name, string Capability, string Description, string Placeholder, IReadOnlyList<MediaSetting> Settings)
+{
+    /// <summary>An icon name (as for pages: <c>pencil</c>, <c>book</c> …) or SVG path data; empty: avamux's own for its modes.</summary>
+    public string Icon { get; init; } = "";
+    /// <summary>
+    /// A mode whose chats are conversations, run by what the plugin that adds it gives: each chat's session, started
+    /// with the chat's options (its preset's id as the model, the conversation so far as history). Null: one job per
+    /// message, run by avamux's media engine.
+    /// </summary>
+    public Func<AiSessionOptions, IAiSession>? Converse { get; init; }
+    /// <summary>The mode is a preset of its own too ("Image"), so a chat can use the mode as it is. Off when only its presets make sense.</summary>
+    public bool Plain { get; init; } = true;
+    /// <summary>Who adds it: null for avamux's own, else the plugin's name.</summary>
+    public string? From { get; init; }
+}
 
 /// <param name="Choices">Values to pick from (sizes, samplers); empty: typed in.</param>
 public sealed record MediaSetting(string Key, string Name, string Help, string Default = "", IReadOnlyList<string>? Choices = null);
@@ -21,7 +37,26 @@ public static class MediaModes
     private static readonly MediaSetting Prefix = new("prefix", "Always starts with", "Words every prompt starts with (quality tags a model wants, say).");
     private static readonly MediaSetting Loras = new("loras", "LoRAs", "LoRAs the server has, with their weights: name:0.8, other:1 (see the model's details).");
 
-    public static readonly IReadOnlyList<MediaMode> All =
+    /// <summary>Modes plugins add (after avamux's own). A mode of the same id as another is left out.</summary>
+    public static HookList<MediaMode> Added { get; } = new();
+
+    /// <summary>avamux's own modes, then those plugins add.</summary>
+    public static IReadOnlyList<MediaMode> All
+    {
+        get
+        {
+            var added = Added.Items;
+            if (added.Count == 0) return Builtin;
+            var all = new List<MediaMode>(Builtin);
+            foreach (var m in added) if (all.All(x => !x.Id.Equals(m.Id, StringComparison.OrdinalIgnoreCase))) all.Add(m);
+            return all;
+        }
+    }
+
+    /// <summary>A mode by id, or null when there is none (a plugin's mode while it is off).</summary>
+    public static MediaMode? Find(string id) => All.FirstOrDefault(m => m.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+
+    public static readonly IReadOnlyList<MediaMode> Builtin =
     [
         new(Image, "Image", WorkloadCapabilities.Image, "Pictures from a description (and from a picture you attach).", "Describe the picture…",
         [
@@ -69,7 +104,7 @@ public static class MediaModes
     ];
 
     public static MediaMode Get(string id) =>
-        All.FirstOrDefault(m => m.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) ?? throw new ArgumentException($"There is no media mode '{id}' ({string.Join(", ", All.Select(m => m.Id))}).");
+        Find(id) ?? throw new ArgumentException($"There is no media mode '{id}' ({string.Join(", ", All.Select(m => m.Id))}).");
 }
 
 /// <summary>
@@ -94,10 +129,12 @@ public sealed class MediaPreset
     public bool Private { get; set; }
     /// <summary>Where it comes from when not the user: "avamux" for the plain modes, a plugin's name for its own.</summary>
     [JsonIgnore] public string? From { get; set; }
+    /// <summary>The heading it is listed under in the model picker; null: by where it comes from.</summary>
+    [JsonIgnore] public string? Group { get; set; }
 
     public MediaPreset Clone() => new()
     {
         Id = Id, Name = Name, Mode = Mode, Description = Description, Profile = Profile, Settings = new(Settings), SystemPrompt = SystemPrompt,
-        PromptHelper = PromptHelper, From = From, Private = Private,
+        PromptHelper = PromptHelper, From = From, Private = Private, Group = Group,
     };
 }

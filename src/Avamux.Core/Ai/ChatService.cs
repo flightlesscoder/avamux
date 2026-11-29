@@ -514,7 +514,7 @@ public sealed class ChatService : IAsyncDisposable
     /// turn (<see cref="AiCapabilities.EditReplies"/>). An agent that keeps its own copy would never see the edit.
     /// </summary>
     public bool CanEditReplies(string chatId) =>
-        Find(chatId) is { } c && _ai.Config(c.ProviderId) is { } config && _ai.Kind(config.Kind)?.Capabilities.EditReplies == true;
+        Find(chatId) is { } c && _ai.Config(c.ProviderId) is { } config && _ai.CapabilitiesOf(config, c.Model)?.EditReplies == true;
 
     /// <summary>Changes the saved text of a reply (nothing is sent again). Refused when the provider would not see it (<see cref="CanEditReplies"/>).</summary>
     public void EditReply(string chatId, string messageId, string text)
@@ -568,6 +568,10 @@ public sealed class ChatService : IAsyncDisposable
         var restart = false;
         lock (c)
         {
+            // A model that is given its history where the one before kept its own (or the other way round) needs a session of its own.
+            if (provider is null && model is not null && model != c.Model && _ai.Config(c.ProviderId) is { } same
+                && _ai.CapabilitiesOf(same, model)?.History != _ai.CapabilitiesOf(same, c.Model)?.History)
+                restart = true;
             if (provider is not null && provider != c.ProviderId)
             {
                 var config = _ai.GetConfig(provider);
@@ -655,7 +659,7 @@ public sealed class ChatService : IAsyncDisposable
         if (live is null)
         {
             // A provider that keeps no conversation of its own is given this branch as messages, and needs nothing else.
-            var takesHistory = _ai.Config(c.ProviderId) is { } cfg && _ai.Kind(cfg.Kind)?.Capabilities.History == true;
+            var takesHistory = _ai.Config(c.ProviderId) is { } cfg && _ai.CapabilitiesOf(cfg, c.Model)?.History == true;
             // A branch: from the conversation before the edited message. Its first message has nothing before it: start afresh.
             var forkHere = !takesHistory && fork && resume is not null && forkToken is { Length: > 0 };
             var system = c.SystemPrompt;

@@ -8,7 +8,7 @@ namespace Avamux.Core.Media;
 /// an agent. Each message is one job on the workload the chat's preset runs on; its files are the reply. It is not an
 /// AI Chat provider people pick: avamux keeps one setup of it ("media"), and a media chat's model is its preset's id.
 /// </summary>
-public sealed class MediaProvider(AppServices app) : IAiProvider
+public sealed class MediaProvider(AppServices app) : IAiProvider, IAiModelCapabilities
 {
     public const string KindId = "media", ProviderId = "media";
     public string Kind => KindId;
@@ -20,7 +20,17 @@ public sealed class MediaProvider(AppServices app) : IAiProvider
     public Task<IReadOnlyList<AiModel>> ListModelsAsync(AiProviderConfig config, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<AiModel>>(app.Media.Presets.Select(p => new AiModel(p.Id, p.Name, Note: MediaModes.Get(p.Mode).Name)).ToList());
 
-    public IAiSession StartSession(AiSessionOptions options) => new MediaSession(app, options);
+    /// <summary>Conversations (a mode a plugin runs as one): given their history, their replies editable, thinking shown.</summary>
+    private static readonly AiCapabilities Conversation = new() { History = true, EditReplies = true, Thinking = true };
+
+    public AiCapabilities CapabilitiesFor(AiProviderConfig config, string? model) =>
+        ModeOf(model)?.Converse is not null ? Conversation : Capabilities;
+
+    private MediaMode? ModeOf(string? preset) =>
+        preset is { Length: > 0 } && app.Media.Preset(preset) is { } p ? MediaModes.Find(p.Mode) : null;
+
+    public IAiSession StartSession(AiSessionOptions options) =>
+        ModeOf(options.Model)?.Converse is { } converse ? converse(options) : new MediaSession(app, options);
 }
 
 internal sealed class MediaSession(AppServices app, AiSessionOptions options) : IAiSession
@@ -47,10 +57,10 @@ internal sealed class MediaSession(AppServices app, AiSessionOptions options) : 
         try
         {
             var preset = app.Media.GetPreset(_preset.Length > 0 ? _preset : MediaModes.Image);
-            var settings = new Dictionary<string, string>(preset.Settings);
-            if (options.ChatId is { } id && app.Ai.Chats.Find(id) is { } chat)
-                lock (chat) foreach (var (k, v) in chat.MediaSettings) settings[k] = v;
-            if (options.ChatId is { } cid && app.Ai.Chats.Find(cid) is { Private: true }) settings["private"] = "yes";
+            // A preset of a mode that holds conversations, chosen after this chat began: it needs a session of its own.
+            if (MediaModes.Find(preset.Mode)?.Converse is not null)
+                throw new InvalidOperationException($"{preset.Name} holds a conversation: start a new chat for it.");
+            var settings = app.Media.SettingsFor(preset, options.ChatId);
             // The chat can pick another workload than its preset's.
             if (settings.Remove("profile", out var profile) && profile.Length > 0) { preset = preset.Clone(); preset.Profile = profile; }
             var outDir = Path.Combine(options.StateDirectory ?? Path.Combine(Path.GetTempPath(), "avamux-media"), "media");

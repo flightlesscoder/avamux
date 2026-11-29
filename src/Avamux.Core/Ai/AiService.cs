@@ -85,6 +85,16 @@ public sealed class AiService : IAiService, IAsyncDisposable
 
     public IAiProvider? Kind(string kind) => Kinds.FirstOrDefault(k => k.Kind == kind);
 
+    /// <summary>What a provider can do with a given model (or preset): its kind's own capabilities, unless it says per model (<see cref="IAiModelCapabilities"/>).</summary>
+    public AiCapabilities? CapabilitiesOf(AiProviderConfig config, string? model)
+    {
+        var kind = Kind(config.Kind);
+        if (kind is IAiModelCapabilities perModel)
+            try { return perModel.CapabilitiesFor(config, model); }
+            catch (Exception ex) { Log.Warn("ai", $"{kind.DisplayName} could not say what it can do: {ex.Message}"); }
+        return kind?.Capabilities;
+    }
+
     /// <summary>Adds a kind directly (tests, and code that is not a plugin).</summary>
     public void AddKind(IAiProvider kind) { lock (_gate) _extra.Add(kind); KindsChanged?.Invoke(); }
 

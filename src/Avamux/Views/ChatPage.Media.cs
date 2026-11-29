@@ -24,7 +24,7 @@ public sealed partial class ChatPage
     private MediaPreset? CurrentPreset =>
         MediaChat ? App.Services.Media.Preset(Current?.Model is { Length: > 0 } m ? m : _pendingModel ?? MediaModes.Image) ?? App.Services.Media.Preset(MediaModes.Image) : null;
 
-    private string? MediaPlaceholder => CurrentPreset is { } p ? MediaModes.Get(p.Mode).Placeholder : null;
+    private string? MediaPlaceholder => CurrentPreset is { } p ? MediaModes.Find(p.Mode)?.Placeholder : null;
 
     private void BuildMediaControls()
     {
@@ -49,8 +49,7 @@ public sealed partial class ChatPage
 
     private string MediaEmptyText()
     {
-        if (CurrentPreset is not { } p) return "";
-        var mode = MediaModes.Get(p.Mode);
+        if (CurrentPreset is not { } p || MediaModes.Find(p.Mode) is not { } mode) return "";
         var on = p.Profile.Length > 0 ? App.Services.Workloads.Profile(p.Profile)?.Name ?? p.Profile
             : App.Services.Workloads.ProfilesFor(mode.Capability).FirstOrDefault()?.Name
               ?? (p.Mode == MediaModes.Speech ? "Kokoro" : null);
@@ -72,8 +71,7 @@ public sealed partial class ChatPage
     /// <summary>The chat's settings for its mode, each over the preset's: the workload, then the mode's own (size, steps, voice …).</summary>
     private Control MediaSettingsPanel()
     {
-        if (CurrentPreset is not { } preset) return new TextBlock { Text = "Not a media chat." };
-        var mode = MediaModes.Get(preset.Mode);
+        if (CurrentPreset is not { } preset || MediaModes.Find(preset.Mode) is not { } mode) return new TextBlock { Text = "Not a media chat." };
         var panel = new StackPanel { Spacing = 8, Width = 360, Margin = new Thickness(4) };
         panel.Children.Add(Ui.Apply(Ui.Text($"{preset.Name} · {mode.Name}"), t => t.FontWeight = Avalonia.Media.FontWeight.SemiBold));
         if (preset.Description.Length > 0 && preset.Description != mode.Description) panel.Children.Add(Ui.Text(preset.Description, "dim", 12));

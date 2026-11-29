@@ -20,6 +20,16 @@ public interface IAiProvider
     IAiSession StartSession(AiSessionOptions options);
 }
 
+/// <summary>
+/// A provider whose capabilities depend on the model (or preset) a conversation uses: AI Chat asks it, rather than
+/// reading <see cref="IAiProvider.Capabilities"/>, whether a conversation is given its history and whether its replies
+/// can be edited.
+/// </summary>
+public interface IAiModelCapabilities
+{
+    AiCapabilities CapabilitiesFor(AiProviderConfig config, string? model);
+}
+
 public sealed class AiCapabilities
 {
     public bool Thinking { get; init; }

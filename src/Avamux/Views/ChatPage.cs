@@ -597,12 +597,8 @@ public sealed partial class ChatPage : UserControl, IPage
         if (MediaChat)
         {
             var preset = CurrentPreset;
-            var mode = preset is null ? null : Avamux.Core.Media.MediaModes.Get(preset.Mode);
-            _choiceIcon.Data = mode?.Id switch
-            {
-                Avamux.Core.Media.MediaModes.Edit => Icons.Pencil, Avamux.Core.Media.MediaModes.Video => Icons.Video, Avamux.Core.Media.MediaModes.Speech => Icons.VolumeHigh, Avamux.Core.Media.MediaModes.Music => Icons.MusicNote,
-                Avamux.Core.Media.MediaModes.Vision or Avamux.Core.Media.MediaModes.Receipts => Icons.Eye, Avamux.Core.Media.MediaModes.Transcription => Icons.TextBoxOutline, _ => Icons.Image,
-            };
+            var mode = preset is null ? null : Avamux.Core.Media.MediaModes.Find(preset.Mode);
+            _choiceIcon.Data = ModelPicker.ModeIcon(mode);
             text = preset is null ? "Media" : preset.Name == mode?.Name ? $"Media · {mode.Name}" : $"{mode?.Name} · {preset.Name}";
             tip = "A media chat: its mode and preset. Click to see them all, with what each runs on and how to write for it (Ctrl+M).";
         }

@@ -110,7 +110,7 @@ public sealed partial class MediaService
         get
         {
             var all = new Dictionary<string, MediaPreset>(StringComparer.OrdinalIgnoreCase);
-            foreach (var m in MediaModes.All) all[m.Id] = new MediaPreset { Id = m.Id, Name = m.Name, Mode = m.Id, Description = m.Description, From = "avamux" };
+            foreach (var m in MediaModes.All.Where(m => m.Plain)) all[m.Id] = new MediaPreset { Id = m.Id, Name = m.Name, Mode = m.Id, Description = m.Description, From = m.From ?? "avamux" };
             foreach (var source in PresetSources.Items)
             {
                 IReadOnlyList<MediaPreset> list;
@@ -138,6 +138,18 @@ public sealed partial class MediaService
         Presets.FirstOrDefault(p => p.Id.Equals(idOrName, StringComparison.OrdinalIgnoreCase)) ?? Presets.FirstOrDefault(p => p.Name.Equals(idOrName, StringComparison.OrdinalIgnoreCase));
 
     public MediaPreset GetPreset(string idOrName) => Preset(idOrName) ?? throw new KeyNotFoundException($"There is no media preset '{idOrName}' (see `avamux media presets`).");
+
+    /// <summary>A preset's settings with a chat's own on top (and "private" = "yes" for a private chat).</summary>
+    public Dictionary<string, string> SettingsFor(MediaPreset preset, string? chatId)
+    {
+        var settings = new Dictionary<string, string>(preset.Settings);
+        if (chatId is { } id && _app.Ai.Chats.Find(id) is { } chat)
+        {
+            lock (chat) foreach (var (k, v) in chat.MediaSettings) settings[k] = v;
+            if (chat.Private) settings["private"] = "yes";
+        }
+        return settings;
+    }
 
     public MediaPreset SavePreset(MediaPreset preset)
     {

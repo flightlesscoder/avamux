@@ -17,6 +17,12 @@ nothing is downloaded, and nothing runs until a job needs it.
 | Receipts | The shop, date, items, prices and total of a receipt you attach, also as JSON | `vision` |
 | Music | Songs from a description and lyrics | `music` (on a machine that has a music model) |
 
+**Modes from plugins.** A plugin can add a mode of its own (`MediaModes.Added`, a `MediaMode` with its settings, an
+icon, and its presets through `Media.PresetSources`; a preset's `Group` is the heading it is listed under in the model
+picker). A mode with `Converse` set holds conversations: each chat in it gets a session the plugin makes, given the
+conversation so far, and its replies can be edited, as an avamux harness chat's can. `Plain = false` leaves the mode
+out of the presets when only its own presets make sense. While the plugin is off its mode and presets are not there.
+
 `avamux media modes` lists them, with the profiles that serve each. What a profile serves is worked out from what it
 runs, or set on it (see [What a profile serves](ai-workloads.md#what-a-profile-serves)); profiles a plugin imports from
 another program are offered by themselves.

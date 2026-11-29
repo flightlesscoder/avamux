@@ -91,6 +91,10 @@ a plain conversation.
   - `compactReserve` is the room kept free for replies (default 16k, at most a quarter of a small window).
   - `compactKeep` is how much of the end is kept as it is (default 20k tokens).
 
+**Request fields of your own**: the provider option `body` is a JSON object whose fields go into every request, over
+avamux's own: samplers such as `{"temperature": 0.9, "min_p": 0.05, "max_tokens": 2000}`, or anything else the server
+takes. The messages, tools and streaming stay avamux's.
+
 **Prompt templates**: `/name` expands a Markdown template (`name.md`) with pi's rules for arguments (`$1`, `$@`,
 `${1:-default}`, `${@:2}`):
 
