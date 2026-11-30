@@ -382,52 +382,184 @@ public sealed partial class MediaService
         var url = profile.BaseUrl!.TrimEnd('/');
         var prompt = await HelpAsync(r, progress, ct);
         if (await SdCapabilitiesAsync(url, ct) is not { } caps) return await Txt2ImgAsync(url, prompt, r, progress, ct);
+        if (video) return await VideoAsync(profile, url, caps, r, prompt, progress, ct);
         var body = SdBody(caps, kind, r.Settings, prompt, S(r.Settings, "negative"));
-        var formats = caps["output_formats_by_mode"]?[kind] as JsonArray ?? [];
         if (r.Files.FirstOrDefault(f => f.IsImage) is { } picture)
         {
             body["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(picture.Path, ct));
             if (D(r.Settings, "strength") is { } strength) body["strength"] = strength;
         }
-        if (video)
-        {
-            if (I(r.Settings, "frames") is { } frames) body["video_frames"] = frames;
-            if (I(r.Settings, "fps") is { } fps) body["fps"] = fps;
-            // webm plays in avamux's player; avi only outside it. A model that makes sound (LTX-2's audio VAE) writes
-            // its soundtrack only into avi (sd-server's webm is silent, and refuses audio): avi then, made webm below.
-            body["output_format"] = Sounds(caps) && formats.Any(f => f?.ToString() == "avi") ? "avi"
-                : formats.Any(f => f?.ToString() == "webm") ? "webm" : formats.FirstOrDefault()?.ToString() ?? "avi";
-        }
         var started = Stopwatch.StartNew();
-        var res = await SdJobAsync(profile, url, kind, body, video ? "Making the video" : "Making the picture", progress, ct);
+        var res = await SdJobAsync(profile, url, kind, body, "Making the picture", progress, ct);
         var result = new MediaResult();
-        if (video)
+        foreach (var image in SdImages(res))
         {
-            var ext = res["output_format"]?.ToString() ?? "avi";
-            var file = NewFile(r.OutDir, "video", ext);
-            await File.WriteAllBytesAsync(file, Convert.FromBase64String(res["b64_json"]?.ToString() ?? ""), ct);
-            var sound = ext == "avi" && Sounds(caps);
-            if (sound)
-            {
-                progress(new MediaProgress("Making it playable…"));
-                file = await PlayableAsync(file, keepSound: S(r.Settings, "sound") != "no", ct);
-            }
+            var file = NewFile(r.OutDir, "image", res["output_format"]?.ToString() ?? "png");
+            await File.WriteAllBytesAsync(file, image, ct);
             result.Files.Add(Saved(file));
-            result.Text = $"{res["frame_count"]} frames at {res["fps"]} a second{(sound && S(r.Settings, "sound") != "no" ? ", with sound" : "")}, in {started.Elapsed.TotalSeconds:0} s.";
         }
-        else
-        {
-            foreach (var image in SdImages(res))
-            {
-                var file = NewFile(r.OutDir, "image", res["output_format"]?.ToString() ?? "png");
-                await File.WriteAllBytesAsync(file, image, ct);
-                result.Files.Add(Saved(file));
-            }
-            result.Text = $"In {started.Elapsed.TotalSeconds:0} s.";
-        }
+        result.Text = $"In {started.Elapsed.TotalSeconds:0} s.";
         if (prompt != r.Prompt) result.Text = $"Prompt: {prompt}\n\n{result.Text}";
         return result;
     }
+
+    /// <summary>One clip from sd-server: its file (as the server wrote it), whether it has sound, its frames and frame rate.</summary>
+    private sealed record Clip(string File, bool Sound, int Frames, int Fps);
+
+    /// <summary>
+    /// A video: one clip, or (for a length longer than the model makes at once, see <see cref="VideoPlan"/>) clips that
+    /// each start from the last frame of the one before, on the preset's image-to-video workload when it has one, joined.
+    /// </summary>
+    private async Task<MediaResult> VideoAsync(WorkloadProfile profile, string url, JsonObject caps, MediaRequest r, string prompt, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var plan = VideoPlan.Make(r.Settings);
+        var started = Stopwatch.StartNew();
+        var keepSound = S(r.Settings, "sound") != "no";
+        var picture = r.Files.FirstOrDefault(f => f.IsImage)?.Path;
+        var clips = new List<Clip>();
+        var temp = Path.Combine(r.OutDir, ".clips-" + Guid.NewGuid().ToString("N")[..8]);
+        var done = false;
+        try
+        {
+            var count = plan?.Clips ?? 1;
+            for (var i = 0; i < count; i++)
+            {
+                var frames = plan is null ? I(r.Settings, "frames") : i == count - 1 ? plan.LastClipFrames : plan.ClipFrames;
+                var fps = plan?.Fps ?? I(r.Settings, "fps");
+                var doing = count == 1 ? "Making the video" : $"Making clip {i + 1} of {count}";
+                if (i > 0)
+                {
+                    // The next clip starts where the last one ended: on the image-to-video workload, when there is one.
+                    Directory.CreateDirectory(temp);
+                    picture = await LastFrameAsync(clips[^1].File, Path.Combine(temp, $"frame-{i}.png"), ct)
+                        ?? throw new InvalidOperationException($"Could not take the last frame of clip {i} (is ffmpeg installed?); stopped after {i} clip{(i == 1 ? "" : "s")}.");
+                    if (r.Preset.ImageProfile is { Length: > 0 } carry && carry != profile.Id)
+                    {
+                        profile = _app.Workloads.GetProfile(carry);
+                        progress(new MediaProgress($"Clip {i + 1} of {count} carries on from the last frame, on {profile.Name}"));
+                        await EnsureRunningAsync(profile, progress, ct);
+                        url = profile.BaseUrl!.TrimEnd('/');
+                        caps = await SdCapabilitiesAsync(url, ct) ?? throw new InvalidOperationException($"{profile.Name} has no job API (an older sd-server).");
+                    }
+                }
+                var seed = I(r.Settings, "seed") is { } given and >= 0 ? given + i : -1;
+                clips.Add(await ClipAsync(profile, url, caps, r, prompt, frames, fps, picture, seed, i == 0 ? r.OutDir : temp, doing, progress, ct));
+            }
+            var result = new MediaResult();
+            string file;
+            bool sound;
+            if (clips.Count == 1)
+            {
+                (file, sound) = (clips[0].File, clips[0].Sound);
+                if (sound)
+                {
+                    progress(new MediaProgress("Making it playable…"));
+                    file = await PlayableAsync(file, keepSound, ct);
+                }
+            }
+            else
+            {
+                progress(new MediaProgress($"Joining {clips.Count} clips…"));
+                sound = keepSound && clips.All(c => c.Sound);
+                file = await JoinAsync(clips, NewFile(r.OutDir, "video", "webm"), sound, ct);
+            }
+            result.Files.Add(Saved(file));
+            var total = clips.Count == 1 ? clips[0].Frames : clips[0].Frames + clips.Skip(1).Sum(c => c.Frames - 1);
+            var rate = clips[^1].Fps > 0 ? clips[^1].Fps : plan?.Fps ?? 16;
+            result.Text = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{total} frames at {rate} a second ({(double)total / rate:0.#} s){(clips.Count > 1 ? $", {clips.Count} clips joined" : "")}{(sound && keepSound ? ", with sound" : "")}, in {started.Elapsed.TotalSeconds:0} s.");
+            if (plan?.Note is { } note) result.Text += $"\nTo fit {S(r.Settings, "length")} s: {note}.";
+            if (prompt != r.Prompt) result.Text = $"Prompt: {prompt}\n\n{result.Text}";
+            done = true;
+            return result;
+        }
+        finally
+        {
+            // Joined: the clips go. Stopped or failed part way: the clips made so far stay (in .clips-… beside the videos).
+            if (done && clips.Count > 1) foreach (var c in clips) TryDelete(c.File);
+            if (done) try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch (IOException) { }
+        }
+    }
+
+    private async Task<Clip> ClipAsync(WorkloadProfile profile, string url, JsonObject caps, MediaRequest r, string prompt, int? frames, int? fps, string? picture, int seed,
+        string dir, string doing, Action<MediaProgress> progress, CancellationToken ct)
+    {
+        var body = SdBody(caps, "vid_gen", r.Settings, prompt, S(r.Settings, "negative"));
+        body["seed"] = seed;
+        if (picture is not null)
+        {
+            body["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(picture, ct));
+            if (D(r.Settings, "strength") is { } strength) body["strength"] = strength;
+        }
+        if (frames is { } f) body["video_frames"] = f;
+        if (fps is { } rate) body["fps"] = rate;
+        var formats = caps["output_formats_by_mode"]?["vid_gen"] as JsonArray ?? [];
+        // webm plays in avamux's player; avi only outside it. A model that makes sound (LTX-2's audio VAE) writes
+        // its soundtrack only into avi (sd-server's webm is silent, and refuses audio): avi then, made webm after.
+        body["output_format"] = Sounds(caps) && formats.Any(x => x?.ToString() == "avi") ? "avi"
+            : formats.Any(x => x?.ToString() == "webm") ? "webm" : formats.FirstOrDefault()?.ToString() ?? "avi";
+        var res = await SdJobAsync(profile, url, "vid_gen", body, doing, progress, ct);
+        var ext = res["output_format"]?.ToString() ?? "avi";
+        Directory.CreateDirectory(dir);
+        var file = NewFile(dir, "video", ext);
+        await File.WriteAllBytesAsync(file, Convert.FromBase64String(res["b64_json"]?.ToString() ?? ""), ct);
+        // Whether it has sound: asked of the file (newer sd-servers write LTX's soundtrack into webm too, as PCM, which
+        // players do not play; and their capabilities no longer name the audio VAE).
+        var sound = await HasAudioAsync(file, ct) ?? (ext == "avi" && Sounds(caps));
+        return new Clip(file, sound, (int?)res["frame_count"] ?? frames ?? 0, (int?)res["fps"] ?? fps ?? 0);
+    }
+
+    /// <summary>Whether a video file has a sound stream (ffprobe); null when ffprobe cannot tell.</summary>
+    private static async Task<bool?> HasAudioAsync(string video, CancellationToken ct)
+    {
+        try
+        {
+            var r = await Shell.RunAsync("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", video], null, null, TimeSpan.FromMinutes(1), ct);
+            return r.ExitCode == 0 ? r.Stdout.Contains("audio", StringComparison.Ordinal) : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
+    }
+
+    /// <summary>A video's last frame as a picture (ffmpeg); null when it cannot be taken.</summary>
+    private static async Task<string?> LastFrameAsync(string video, string png, CancellationToken ct)
+    {
+        try
+        {
+            var r = await Shell.RunAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-sseof", "-1", "-i", video, "-update", "1", "-q:v", "1", png], null, null, TimeSpan.FromMinutes(2), ct);
+            if (r.ExitCode == 0 && File.Exists(png) && new FileInfo(png).Length > 0) return png;
+            Log.Warn("media", "ffmpeg could not take the last frame: " + r.Stderr.Trim());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Warn("media", "ffmpeg could not take the last frame: " + ex.Message); }
+        return null;
+    }
+
+    /// <summary>
+    /// Clips joined into one webm (VP9, Opus): each clip after the first loses its first frame, which is the last
+    /// frame of the one before (and as much of its sound).
+    /// </summary>
+    private static async Task<string> JoinAsync(IReadOnlyList<Clip> clips, string webm, bool sound, CancellationToken ct)
+    {
+        var args = new List<string> { "-hide_banner", "-loglevel", "error", "-y" };
+        foreach (var c in clips) args.AddRange(["-i", c.File]);
+        var filter = new System.Text.StringBuilder();
+        for (var i = 0; i < clips.Count; i++)
+        {
+            var fps = Math.Max(1, clips[i].Fps);
+            filter.Append(i == 0 ? $"[{i}:v]setpts=PTS-STARTPTS[v{i}];" : $"[{i}:v]trim=start_frame=1,setpts=PTS-STARTPTS[v{i}];");
+            if (sound) filter.Append(i == 0 ? $"[{i}:a]asetpts=PTS-STARTPTS[a{i}];"
+                : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[{i}:a]atrim=start={1.0 / fps:0.####},asetpts=PTS-STARTPTS[a{i}];"));
+        }
+        for (var i = 0; i < clips.Count; i++) filter.Append(sound ? $"[v{i}][a{i}]" : $"[v{i}]");
+        filter.Append($"concat=n={clips.Count}:v=1:a={(sound ? 1 : 0)}[v]" + (sound ? "[a]" : ""));
+        args.AddRange(["-filter_complex", filter.ToString(), "-map", "[v]"]);
+        if (sound) args.AddRange(["-map", "[a]", "-c:a", "libopus", "-b:a", "128k"]);
+        args.AddRange(["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "28", "-pix_fmt", "yuv420p", webm]);
+        var r = await Shell.RunAsync("ffmpeg", args, null, null, TimeSpan.FromMinutes(20), ct);
+        if (r.ExitCode != 0 || !File.Exists(webm)) throw new InvalidOperationException("ffmpeg could not join the clips: " + r.Stderr.Trim());
+        return webm;
+    }
+
+    private static void TryDelete(string file) { try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
 
     /// <summary>Whether the server's model makes sound with its video: an audio VAE is loaded (LTX-2).</summary>
     internal static bool Sounds(JsonObject caps) =>
@@ -439,14 +571,21 @@ public sealed partial class MediaService
     /// </summary>
     private static async Task<string> PlayableAsync(string avi, bool keepSound, CancellationToken ct)
     {
-        var webm = Path.ChangeExtension(avi, ".webm");
+        // A webm with sound avamux's player cannot play (PCM): made again beside it, then put in its place.
+        var inPlace = Path.GetExtension(avi).Equals(".webm", StringComparison.OrdinalIgnoreCase);
+        var webm = inPlace ? Path.ChangeExtension(avi, ".playable.webm") : Path.ChangeExtension(avi, ".webm");
         List<string> args = ["-hide_banner", "-loglevel", "error", "-y", "-i", avi, "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "28", "-pix_fmt", "yuv420p"];
         args.AddRange(keepSound ? ["-c:a", "libopus", "-b:a", "128k"] : ["-an"]);
         args.Add(webm);
         try
         {
             var r = await Shell.RunAsync("ffmpeg", args, null, null, TimeSpan.FromMinutes(10), ct);
-            if (r.ExitCode == 0 && File.Exists(webm) && new FileInfo(webm).Length > 0) { File.Delete(avi); return webm; }
+            if (r.ExitCode == 0 && File.Exists(webm) && new FileInfo(webm).Length > 0)
+            {
+                if (!inPlace) { File.Delete(avi); return webm; }
+                File.Move(webm, avi, overwrite: true);
+                return avi;
+            }
             Log.Warn("media", "ffmpeg could not make the video webm: " + r.Stderr.Trim());
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { Log.Warn("media", "ffmpeg could not make the video webm: " + ex.Message); }
@@ -480,6 +619,9 @@ public sealed partial class MediaService
         if (I(s, "steps") is { } steps) sample["sample_steps"] = steps;
         if (S(s, "sampler") is { } sampler) sample["sample_method"] = sampler;
         if (D(s, "cfg") is { } cfg) (sample["guidance"] as JsonObject ?? (JsonObject)(sample["guidance"] = new JsonObject()))["txt_cfg"] = cfg;
+        // A two-model video model (Wan 2.2 A14B): the high-noise model's steps, on top of steps (the low-noise model's).
+        if (kind == "vid_gen" && I(s, "high-steps") is { } high)
+            (body["high_noise_sample_params"] as JsonObject ?? (JsonObject)(body["high_noise_sample_params"] = new JsonObject()))["sample_steps"] = high;
         if (kind == "img_gen")
         {
             body["batch_count"] = Math.Clamp(I(s, "count") ?? 1, 1, 8);
@@ -501,12 +643,17 @@ public sealed partial class MediaService
             var name = part;
             var weight = 1.0;
             if (at > 0 && double.TryParse(part[(at + 1)..], System.Globalization.CultureInfo.InvariantCulture, out var w)) { name = part[..at].Trim(); weight = w; }
+            // "high:name": for the high-noise model of a two-model video model (Wan 2.2 A14B); the rest go to its low-noise one.
+            var high = name.StartsWith("high:", StringComparison.OrdinalIgnoreCase);
+            if (high) name = name[5..].Trim();
             var match = known.FirstOrDefault(l => l.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
                 is { Path.Length: > 0 } k ? k.Path
                 : known.FirstOrDefault(l => Path.GetFileNameWithoutExtension(l.Path).Equals(name, StringComparison.OrdinalIgnoreCase)) is { Path.Length: > 0 } f ? f.Path
                 : File.Exists(Ai.AiService.ExpandHome(name)) ? Ai.AiService.ExpandHome(name)
                 : throw new ArgumentException($"The server has no LoRA called '{name}'" + (known.Count > 0 ? $" (it has {string.Join(", ", known.Select(l => l.Name).Take(12))})." : " (it lists none: start it with --lora-model-dir)."));
-            list.Add((JsonNode)new JsonObject { ["path"] = match, ["multiplier"] = weight });
+            var entry = new JsonObject { ["path"] = match, ["multiplier"] = weight };
+            if (high) entry["is_high_noise"] = true;
+            list.Add((JsonNode)entry);
         }
         return list;
     }

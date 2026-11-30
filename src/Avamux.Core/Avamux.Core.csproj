@@ -21,5 +21,6 @@
     <!-- Read for what each setting does (its comments). -->
     <EmbeddedResource Include="Config\AppSettings.cs" LogicalName="Avamux.Core.Config.AppSettings.cs" />
     <InternalsVisibleTo Include="Avamux.Tests" />
+    <InternalsVisibleTo Include="Avamux.UiTests" />
   </ItemGroup>
 </Project>

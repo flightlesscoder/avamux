@@ -441,7 +441,7 @@ public static class ModelCatalog
         "sd1" => "SD 1.5", "sd3" => "SD 3", "flux" => "FLUX", "chroma" => "Chroma", "wan" => "Wan", "ltx" => "LTX", "pixart" => "PixArt",
         "auraflow" => "AuraFlow", "auraflow (pony v7)" => "Pony V7", "kokoro" => "Kokoro", "chatterbox" => "Chatterbox", "xtts" => "XTTS",
         "whisper" => "Whisper", "piper" => "Piper", "flux (kontext)" => "FLUX · Kontext", "flux (fill)" => "FLUX · Fill", "flux2" => "FLUX.2",
-        "qwen-image" => "Qwen-Image", "qwen-image (edit)" => "Qwen-Image-Edit",
+        "qwen-image" => "Qwen-Image", "qwen-image (edit)" => "Qwen-Image-Edit", "qwen-image (2.1)" => "Qwen-Image 2.1", "flux3" => "FLUX.3",
         _ => family.Length > 0 ? char.ToUpperInvariant(family[0]) + family[1..] : family,
     };
 
@@ -553,6 +553,12 @@ public static class PromptHints
         "flux2" =>
             "FLUX.2 edits by instruction and takes several reference pictures: say what to change (“make it winter”), or how to combine them (“the person from picture 1 in the room from picture 2”).\n" +
             "Write plain sentences; klein is quick (4 steps) and dev is finer. Guidance about 1.",
+        "flux3" =>
+            "FLUX.3 Klein edits by instruction and takes up to 10 reference pictures: say what to change and what to keep (“make it night, keep the people”), or how to combine them (“the cat from picture 2 on the sofa in picture 1”).\n" +
+            "Write full sentences describing the result; text to put in the picture goes in quotes. 16 steps at guidance 1.",
+        "qwen-image (2.1)" =>
+            "Qwen-Image 2.1 edits by instruction (“make the jacket red”, “remove the car”) and takes up to 10 reference pictures (“the lamp from picture 2 on the desk in picture 1”); very good with text in pictures.\n" +
+            "Turbo is 8 steps at guidance 1.",
         "flux (fill)" =>
             "FLUX Fill paints the marked area from a description, not an instruction: mark the area, then describe what should be there (“a red leather jacket”, or the whole scene).\n" +
             "It is the best at making a picture larger: describe the whole scene as it should look.",
@@ -563,7 +569,7 @@ public static class PromptHints
     {
         MediaModes.Edit =>
             "Say what to change in the chat's last picture (or attach one).\n" +
-            "• With an edit model (Kontext, Qwen-Image-Edit, FLUX.2), write an instruction: “give him a red jacket”, “remove the horse”, “make it night”.\n" +
+            "• With an edit model (Kontext, Qwen-Image-Edit, Qwen-Image 2.1, FLUX.2, FLUX.3), write an instruction: “give him a red jacket”, “remove the horse”, “make it night”.\n" +
             "• With other models, mark the area (in the editor: Edit… on a picture, or Find), then describe what goes there; Remove fills it with what is around it.\n" +
             "• Make larger (expand) adds room around the picture: 16:9, 1.5x, or pixels; describe the whole scene.\n" +
             "Each message edits the result of the last, so go one change at a time.",

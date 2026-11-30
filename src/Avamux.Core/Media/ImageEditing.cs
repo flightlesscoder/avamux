@@ -27,6 +27,7 @@ public static class EditModels
     private static readonly string[] InstructWords =
     [
         "kontext", "qwen-image-edit", "qwen_image_edit", "qwenimageedit", "image-edit", "image_edit", "flux2", "flux.2", "flux-2", "flux_2", "klein",
+        "flux3", "flux.3", "flux-3", "flux_3", "qwen-image-2.1", "qwen_image_2.1", "qwen-image 2.1", "qwen image 2.1",
         "longcat", "boogu", "mage-flow-edit", "mage_flow_edit", "step1x-edit", "omnigen", "hidream-e1", "hidream_e1", "krea2edit", "krea2-edit", "bagel",
     ];
 

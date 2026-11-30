@@ -425,6 +425,12 @@ public sealed partial class AvamuxKnowledge
         }
 
         sb.Append("\n## Media presets (chosen in a chat's model picker, Media tab; `avamux media presets`)\n");
+        sb.Append("A preset may have options, lightest first (Fast, Balanced, High quality …): each its own workload (a bigger quant, a bigger model) and settings, "
+            + "with about how much memory (RAM and card together) it needs. Choose one in the model picker's Option row (under the list) or in the chat's Settings; "
+            + "the chat keeps it as its effort. Auto picks the best that fits in what is free when the job starts (idle model servers avamux would stop count as free). "
+            + "On the CLI: `avamux media run <preset> \"…\" --option balanced`. Video presets can be given a length in seconds (the length setting): avamux fits it to "
+            + "the model's frame count, a lower frame rate when the model allows (min-fps), or clips that each carry on from the last frame of the one before (joined; "
+            + "on the image-to-video workload when the preset has one), up to max-length.\n");
         var hints = new Dictionary<string, List<string>>();
         foreach (var group in app.Media.Presets.GroupBy(p => p.Mode))
         {
@@ -443,6 +449,9 @@ public sealed partial class AvamuxKnowledge
                 var settings = preset.Settings.Where(kv => !hidden || kv.Key is not ("prefix" or "negative" or "fill" or "find")).Select(kv => $"{kv.Key}={OneLine(kv.Value, 160)}").ToList();
                 if (settings.Count > 0) facts.Add("settings " + string.Join(", ", settings));
                 if (preset.PromptHelper is { Length: > 0 } helper) facts.Add("prompt helper " + (app.Ai.Config(helper)?.Name ?? helper));
+                if (preset.Options.Count > 0)
+                    facts.Add("options " + string.Join(", ", preset.Options.Select(o => $"{o.Name} (`{o.Id}`" + (o.MemoryGb is { } gb ? $", about {gb:0} GB" : "")
+                        + (o.Profile.Length > 0 ? ", on " + (app.Workloads.Profile(o.Profile)?.Name ?? o.Profile) : "") + ")")) + (preset.Options.Count(o => o.MemoryGb is not null) >= 2 ? ", and Auto" : ""));
                 sb.Append($"- {preset.Name} (`{preset.Id}`): {string.Join("; ", facts)}{(preset.Description.Length > 0 ? " — " + OneLine(preset.Description, 200) : "")}\n");
                 if (!hidden && info?.Hints is { Length: > 0 } hint)
                 {

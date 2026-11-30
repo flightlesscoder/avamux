@@ -157,4 +157,48 @@ public class ModelPickerTests
         h.Settle(minMs: 200);
         Assert.Equal("Tales · ✍️ Draft", h.Choice);
     }
+    [AvaloniaFact]
+    public void A_presets_options_are_a_row_under_the_list_and_the_one_chosen_shows_in_the_header()
+    {
+        using var h = Harness();
+        foreach (var id in new[] { "five", "big", "huge" })
+            h.Services.Workloads.PutProfile(new WorkloadProfile { Id = id, Name = "Wan " + id, Kind = WorkloadProfile.CommandKind, Command = "sd-server", Url = "http://127.0.0.1:5", Capabilities = ["video"], Group = "" });
+        using var presets = h.Services.Media.PresetSources.Add(() =>
+        [
+            new MediaPreset
+            {
+                Id = "wan-test", Name = "Wan test", Mode = MediaModes.Video, Profile = "five", Description = "Video, three ways.",
+                Options =
+                [
+                    new() { Id = MediaOptionLevels.Fast, Name = "Fast", Profile = "five", MemoryGb = 13, Description = "The 5B model." },
+                    new() { Id = MediaOptionLevels.Balanced, Name = "Balanced", Profile = "big", MemoryGb = 31, Description = "The 14B pair at Q6_K." },
+                    new() { Id = MediaOptionLevels.Quality, Name = "High quality", Profile = "huge", MemoryGb = 9999, Description = "The 14B pair at Q8_0." },
+                ],
+            },
+        ]);
+        h.Services.Media.MemoryForTests = () => new MediaMemory(30, 8, 0);
+        var picker = h.OpenPicker();
+        picker.ShowSource(true, MediaModes.Video);
+        h.WaitFor(() => picker.Loaded && picker.Listed.Any(m => m.Id == "wan-test"), 10000);
+        picker.Width = 1040; picker.Height = 660;
+        var list = picker.GetVisualDescendants().OfType<ListBox>().Last();
+        list.SelectedItem = list.Items.OfType<ListBoxItem>().First(i => i.Tag is ModelInfo { Id: "wan-test" });
+        h.Settle(minMs: 150);
+        var row = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Where(b => b.Content is string).Select(b => (string)b.Content!).ToList();
+        Assert.Contains("Auto", row);
+        Assert.Contains("Fast", row);
+        Assert.Contains("Balanced", row);
+        Assert.Contains("High quality ⚠", row); // more memory than any machine has free
+        var details = Texts(picker.Details);
+        Assert.Contains("OPTIONS", details);
+        Assert.Contains(details, t => t.Contains("The 14B pair at Q6_K") && t.Contains("about 31 GB") && t.Contains("fits now") && t.Contains("runs on Wan big"));
+        var balanced = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First(b => b.Content as string == "Balanced");
+        balanced.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        h.Settle(minMs: 100);
+        Capture(picker, "picker-media-options");
+        picker.Pick("wan-test");
+        h.WaitFor(() => !picker.IsVisible);
+        h.Settle(minMs: 200);
+        Assert.Equal("Video · Wan test · Balanced", h.Choice);
+    }
 }

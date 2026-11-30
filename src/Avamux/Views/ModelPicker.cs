@@ -94,6 +94,7 @@ public sealed class ModelPicker : AppWindow
             if (_filling) return;
             if (_list.SelectedItem is ListBoxItem { Tag: ModelInfo m }) { _selected = m.Id; if (_source is { } src) _chosenIn[src] = m.Id; }
             else if (_list.SelectedItem is ListBoxItem { Tag: string typed }) { _selected = typed; }
+            if (_media) RefreshOptions();
             ShowDetails();
         };
         _list.DoubleTapped += (_, _) => Use();
@@ -251,8 +252,41 @@ public sealed class ModelPicker : AppWindow
         return item;
     }
 
+    /// <summary>The selected preset's options (Fast, Balanced, High quality, Auto): a media chat's "effort".</summary>
+    private void RefreshOptions()
+    {
+        _effortRow.Children.Clear();
+        var preset = _selected is { } id ? App.Services.Media.Preset(id) : null;
+        var choices = preset is null ? [] : MediaService.OptionChoices(preset);
+        _effortLabel.Text = "Option";
+        _effortLabel.IsVisible = _effortRow.IsVisible = choices.Count > 0;
+        if (choices.Count == 0) return;
+        // Not one of this preset's: its default (the option called default, else its first).
+        if (_effort is { } e && !choices.Any(c => c.Id.Equals(e, StringComparison.OrdinalIgnoreCase))) _effort = null;
+        var shown = _effort ?? preset!.Options.FirstOrDefault(o => o.Id == MediaOptionLevels.Default)?.Id ?? preset!.Options[0].Id;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            var (value, label, tip) = choices[i];
+            var option = preset!.Options.FirstOrDefault(o => o.Id == value);
+            var fits = option?.MemoryGb is { } need && _memory is { } m ? need <= m.FreeGb : (bool?)null;
+            var b = new ToggleButton
+            {
+                Content = fits == false ? label + " ⚠" : label, Padding = new Thickness(10, 3), FontSize = 12,
+                IsChecked = value.Equals(shown, StringComparison.OrdinalIgnoreCase),
+                CornerRadius = i == 0 ? new CornerRadius(4, 0, 0, 4) : i == choices.Count - 1 ? new CornerRadius(0, 4, 4, 0) : new CornerRadius(0),
+            };
+            ToolTip.SetTip(b, tip + (fits == false && _memory is { } mm ? $"\nNot enough memory now ({mm}): close other programs first, or it may be very slow." : ""));
+            b.Click += (_, _) => { _effort = value; RefreshOptions(); ShowDetails(); };
+            _effortRow.Children.Add(b);
+        }
+    }
+
+    private MediaMemory? _memory;
+
     private void RefreshEffort()
     {
+        if (_media) { RefreshOptions(); return; }
+        _effortLabel.Text = "Effort";
         _effortRow.Children.Clear();
         var levels = !_media && _source is { } id && Ai.Config(id) is { } config && Ai.Kind(config.Kind) is { } kind ? kind.Capabilities.EffortLevels : [];
         _effortLabel.IsVisible = _effortRow.IsVisible = levels.Count > 0;
@@ -289,6 +323,7 @@ public sealed class ModelPicker : AppWindow
         try
         {
             items = await Task.Run(() => _media ? ModelCatalog.ForMediaModeAsync(App.Services, source) : ModelCatalog.ForProviderAsync(App.Services, source));
+            if (_media) _memory = await Task.Run(() => App.Services.Media.MemoryNowAsync());
         }
         catch (Exception ex)
         {
@@ -303,6 +338,7 @@ public sealed class ModelPicker : AppWindow
         _listNote.IsVisible = false;
         FillFilters();
         FillList();
+        if (_media) RefreshOptions();
     }
 
     /// <summary>Refreshes what is shown after a server started or stopped, keeping the choice.</summary>
@@ -502,6 +538,24 @@ public sealed class ModelPicker : AppWindow
                 Child = new SelectableTextBlock { Text = hints, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, LineHeight = 18 },
             });
         }
+        if (_media && App.Services.Media.Preset(m.Id) is { Options.Count: > 0 } withOptions)
+        {
+            panel.Children.Add(Heading("Options"));
+            var options = new StackPanel { Spacing = 6 };
+            foreach (var o in withOptions.Options)
+            {
+                var memory = o.MemoryGb is { } need
+                    ? $"about {need:0} GB of RAM and card together" + (_memory is { } free ? need <= free.FreeGb ? " · fits now" : " · more than is free now" : "")
+                    : null;
+                var runs = o.Profile.Length > 0 ? App.Services.Workloads.Profile(o.Profile)?.Name ?? o.Profile : null;
+                options.Children.Add(Ui.Column(1,
+                    new TextBlock { Text = o.Name.Length > 0 ? o.Name : MediaOptionLevels.Label(o.Id), FontSize = 12.5, FontWeight = FontWeight.SemiBold },
+                    new TextBlock { Text = string.Join(" · ", new[] { o.Description.TrimEnd('.', ' '), memory, runs is null ? null : "runs on " + runs }.Where(x => !string.IsNullOrEmpty(x))),
+                        FontSize = 11.5, Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap }));
+            }
+            if (_memory is { } now) options.Children.Add(new TextBlock { Text = $"Now: {now}. Auto picks the best that fits when the job starts.", FontSize = 11, Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(options);
+        }
         if (m.Facts.Count > 0)
         {
             panel.Children.Add(Heading("Details"));
@@ -579,7 +633,7 @@ public sealed class ModelPicker : AppWindow
             _ => _media ? null : "",
         };
         if (model is null) return;
-        Result = new Choice(_media, source, model, _media ? null : _effort);
+        Result = new Choice(_media, source, model, _effort);
         Close();
     }
 

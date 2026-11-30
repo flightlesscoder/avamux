@@ -125,6 +125,7 @@ public static class ModelKinds
         if (n.Contains("chroma")) return "chroma";
         if (n.Contains("wan2") || n.Contains("wan-2") || n.Contains("wan_2")) return "wan";
         if (n.Contains("ltx")) return "ltx";
+        if (n.Contains("flux3") || n.Contains("flux.3") || n.Contains("flux-3") || n.Contains("flux_3")) return "flux3";
         if (n.Contains("flux2") || n.Contains("flux.2") || n.Contains("flux-2") || n.Contains("flux_2") || n.Contains("klein")) return "flux2";
         if (n.Contains("flux") || n.Contains("kontext")) return "flux";
         if (n.Contains("qwen-image") || n.Contains("qwen_image") || n.Contains("qwenimage")) return "qwen-image";
@@ -141,12 +142,13 @@ public static class ModelKinds
         if (family == "flux")
         {
             if (n.Contains("chroma")) return "chroma";
+            if (n.Contains("flux3") || n.Contains("flux.3") || n.Contains("flux-3") || n.Contains("flux_3")) return "flux3";
             if (n.Contains("flux2") || n.Contains("flux.2") || n.Contains("flux-2") || n.Contains("flux_2") || n.Contains("klein")) return "flux2";
             if (n.Contains("kontext")) return "flux (kontext)";
             if (n.Contains("fill")) return "flux (fill)";
             return family;
         }
-        if (family == "qwen-image") return n.Contains("edit") ? "qwen-image (edit)" : family;
+        if (family == "qwen-image") return n.Contains("edit") ? "qwen-image (edit)" : n.Contains("2.1") ? "qwen-image (2.1)" : family;
         if (family != "sdxl") return family;
         return n.Contains("pony") ? "sdxl (pony)" : n.Contains("illustrious") || n.Contains("wai-") || n.Contains("wai_") ? "sdxl (illustrious)" : n.Contains("noobai") ? "sdxl (noobai)" : family;
     }

@@ -14,6 +14,12 @@ public sealed partial class CommandRegistry
             ["id"] = p.Id, ["name"] = p.Name, ["mode"] = p.Mode, ["profile"] = p.Profile.Length > 0 ? p.Profile : "(best for the mode)",
             ["settings"] = p.Settings.Count == 0 ? null : string.Join(", ", p.Settings.Select(x => $"{x.Key}={x.Value}")),
             ["promptHelper"] = p.PromptHelper, ["private"] = p.Private ? true : null, ["from"] = p.From ?? "you", ["description"] = p.Description,
+            ["imageProfile"] = p.ImageProfile.Length > 0 ? p.ImageProfile : null,
+            ["options"] = p.Options.Count == 0 ? null : new JsonArray(p.Options.Select(o => (JsonNode)new JsonObject
+            {
+                ["id"] = o.Id, ["name"] = o.Name, ["profile"] = o.Profile.Length > 0 ? o.Profile : null, ["imageProfile"] = o.ImageProfile.Length > 0 ? o.ImageProfile : null,
+                ["memoryGb"] = o.MemoryGb, ["settings"] = o.Settings.Count == 0 ? null : string.Join(", ", o.Settings.Select(x => $"{x.Key}={x.Value}")), ["description"] = o.Description,
+            }).ToArray()),
         };
         static Dictionary<string, string> Pairs(IEnumerable<string> items) =>
             items.Select(x => x.Split('=', 2)).Where(x => x.Length == 2 && x[0].Trim().Length > 0).ToDictionary(x => x[0].Trim(), x => x[1].Trim());
@@ -71,19 +77,23 @@ public sealed partial class CommandRegistry
             P("preset", "A preset or mode (image, video, speech, transcription, vision, receipts).", true), Rest("prompt", "The description, the text to say, or the question."),
             M("file", "A file to give it: a picture to change or read, a recording to transcribe, a voice to copy; once for each."),
             M("setting", "A setting for this job, key=value; once for each."), O("out", "The folder for what it makes (default: ai/media in the data folder)."),
+            O("option", "The preset's option: fast, balanced, quality, auto (the best that fits in memory now) … (see `media presets`); default: its default."),
         ], async a =>
         {
-            var preset = s.Media.GetPreset(a.Require("preset"));
-            var settings = new Dictionary<string, string>(preset.Settings);
-            foreach (var (k, v) in Pairs(a.List("setting"))) settings[k] = v;
             var files = a.List("file").Select(f => AiService.ExpandHome(f)).Select(f =>
                 File.Exists(f) ? new AiAttachment(f, Mime(f), Path.GetFileName(f)) : throw new FileNotFoundException($"There is no file {f}.")).ToList();
+            var found = s.Media.GetPreset(a.Require("preset"));
+            var choice = await s.Media.ResolveOptionAsync(found, a.Str("option"), found.Mode == MediaModes.Video && files.Any(f => f.IsImage));
+            var preset = choice.Preset;
+            var settings = new Dictionary<string, string>(preset.Settings);
+            foreach (var (k, v) in Pairs(a.List("setting"))) settings[k] = v;
+            if (settings.Remove("profile", out var profile) && profile.Length > 0) preset.Profile = profile;
             var outDir = a.Str("out") is { Length: > 0 } o ? AiService.ExpandHome(o) : Path.Combine(s.Paths.DataDir, "ai", "media");
             var said = new List<string>();
             var result = await s.Media.RunAsync(new MediaRequest(preset, a.Str("prompt") ?? "", files, settings, outDir), p => { if (p.TextDelta is null && p.Text.Length > 0) said.Add(p.Text); });
             return new JsonObject
             {
-                ["text"] = result.Text, ["ranOn"] = result.RanOn,
+                ["text"] = result.Text, ["ranOn"] = result.RanOn, ["option"] = choice.Option?.Name, ["optionNote"] = choice.Note,
                 ["files"] = new JsonArray(result.Files.Select(f => (JsonNode)new JsonObject { ["path"] = f.Path, ["mimeType"] = f.MimeType }).ToArray()),
             };
         });

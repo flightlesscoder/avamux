@@ -88,7 +88,9 @@ public static class MediaModes
         new(Video, "Video", WorkloadCapabilities.Video, "Short videos from a description (and from a first frame you attach).", "Describe the scene…",
         [
             new("size", "Size", "Width × height.", "", ["704x384", "832x480", "480x832", "768x512", "1280x704", "704x1280"]),
-            new("frames", "Frames", "How many frames (LTX: 8n+1, Wan: 4n+1; rounded up by the server).", "", ["17", "33", "49", "81", "121"]), new("fps", "Frames a second", "", "16"),
+            new("length", "Length", "Seconds of video. avamux fits it to the model: its frame count, a lower frame rate when the model allows, or clips that carry on from the last frame of the one before (see video-limits). Over Frames.", "",
+                ["2", "3", "5", "8", "10", "15", "20", "30"]),
+            new("frames", "Frames", "How many frames (LTX: 8n+1, Wan: 4n+1; rounded up by the server). Length, when set, decides instead.", "", ["17", "33", "49", "81", "121"]), new("fps", "Frames a second", "", "16"),
             new("sound", "Sound", "With a model that makes sound with the video (LTX-2): keep it, or leave it out.", "yes", ["yes", "no"]),
             new("steps", "Steps", "", ""), new("cfg", "Guidance", "", ""), Prefix, Negative, Seed,
         ]),
@@ -120,7 +122,14 @@ public sealed class MediaPreset
     public string Description { get; set; } = "";
     /// <summary>A workload profile's id; empty: the best profile for the mode (running ones first).</summary>
     public string Profile { get; set; } = "";
+    /// <summary>Video: the workload when a first frame is given (an image-to-video model beside a text-to-video one); empty: <see cref="Profile"/>.</summary>
+    public string ImageProfile { get; set; } = "";
     public Dictionary<string, string> Settings { get; set; } = [];
+    /// <summary>
+    /// Ways to run it, lightest first ("Fast", "Balanced", "High quality"): each its own workload and settings, chosen
+    /// in the model picker (the chat's effort holds the choice). Empty: it runs as it is.
+    /// </summary>
+    public List<MediaPresetOption> Options { get; set; } = [];
     /// <summary>Vision and receipts: what the model is told. Image: an instruction for the prompt helper.</summary>
     public string? SystemPrompt { get; set; }
     /// <summary>Image and video: rewrite the description first with a chat model (an AI Chat provider id), as tags the image model knows.</summary>
@@ -134,7 +143,7 @@ public sealed class MediaPreset
 
     public MediaPreset Clone() => new()
     {
-        Id = Id, Name = Name, Mode = Mode, Description = Description, Profile = Profile, Settings = new(Settings), SystemPrompt = SystemPrompt,
-        PromptHelper = PromptHelper, From = From, Private = Private, Group = Group,
+        Id = Id, Name = Name, Mode = Mode, Description = Description, Profile = Profile, ImageProfile = ImageProfile, Settings = new(Settings), SystemPrompt = SystemPrompt,
+        PromptHelper = PromptHelper, From = From, Private = Private, Group = Group, Options = Options.Select(o => o.Clone()).ToList(),
     };
 }

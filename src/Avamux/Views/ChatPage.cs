@@ -563,7 +563,8 @@ public sealed partial class ChatPage : UserControl, IPage
             var config = providerId is null ? null : Ai.Config(providerId);
             var kind = config is null ? null : Ai.Kind(config.Kind);
             _shownProvider = providerId;
-            _shownEffort = kind?.Capabilities.EffortLevels.Count > 0 ? chat?.Effort ?? _pendingEffort ?? config?.Effort ?? "" : null;
+            // A media chat's effort is its preset's option (Fast, Balanced, High quality, Auto).
+            _shownEffort = media ? chat?.Effort ?? _pendingEffort ?? "" : kind?.Capabilities.EffortLevels.Count > 0 ? chat?.Effort ?? _pendingEffort ?? config?.Effort ?? "" : null;
             _tools.IsVisible = _only is null && kind is HarnessProvider && Ai.ToolHost is not null;
             _shownModel = chat?.Model ?? _pendingModel ?? (providerId == HelpProvider.ProviderId ? App.Services.Config.Settings.Ai.HelpModel : config?.Model) ?? "";
             if (config is not null && kind is not null && !media && !_modelNames.ContainsKey(config.Id)) _ = LoadModelsAsync(config);
@@ -600,7 +601,12 @@ public sealed partial class ChatPage : UserControl, IPage
             var mode = preset is null ? null : Avamux.Core.Media.MediaModes.Find(preset.Mode);
             _choiceIcon.Data = ModelPicker.ModeIcon(mode);
             text = preset is null ? "Media" : preset.Name == mode?.Name ? $"Media · {mode.Name}" : $"{mode?.Name} · {preset.Name}";
-            tip = "A media chat: its mode and preset. Click to see them all, with what each runs on and how to write for it (Ctrl+M).";
+            if (preset is { Options.Count: > 0 })
+            {
+                var id = _shownEffort is { Length: > 0 } e ? e : preset.Options.FirstOrDefault(o => o.Id == Avamux.Core.Media.MediaOptionLevels.Default)?.Id ?? preset.Options[0].Id;
+                text += " · " + (preset.Options.FirstOrDefault(o => o.Id.Equals(id, StringComparison.OrdinalIgnoreCase))?.Name ?? Avamux.Core.Media.MediaOptionLevels.Label(id));
+            }
+            tip = "A media chat: its mode, preset and option. Click to see them all, with what each runs on, the memory it needs and how to write for it (Ctrl+M).";
         }
         else if (HelpChat)
         {
@@ -636,7 +642,7 @@ public sealed partial class ChatPage : UserControl, IPage
         var media = MediaChat;
         var preset = CurrentPreset;
         var current = media
-            ? new ModelPicker.Choice(true, preset?.Mode ?? Avamux.Core.Media.MediaModes.Image, preset?.Id ?? Avamux.Core.Media.MediaModes.Image, null)
+            ? new ModelPicker.Choice(true, preset?.Mode ?? Avamux.Core.Media.MediaModes.Image, preset?.Id ?? Avamux.Core.Media.MediaModes.Image, _shownEffort)
             : new ModelPicker.Choice(false, _shownProvider ?? "", _shownModel ?? "", _shownEffort);
         var choice = await ModelPicker.ShowAsync(this, current, kindFixed: _chatId is not null);
         if (choice is null) return;
@@ -645,8 +651,10 @@ public sealed partial class ChatPage : UserControl, IPage
             App.Services.Config.Set("ai.helpModel", System.Text.Json.Nodes.JsonValue.Create(choice.Model));
         if (choice.Media)
         {
-            if (!media) await ConfigureAsync(provider: Avamux.Core.Media.MediaProvider.ProviderId, model: choice.Model);
-            else if (choice.Model != preset?.Id) await ConfigureAsync(model: choice.Model);
+            // The preset's option rides in the chat's effort.
+            var option = choice.Effort ?? "";
+            if (!media) await ConfigureAsync(provider: Avamux.Core.Media.MediaProvider.ProviderId, model: choice.Model, effort: option);
+            else if (choice.Model != preset?.Id || option != (_shownEffort ?? "")) await ConfigureAsync(model: choice.Model, effort: option);
         }
         else
         {

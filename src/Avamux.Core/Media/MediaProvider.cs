@@ -36,6 +36,8 @@ public sealed class MediaProvider(AppServices app) : IAiProvider, IAiModelCapabi
 internal sealed class MediaSession(AppServices app, AiSessionOptions options) : IAiSession
 {
     private string _preset = options.Model ?? MediaModes.Image;
+    /// <summary>The preset's option (Fast, Balanced, High quality, Auto …): a media chat's effort.</summary>
+    private string _option = options.Effort ?? "";
     private CancellationTokenSource? _cts;
     private Task? _turn;
 
@@ -60,13 +62,17 @@ internal sealed class MediaSession(AppServices app, AiSessionOptions options) : 
             // A preset of a mode that holds conversations, chosen after this chat began: it needs a session of its own.
             if (MediaModes.Find(preset.Mode)?.Converse is not null)
                 throw new InvalidOperationException($"{preset.Name} holds a conversation: start a new chat for it.");
+            var files = message.Attachments;
+            // An edit without a picture of its own changes the last picture in the chat (the last one made, or attached).
+            if (preset.Mode == MediaModes.Edit && !files.Any(f => f.IsImage) && LastPicture() is { } last) files = [last, .. files];
+            // The option chosen (its workload and settings), and the image-to-video workload when a first frame is given.
+            var choice = await app.Media.ResolveOptionAsync(preset, _option, preset.Mode == MediaModes.Video && files.Any(f => f.IsImage), ct);
+            if (choice.Note is { } why) Emit(new AiProgress(why));
+            preset = choice.Preset;
             var settings = app.Media.SettingsFor(preset, options.ChatId);
             // The chat can pick another workload than its preset's.
             if (settings.Remove("profile", out var profile) && profile.Length > 0) { preset = preset.Clone(); preset.Profile = profile; }
             var outDir = Path.Combine(options.StateDirectory ?? Path.Combine(Path.GetTempPath(), "avamux-media"), "media");
-            var files = message.Attachments;
-            // An edit without a picture of its own changes the last picture in the chat (the last one made, or attached).
-            if (preset.Mode == MediaModes.Edit && !files.Any(f => f.IsImage) && LastPicture() is { } last) files = [last, .. files];
             var streamed = false;
             var result = await app.Media.RunAsync(new MediaRequest(preset, message.Text, files, settings, outDir), p =>
             {
@@ -77,7 +83,7 @@ internal sealed class MediaSession(AppServices app, AiSessionOptions options) : 
             // Streamed text (vision, a chat model's transcript) is there already; the rest is said now.
             if (result.Text.Length > 0 && !streamed) Emit(new AiTextDelta(result.Text));
             if (result.Files.Count > 0) Emit(new AiFiles(result.Files));
-            Emit(new AiStatus($"{preset.Name} on {result.RanOn}"));
+            Emit(new AiStatus($"{preset.Name}{(choice.Option is { } o ? $" ({o.Name})" : "")} on {result.RanOn}"));
             Emit(new AiTurnFinished(true, "done"));
         }
         catch (OperationCanceledException)
@@ -105,7 +111,7 @@ internal sealed class MediaSession(AppServices app, AiSessionOptions options) : 
 
     public Task AbortAsync() { _cts?.Cancel(); return Task.CompletedTask; }
     public Task SetModelAsync(string model) { _preset = model; return Task.CompletedTask; }
-    public Task SetEffortAsync(string effort) => Task.CompletedTask;
+    public Task SetEffortAsync(string effort) { _option = effort; return Task.CompletedTask; }
     public Task AnswerAsync(string requestId, AiAnswer answer) => Task.CompletedTask;
 
     public async ValueTask DisposeAsync()

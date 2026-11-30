@@ -174,6 +174,44 @@ avamux media preset remove "Chroma Fine"
 A **prompt helper** (image and video) is an AI Chat provider whose model rewrites the description first, as the tags
 an image model knows. It is used when its server is answering (it is not started for this).
 
+### Options: Fast, Balanced, High quality
+
+A preset can have **options**, ways to run it from lightest to best: each its own workload (a bigger quant of the
+model, or a bigger model) and settings, and about how much memory it needs (RAM and card together). Choose one in the
+model picker's **Option** row, under the list, or in the chat's **Settings**; the chat keeps it (as its effort), and
+the header shows it ("Video · Wan 2.2 · Balanced"). The picker marks options that need more memory than is free now
+with ⚠. **Auto** (offered when two or more options say what they need) picks the best that fits when the job starts,
+counting idle model servers avamux would stop as free. A preset without options runs as it is.
+
+Plugins give options in `MediaPreset.Options` (`MediaPresetOption`: `Id`, `Name`, `Description`, `Profile`,
+`ImageProfile`, `Settings`, `MemoryGb`). The usual ids are `fast`, `balanced` and `quality` (and `default`, which a
+chat gets when it has chosen none; else the first); any other id works too.
+
+```sh
+avamux media run wan "a heron lands on a pond" --option balanced
+avamux media run wan "a heron lands on a pond" --option auto
+avamux media presets --mode video        # each preset's options, with their workloads and memory
+```
+
+### Video length
+
+A video preset can be given a **length** in seconds (the setting `length`; over `frames`). avamux fits it to the model
+with these settings, which a preset or its option gives:
+
+| Setting | Meaning |
+|---|---|
+| `fps` | The model's frame rate (Wan 2.2 A14B 16, TI2V-5B and LTX 24). |
+| `frame-step` | Frame counts the model takes are step × n + 1 (Wan 4, LTX 8). |
+| `max-frames` | The longest clip the model makes well in one go; none: no limit. |
+| `min-fps` | The lowest frame rate one clip may be made at to hold more seconds (default: never lower). |
+| `extend` | `no`: one clip only (the length is cut to it). Otherwise longer videos are clips that each start from the last frame of the one before, joined (ffmpeg); a preset's `ImageProfile` (an image-to-video model) makes the clips after the first. |
+| `max-length` | Seconds a video may be at most (default 60). |
+
+The reply says what was changed to fit ("2 clips of up to 5 s, each from the last frame of the one before").
+
+LoRAs for the high-noise model of a two-model video model (Wan 2.2 A14B) are written `high:name:weight`; the rest go
+to its low-noise model. The setting `high-steps` is that model's steps (on top of `steps`, the low-noise model's).
+
 ## From the command line
 
 ```sh
@@ -190,7 +228,7 @@ avamux media chat "Chroma Fine" "a fox in the snow"   # opens a media chat in AI
 
 With the [MCP tools](mcp.md) plugin, models get the **Media** pack: `generate_image`, `edit_image`, `generate_video`, `speak`,
 `transcribe_audio`, `describe_image` and `read_receipt`. Each runs a media job and hands back what it made (pictures as
-pictures). Making things asks first, by default; reading pictures and transcribing do not.
+pictures). `generate_video` takes `seconds` (its length) and the media tools take `option` (fast, balanced, quality, auto). Making things asks first, by default; reading pictures and transcribing do not.
 
 ## How each runs
 

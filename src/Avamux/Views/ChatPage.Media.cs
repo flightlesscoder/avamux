@@ -76,6 +76,29 @@ public sealed partial class ChatPage
         panel.Children.Add(Ui.Apply(Ui.Text($"{preset.Name} · {mode.Name}"), t => t.FontWeight = Avalonia.Media.FontWeight.SemiBold));
         if (preset.Description.Length > 0 && preset.Description != mode.Description) panel.Children.Add(Ui.Text(preset.Description, "dim", 12));
 
+        // The preset's options (Fast, Balanced, High quality, Auto): the chat's effort.
+        if (MediaService.OptionChoices(preset) is { Count: > 0 } options)
+        {
+            var current = Current?.Effort ?? _pendingEffort ?? "";
+            var combo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            var dflt = preset.Options.FirstOrDefault(o => o.Id == MediaOptionLevels.Default) ?? preset.Options[0];
+            combo.Items.Add(new ComboBoxItem { Content = $"Its default ({dflt.Name})", Tag = "" });
+            foreach (var (id, name, tip) in options)
+            {
+                var item = new ComboBoxItem { Content = name, Tag = id };
+                ToolTip.SetTip(item, tip);
+                combo.Items.Add(item);
+            }
+            combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => ((string)i.Tag!).Equals(current, StringComparison.OrdinalIgnoreCase)) ?? combo.Items[0];
+            combo.SelectionChanged += async (_, _) =>
+            {
+                if (combo.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+                await ConfigureAsync(effort: id);
+                RefreshHeader();
+            };
+            panel.Children.Add(Ui.Field("Option", combo, "How it runs: lighter and quicker, or the best quality (more memory). Auto: the best that fits in memory when the job starts."));
+        }
+
         var workloads = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         var named = preset.Profile.Length > 0 ? App.Services.Workloads.Profile(preset.Profile)?.Name ?? preset.Profile : null;
         workloads.Items.Add(new ComboBoxItem { Content = named is null ? "The best for the mode" : $"The preset's ({named})", Tag = "" });

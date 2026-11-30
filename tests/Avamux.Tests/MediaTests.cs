@@ -147,6 +147,40 @@ public class MediaTests
     }
 
     [Fact]
+    public async Task A_webm_with_sound_players_cannot_play_is_made_playable_though_the_server_does_not_say_it_makes_sound()
+    {
+        // Newer sd-servers write LTX's sound into webm as PCM, and their capabilities no longer name the audio VAE.
+        using var box = new Sandbox();
+        var made = Path.Combine(box.Root, "made.webm");
+        var make = await Avamux.Core.Shell.RunAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=8:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+            "-c:v", "libvpx", "-c:a", "pcm_s16le", "-shortest", "-f", "matroska", made], null, null, TimeSpan.FromMinutes(1));
+        if (make.ExitCode != 0) return; // no ffmpeg here
+        await using var sd = new Http();
+        sd.Handle = (method, path, body) => (method, path) switch
+        {
+            ("GET", "/health") => Http.Json(new JsonObject { ["ok"] = true }),
+            ("GET", "/sdcpp/v1/capabilities") => Http.Json(new JsonObject { ["output_formats_by_mode"] = new JsonObject { ["vid_gen"] = new JsonArray("webm", "avi") } }),
+            ("POST", "/sdcpp/v1/vid_gen") => Http.Json(new JsonObject { ["id"] = "job_1", ["status"] = "queued" }, 202),
+            ("GET", "/sdcpp/v1/jobs/job_1") => Http.Json(new JsonObject
+            {
+                ["id"] = "job_1", ["status"] = "completed",
+                ["result"] = new JsonObject { ["output_format"] = "webm", ["frame_count"] = 8, ["fps"] = 8, ["b64_json"] = Convert.ToBase64String(File.ReadAllBytes(made)) },
+            }),
+            _ => (404, "text/plain", "no"u8.ToArray()),
+        };
+        await using var app = new AppServices(box.Paths);
+        app.Workloads.PutProfile(Command("LTX", sd.Url, "video"));
+        var result = await app.Media.RunAsync(new MediaRequest(app.Media.GetPreset("video"), "a beep", [], new Dictionary<string, string>(), Path.Combine(box.Root, "out")), _ => { });
+
+        var video = Assert.Single(result.Files);
+        Assert.EndsWith(".webm", video.Path);
+        Assert.Contains("with sound", result.Text);
+        var probe = await Avamux.Core.Shell.RunAsync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", video.Path], null, null, TimeSpan.FromMinutes(1));
+        Assert.Equal(["vp9", "opus"], probe.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        Assert.Single(Directory.GetFiles(Path.Combine(box.Root, "out")));
+    }
+
+    [Fact]
     public async Task Transcription_converts_the_recording_and_prefers_whisper_and_vision_streams_its_answer()
     {
         await using var whisper = new Http();

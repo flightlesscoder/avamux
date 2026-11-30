@@ -20,15 +20,18 @@ internal static class MediaPack
             Tool(context, "generate_image", "image", "Make a picture from a description, on the image model avamux runs (started if it is not running). Returns the picture. Optionally give a picture to change (path) and a preset (\"Chroma Fine\"; see avamux media presets).",
                 "Make a picture from a description", ("prompt", "string", "What the picture shows.", true), ("negative", "string", "What it should not have (optional).", false),
                 ("size", "string", "Width x height, e.g. 1024x1024 (optional).", false), ("steps", "number", "Sampling steps (optional).", false),
-                ("image", "string", "A picture to change (a path; optional).", false), ("preset", "string", "An image preset (optional).", false)),
+                ("image", "string", "A picture to change (a path; optional).", false), ("preset", "string", "An image preset (optional).", false),
+                ("option", "string", "The preset's option: fast, balanced, quality or auto; optional.", false)),
             Tool(context, "edit_image", "edit", "Change a picture (a path) on avamux's own models: by instruction (\"give him a red jacket\", \"make it night\"), only where a mask or found words mark (\"find\": \"the horse\"), removing things (\"remove the horse\"), or making it larger (\"expand\": 16:9, 1.5x, 256 or left,top,right,bottom). Returns the changed picture; the original is kept.",
                 "Change a picture", ("image", "string", "The picture to change (a path).", true), ("instruction", "string", "What to change, or what goes in the marked area.", true),
                 ("find", "string", "What to change, found by a vision model (\"the horse\"); optional.", false), ("mask", "string", "A mask picture, white where to change (a path); optional.", false),
                 ("expand", "string", "Make it larger: 16:9, 1.5x, 256, or left,top,right,bottom; optional.", false),
-                ("operation", "string", "auto (default), instruct, inpaint, remove, outpaint or vary.", false), ("preset", "string", "An edit preset (optional).", false)),
-            Tool(context, "generate_video", "video", "Make a short video from a description (and from a first frame, a path), on the video model avamux runs. Slow: minutes. Returns the video's path.",
-                null, ("prompt", "string", "The scene.", true), ("frames", "number", "How many frames (optional).", false), ("image", "string", "A first frame (a path; optional).", false),
-                ("preset", "string", "A video preset (optional).", false)),
+                ("operation", "string", "auto (default), instruct, inpaint, remove, outpaint or vary.", false), ("preset", "string", "An edit preset (optional).", false),
+                ("option", "string", "The preset's option: fast, balanced, quality or auto; optional.", false)),
+            Tool(context, "generate_video", "video", "Make a video from a description (and from a first frame, a path), on the video model avamux runs. Slow: minutes. Give seconds for its length: avamux fits it to the model (longer than the model makes at once: clips that carry on from each other, joined). Returns the video's path.",
+                null, ("prompt", "string", "The scene.", true), ("seconds", "number", "How long, in seconds (optional; the preset's length otherwise).", false),
+                ("frames", "number", "How many frames (optional; seconds decides when given).", false), ("image", "string", "A first frame (a path; optional).", false),
+                ("preset", "string", "A video preset (optional).", false), ("option", "string", "The preset's option: fast, balanced, quality or auto (the best that fits in memory now); optional.", false)),
             Tool(context, "speak", "speech", "Speak text into an audio file, in a voice (Kokoro's voice names, or a reference clip's path for Chatterbox and XTTS). Returns the file's path; it is not played aloud.",
                 "Speak text into an audio file", ("text", "string", "What to say.", true), ("voice", "string", "A voice name or a reference clip (optional).", false),
                 ("preset", "string", "A speech preset (optional).", false)),
@@ -60,6 +63,8 @@ internal static class MediaPack
             var settings = new JsonArray();
             foreach (var key in new[] { "negative", "size", "steps", "frames", "voice", "language", "find", "expand", "operation" })
                 if (Str(call.Input, key) is { Length: > 0 } v) settings.Add((JsonNode)$"{key}={v}");
+            if (Str(call.Input, "seconds") is { Length: > 0 } seconds) settings.Add((JsonNode)$"length={seconds}");
+            if (Str(call.Input, "option") is { Length: > 0 } option) args["option"] = option;
             if (Str(call.Input, "mask") is { Length: > 0 } mask) settings.Add((JsonNode)$"mask={Resolve(call, mask)}");
             if (call.Input["timestamps"] is not null) settings.Add((JsonNode)$"timestamps={(Bool(call.Input, "timestamps") ? "yes" : "no")}");
             if (settings.Count > 0) args["setting"] = settings;
