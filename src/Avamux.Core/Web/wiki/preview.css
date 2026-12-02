@@ -51,6 +51,7 @@ table.frontmatter th { width: 1%; white-space: nowrap; background: none; color: 
 button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 10px; font: 12.5px system-ui, sans-serif; cursor: pointer; }
 button:hover { background: var(--panelHi); }
 iframe.doc { width: 100%; height: calc(100vh - 96px); border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+iframe.page { width: 100%; height: calc(100vh - 96px); border: 1px solid var(--line); border-radius: var(--radius); background: #fff; display: block; }
 .media { width: 100%; max-height: calc(100vh - 110px); border-radius: var(--radius); background: #000; }
 audio.media { background: none; }
 pre.file { counter-reset: ln; padding-left: 0; font-size: 13px; }

@@ -11,6 +11,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avamux.Core;
 using Avamux.Core.Logging;
+using Avamux.Core.Text;
 using Avamux.Core.Theming;
 using Avamux.Core.Wiki;
 using AvaloniaEdit;
@@ -51,12 +52,16 @@ public sealed class WikiPage : UserControl, IPage
         Padding = new Thickness(14, 10), HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
     };
     private readonly MarkdownColorizer _colorizer = new();
+    /// <summary>Colours a file of code (HTML, JSON, a script …) as its language; markdown and plain text get <see cref="_colorizer"/>.</summary>
+    private readonly SyntaxColorizer _code = new() { Enabled = false };
     private readonly EditorPictures _pictures;
     private readonly DispatcherTimer _autoSave = new();
     private readonly NativeWebView _preview = new();
     private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,*") };
-    private readonly Grid _layout = new() { ColumnDefinitions = new ColumnDefinitions("250,*") };
+    private readonly Grid _layout = new() { ColumnDefinitions = new ColumnDefinitions("250,Auto,*") };
+    private readonly GridSplitter _sidebarSplitter = new() { Classes = { "divider" }, ResizeDirection = GridResizeDirection.Columns };
+    private readonly Button _showSidebar;
     private readonly Border _editorHost, _previewHost, _treeHost;
     private readonly MarkdownToolbar _format;
     private readonly WikiTagsPane _tagsPane;
@@ -78,7 +83,8 @@ public sealed class WikiPage : UserControl, IPage
     private ContextMenu? _treeMenu;
     private ContextMenu? _rootMenu;   // the menu of the space below the tree's entries
     private bool _treeStale;
-    private int _mode = 1;            // 0 edit, 1 split, 2 preview — the user's choice for editable files
+    private int _mode = 1;            // 0 edit, 1 split, 2 preview — the user's choice for editable files (remembered)
+    private static readonly string[] ModeNames = ["edit", "split", "preview"];
     private double? _pendingPreviewScroll;
     private DateTime _lastOwnWrite;
 
@@ -104,6 +110,7 @@ public sealed class WikiPage : UserControl, IPage
         _editor.Options.HighlightCurrentLine = false;
         _editor.Options.ConvertTabsToSpaces = true;
         _editor.TextArea.TextView.LineTransformers.Add(_colorizer);
+        _editor.TextArea.TextView.LineTransformers.Add(_code);
         _pictures = new EditorPictures(_editor,
             folder: () => _path is { } open && WikiService.IsMarkdown(open) ? FolderOf(open) : null,
             fullPath: p => { try { return Wiki.Resolve(p); } catch { return null; } },
@@ -124,6 +131,7 @@ public sealed class WikiPage : UserControl, IPage
         _editor.TextChanged += (_, _) =>
         {
             _colorizer.Invalidate();
+            _code.Invalidate();
             if (_loading) return;
             UpdateTitle(); UpdateUndoButtons(); _renderSoon(); RestartAutoSave();
         };
@@ -200,6 +208,7 @@ public sealed class WikiPage : UserControl, IPage
         // Alt+Left / Alt+Right and the mouse's back and forward buttons walk the history.
         AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (e.Key == Key.E && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && !_standalone) { e.Handled = true; ToggleSidebar(null); return; }
             if (e.KeyModifiers != KeyModifiers.Alt) return;
             if (e.Key == Key.Left) { e.Handled = true; GoBack(); }
             else if (e.Key == Key.Right) { e.Handled = true; GoForward(); }
@@ -254,7 +263,10 @@ public sealed class WikiPage : UserControl, IPage
                 Ui.IconButton(Icons.Pencil, "Rename or move the selected page or folder", () => _ = RenameAsync(SelectedNode)),
                 Ui.IconButton(Icons.Delete, "Delete the selected page or folder", () => _ = DeleteAsync(SelectedNode))),
         };
-        _modeButtons = new[] { "Edit", "Split", "Preview" }.Select((label, i) => Ui.TextButton(label, () => { _mode = i; ApplyMode(); })).ToArray();
+        _mode = Array.IndexOf(ModeNames, State.Data.WikiMode) is var remembered and >= 0 ? remembered : 1;
+        _modeButtons = new[] { "Edit", "Split", "Preview" }.Select((label, i) => Ui.TextButton(label, () => SetMode(i))).ToArray();
+        _showSidebar = Ui.IconButton(Icons.Sidebar, "Show the sidebar: folders and tags (Ctrl+Shift+E)", () => ToggleSidebar(true));
+        _showSidebar.Margin = new Thickness(0, 0, 6, 0);
         _backButton = Ui.IconButton(Icons.ArrowLeft, "Back (Alt+Left)", GoBack);
         _forwardButton = Ui.IconButton(Icons.ArrowRight, "Forward (Alt+Right)", GoForward);
         _undoButton = Ui.IconButton(Icons.Undo, "Undo (Ctrl+Z)", () => { _editor.Undo(); _editor.Focus(); }, "Undo");
@@ -277,6 +289,7 @@ public sealed class WikiPage : UserControl, IPage
                         _saveButton,
                         _git.Button,
                         Ui.IconButton(Icons.OpenInNew, _standalone ? "Open this entry in another window" : "Open this entry in a window of its own", () => { if (_path is not null) { if (Dirty) Save(); WikiWindow.Show(_path, this); } }, _standalone ? null : "Window")).Dock(Dock.Right),
+                    _showSidebar.Dock(Dock.Left),
                     _title,
                 },
             },
@@ -289,17 +302,31 @@ public sealed class WikiPage : UserControl, IPage
         var paneSwitch = new Border
         {
             Padding = new Thickness(6, 4, 6, 0), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = Ui.Row(2, _explorerTab, _tagsTab),
+            Child = new DockPanel
+            {
+                Children =
+                {
+                    Ui.Apply(Ui.IconButton(Icons.ChevronLeft, "Hide the sidebar (Ctrl+Shift+E)", () => ToggleSidebar(false)), b => b.VerticalAlignment = VerticalAlignment.Top).Dock(Dock.Right),
+                    Ui.Row(2, _explorerTab, _tagsTab),
+                },
+            },
         };
         _treeHost = new Border
         {
-            BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0), Background = Ui.Tk("bgSide"),
+            Background = Ui.Tk("bgSide"),
             Child = new DockPanel { Children = { paneSwitch.Dock(Dock.Top), new Panel { Children = { _explorer, _tagsPane } } } },
         };
         ShowPane(State.Data.WikiPane);
         _layout.Children.Add(_treeHost);
-        _layout.Children.Add(new DockPanel { Children = { editBar.Dock(Dock.Top), _split } }.At(0, 1));
-        if (_standalone) { _layout.ColumnDefinitions = new ColumnDefinitions("0,*"); _treeHost.IsVisible = false; }
+        _layout.Children.Add(_sidebarSplitter.At(0, 1));
+        _layout.Children.Add(new DockPanel { Children = { editBar.Dock(Dock.Top), _split } }.At(0, 2));
+        // Dragging the divider sets the sidebar's width; it is remembered when let go.
+        _sidebarSplitter.DragCompleted += (_, _) =>
+        {
+            State.Data.WikiSidebarWidth = Math.Round(_layout.ColumnDefinitions[0].ActualWidth);
+            State.SaveSoon();
+        };
+        ApplySidebar();
         Content = _layout;
 
         var changed = Ui.Debounced(() => { OnWikiChanged(); _pictures.Refresh(); _ = _git.RefreshAsync(); }, 150);
@@ -369,6 +396,43 @@ public sealed class WikiPage : UserControl, IPage
 
     private static string FolderOf(string path) => path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
 
+    /// <summary>Edit (0), Split (1) or Preview (2) for files that can be edited; remembered for next time and for other wiki windows.</summary>
+    public void SetMode(int mode)
+    {
+        _mode = Math.Clamp(mode, 0, 2);
+        if (State.Data.WikiMode != ModeNames[_mode]) { State.Data.WikiMode = ModeNames[_mode]; State.SaveSoon(); }
+        ApplyMode();
+    }
+
+    /// <summary>Whether the left pane (folders and tags) is showing. Always false in a window of its own.</summary>
+    public bool SidebarShown => !_standalone && !State.Data.WikiSidebarHidden;
+
+    /// <summary>Shows (true), hides (false) or toggles (null) the left pane, and remembers it.</summary>
+    public void ToggleSidebar(bool? show)
+    {
+        if (_standalone) return;
+        var hidden = !(show ?? State.Data.WikiSidebarHidden);
+        if (hidden != State.Data.WikiSidebarHidden)
+        {
+            // Its width as dragged, kept for when it comes back.
+            if (hidden && _layout.ColumnDefinitions[0].ActualWidth > 0) State.Data.WikiSidebarWidth = Math.Round(_layout.ColumnDefinitions[0].ActualWidth);
+            State.Data.WikiSidebarHidden = hidden;
+            State.SaveSoon();
+        }
+        ApplySidebar();
+        if (hidden && _editable && EffectiveMode != 2) _editor.Focus();
+    }
+
+    private void ApplySidebar()
+    {
+        var shown = SidebarShown;
+        var width = Math.Clamp(State.Data.WikiSidebarWidth, 140, 900);
+        _layout.ColumnDefinitions[0] = new ColumnDefinition(shown ? new GridLength(width) : new GridLength(0)) { MinWidth = shown ? 140 : 0, MaxWidth = shown ? 900 : 0 };
+        _treeHost.IsVisible = shown;
+        _sidebarSplitter.IsVisible = shown;
+        _showSidebar.IsVisible = !_standalone && !shown;
+    }
+
     /// <summary>Files that cannot be edited are always shown as preview only, whatever mode is chosen.</summary>
     private int EffectiveMode => _editable ? _mode : 2;
 
@@ -406,7 +470,11 @@ public sealed class WikiPage : UserControl, IPage
         _autoSave.Start();
     }
 
-    private void UpdateTitle() => _title.Text = _path is null ? "No page open" : DisplayName(_path) + (Dirty ? "  ●" : "");
+    private void UpdateTitle()
+    {
+        _title.Text = _path is null ? "No page open" : DisplayName(_path) + (Dirty ? "  ●" : "");
+        PageTitle.SetDetail(this, _path is null ? null : DisplayName(_path));
+    }
 
     /// <summary>How a file is named on screen: its wiki path, or for a file outside the wiki the full path to it.</summary>
     public static string DisplayName(string path)
@@ -612,6 +680,7 @@ public sealed class WikiPage : UserControl, IPage
         try
         {
             _editable = Wiki.IsEditable(found);
+            ColourAs(found);
             _saved = _editable ? File.ReadAllText(Wiki.Resolve(found)) : "";
             _editor.Text = _saved;
             _editor.IsReadOnly = !_editable;
@@ -644,6 +713,24 @@ public sealed class WikiPage : UserControl, IPage
         UpdateNavButtons();
         Opened?.Invoke(_path);
     }
+
+    /// <summary>
+    /// Markdown (and plain text, whose #tags count) is coloured as markdown; a file in a language the highlighter
+    /// knows (HTML, JSON, Python …) as that language, with the colours the preview gives it.
+    /// </summary>
+    private void ColourAs(string path)
+    {
+        var language = WikiService.IsMarkdown(path) ? null : Syntax.LanguageOf(path);
+        if (language is "markdown") language = null;
+        _code.Language = language;
+        _code.Enabled = language is not null;
+        _colorizer.Enabled = language is null;
+        _code.Invalidate();
+        _colorizer.Invalidate();
+    }
+
+    /// <summary>The language the editor colours the open file as; null for markdown and plain text.</summary>
+    internal string? EditorLanguage => _code.Enabled ? _code.Language : null;
 
     // ---- history ----
 
@@ -1029,7 +1116,7 @@ public sealed class WikiPage : UserControl, IPage
             case LinkKind.Web: items.Add(Ui.Item("Open in Browser", () => FollowLink(link), icon: Icons.OpenInNew)); break;
             case LinkKind.File:
                 var file = LocalFile(link.Target);
-                if (file is not null && WikiService.IsMarkdown(file) && File.Exists(file))
+                if (file is not null && MarkdownFiles.Handles(file) && File.Exists(file))
                 {
                     // Both ways, whatever Settings → Wiki says a click does.
                     items.Add(Ui.Item("Open in avamux", () => MarkdownFiles.OpenInAvamux(file, this), icon: Icons.OpenInNew));

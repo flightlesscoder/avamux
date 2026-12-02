@@ -19,9 +19,12 @@ public sealed class SyntaxColorizer : DocumentColorizingTransformer
     /// <summary>Forget the tokens; the next paint tokenizes again.</summary>
     public void Invalidate() => _lines = null;
 
+    /// <summary>Off while the editor holds something another colorizer colours (the wiki's markdown).</summary>
+    public bool Enabled { get; set; } = true;
+
     protected override void ColorizeLine(DocumentLine line)
     {
-        if (line.Length == 0) return;
+        if (!Enabled || line.Length == 0) return;
         var text = CurrentContext.Document.GetText(line);
         if (text.StartsWith("<<<<<<< ", StringComparison.Ordinal) || text.StartsWith(">>>>>>> ", StringComparison.Ordinal) || text == "=======")
         {

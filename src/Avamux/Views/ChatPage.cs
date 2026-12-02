@@ -119,6 +119,7 @@ public sealed partial class ChatPage : UserControl, IPage
     public ChatPage(string? only, bool overlay = false)
     {
         _only = only;
+        PageTitle.Follow(this, _title);
         _chats.ItemTemplate = new FuncDataTemplate<AiChat>((c, _) => c is null ? new Panel() : ChatItem(c));
         _chats.SelectionChanged += (_, _) => { if (_chats.SelectedItem is AiChat c && c.Id != _chatId) Open(c.Id); };
         // On the entry itself, not on what it shows: a right-click on its padding, or beside a short title, opens it too.

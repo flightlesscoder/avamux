@@ -656,7 +656,9 @@ public sealed class TerminalsPage : UserControl, IPage
         _tabs.Children.Clear();
         foreach (var s in sessions) _tabs.Children.Add(BuildTab(s));
         UpdateDock();
-        if (TopLevel.GetTopLevel(this) is TerminalWindow w) w.Title = SelectedPane is { } pane && Manager.Find(pane) is { } sel ? $"{sel.Title} — avamux" : "avamux terminals";
+        var shown = SelectedPane is { } pane && Manager.Find(pane) is { } sel ? sel.Title : null;
+        PageTitle.SetDetail(this, shown);
+        if (TopLevel.GetTopLevel(this) is TerminalWindow w) w.Title = shown is null ? "avamux terminals" : PageTitle.Compose(shown, null);
     }
 
     /// <summary>The marker in front of a tab's title: what the terminal is doing right now.</summary>

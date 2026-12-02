@@ -58,6 +58,8 @@ public sealed class EventsPage : UserControl, IPage
     public EventsPage()
     {
         _view = Enum.TryParse<CalendarView>(App.Services.Ui.Data.EventsView, true, out var v) ? v : CalendarView.Month;
+        // The window's title says which days are in view.
+        PageTitle.Follow(this, _monthLabel);
         _timeLayout = new DockPanel
         {
             Children = { _timeHeader.Dock(Dock.Top), _timeStrip.Dock(Dock.Top), new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = _timeScroll } },

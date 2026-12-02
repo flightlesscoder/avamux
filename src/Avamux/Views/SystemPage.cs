@@ -90,12 +90,14 @@ public sealed class SystemPage : UserControl, IPage, ISubPage
         _overview.IsVisible = false;
         _processes.IsVisible = true;
         _processes.Start(sort);
+        PageTitle.SetDetail(this, "Processes");
     }
 
     private void ShowOverview()
     {
         _processes.IsVisible = false;
         _overview.IsVisible = true;
+        PageTitle.SetDetail(this, null);
         _volumesAt = DateTime.MinValue;
         Tick();
     }

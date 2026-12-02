@@ -6,7 +6,8 @@ prints where that is.
 
 ## Pages
 
-- **Editor**: coloured to match the theme, with undo and redo. Down on the last line goes to the end of the page,
+- **Editor**: coloured to match the theme (markdown and plain text as markdown; HTML, JSON, scripts and other code
+  as their language), with undo and redo. Down on the last line goes to the end of the page,
   and Up on the first line to its start (Shift selects to there). With the editor and the preview side by side,
   scrolling one scrolls the other to the same place (`wiki.syncScroll`).
 - **Formatting bar**: above the editor of a markdown page: bold, italic, underline (`<u>…</u>`), strikethrough,
@@ -21,13 +22,22 @@ prints where that is.
   Ctrl+S saves at once.
 - **Preview**: live, with `[[Page]]` links, front matter, syntax-highlighted code blocks with a copy button, and
   pictures.
+- **Edit, Split, Preview**: the choice is remembered, between runs too, and used by wiki windows of their own.
+- **Sidebar**: drag the line between the folder tree and the editor to make it wider or narrower; the chevron at its
+  top right (or Ctrl+Shift+E) folds it away, and the sidebar button beside the page's name brings it back. Its width
+  and whether it is folded are remembered.
 - **Own windows**: any entry can be opened in a window of its own.
+- **HTML pages**: an `.html` or `.htm` file is edited as text, and the preview shows the page it makes, live as you
+  type, with its pictures, style sheets and scripts from beside it. It runs in a sandbox: its scripts cannot reach
+  avamux or the rest of the preview.
 - **Markdown files elsewhere**: a markdown file opened from a link (a `file:` link or a path in a page, a link in an
   AI chat, an event's attached file, a file on a disk map) can open in avamux or in the system's default app:
   `wiki.openMarkdownLinks` is `ask` (a question with a box to remember the answer), `avamux` or `app`. In avamux a
   page of the wiki opens on the Wiki page, and a file elsewhere in a window of its own with the same editor, preview
   and formatting bar, saving to the file where it is. Pictures and links next to it work; it is not in the wiki's
   tags or git. Right-click a link to a markdown file in the editor for both ways, whatever the setting says.
+- **HTML files elsewhere**: the same goes for an HTML file opened from a link, with a setting of its own,
+  `wiki.openHtmlLinks` (`ask`, `avamux` or `app`, usually the browser).
 - **Back and Forward**: the buttons, Alt+Left and Alt+Right, and the mouse's side buttons walk through the last 50
   pages and files viewed.
 - **Folders**: the tree remembers which folders you opened and closed, between runs too, and keeps that when a
@@ -160,5 +170,6 @@ avamux wiki today
 | `wiki.commitWarningMegabytes` | 5 | What counts as big. |
 | `wiki.formattingBar` | true | Show the formatting bar above the editor (its shortcuts work either way). |
 | `wiki.openMarkdownLinks` | `ask` | Where a markdown file opened from a link goes: `ask`, `avamux` or `app`. |
+| `wiki.openHtmlLinks` | `ask` | Where an HTML file opened from a link goes: `ask`, `avamux` or `app`. |
 
 The daily note settings are [above](#daily-notes).

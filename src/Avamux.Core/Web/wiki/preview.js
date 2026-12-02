@@ -33,7 +33,7 @@
     closeLightbox();
     hideMenu();
     content.innerHTML = html;
-    document.body.classList.toggle('wide', !!content.querySelector('.imgview, iframe.doc, video.media, pre.file, .tablewrap'));
+    document.body.classList.toggle('wide', !!content.querySelector('.imgview, iframe.doc, iframe.page, video.media, pre.file, .tablewrap'));
     for (const host of content.querySelectorAll('.imgview')) mountViewer(host, host.dataset.src, false);
     addCopyButtons();
     enableTasks();
