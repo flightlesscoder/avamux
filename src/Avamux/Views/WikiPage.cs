@@ -26,8 +26,8 @@ public sealed class WikiWindow : AppWindow
         Width = 1040; Height = 720; MinWidth = 420; MinHeight = 300;
         Page = new WikiPage(path);
         Body = Page;
-        Title = path + " — avamux wiki";
-        Page.Opened += p => Title = (p ?? "Wiki") + " — avamux wiki";
+        Title = WikiPage.DisplayName(path) + " — avamux wiki";
+        Page.Opened += p => Title = (p is null ? "Wiki" : WikiPage.DisplayName(p)) + " — avamux wiki";
         Closing += (_, _) => Page.Leave();
     }
 
@@ -58,6 +58,7 @@ public sealed class WikiPage : UserControl, IPage
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,*") };
     private readonly Grid _layout = new() { ColumnDefinitions = new ColumnDefinitions("250,*") };
     private readonly Border _editorHost, _previewHost, _treeHost;
+    private readonly MarkdownToolbar _format;
     private readonly WikiTagsPane _tagsPane;
     private readonly DockPanel _explorer;
     private readonly Button _explorerTab, _tagsTab;
@@ -112,7 +113,9 @@ public sealed class WikiPage : UserControl, IPage
                 return new EditorPictureOptions(w.EditorPictures, Math.Clamp(w.EditorPictureHeight, 40, 2000), (long)(Math.Max(0, w.ClickToPreviewMegabytes) * 1024 * 1024));
             });
         EditorEnds.Attach(_editor);
-        _editorHost = new Border { Child = _editor, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
+        EditorCursor.Attach(_editor);
+        _format = new MarkdownToolbar(_editor);
+        _editorHost = new Border { Child = new DockPanel { Children = { _format.Dock(Dock.Top), _editor } }, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
         _previewHost = new Border { Child = _preview };
         _split.Children.Add(_editorHost);
         _split.Children.Add(_previewHost.At(0, 1));
@@ -305,7 +308,7 @@ public sealed class WikiPage : UserControl, IPage
         App.Services.Repos.Changed += gitChanged;
         Action theme = () => { _editor.Background = Ui.Tk("bgEditor"); _editor.Foreground = Ui.Tk("textCode"); TintSelection(_editor); _pictures.Refresh(); _ = PushThemeAsync(); };
         // Settings → Wiki → Pictures in the editor (and their height) apply at once.
-        var settingsChanged = Ui.Debounced(() => _pictures.Refresh(), 100);
+        var settingsChanged = Ui.Debounced(() => { _pictures.Refresh(); ApplyMode(); }, 100);
         Action config = settingsChanged;
         Wiki.Changed += changed;
         Ui.ThemeChanged += theme;
@@ -379,6 +382,10 @@ public sealed class WikiPage : UserControl, IPage
         _saveButton.IsEnabled = _editable;
         UpdateUndoButtons();
         _imageButton.IsEnabled = _path is not null && WikiService.IsMarkdown(_path);
+        _format.Active = _editable && _path is not null && WikiService.IsMarkdown(_path);
+        _format.IsVisible = _format.Active && App.Services.Config.Settings.Wiki.FormattingBar;
+        // A file outside the wiki is not in the wiki's git.
+        _git.Button.IsVisible = !WikiService.IsExternal(_path);
         if (mode != 0) _ = RenderAsync();
     }
 
@@ -399,7 +406,14 @@ public sealed class WikiPage : UserControl, IPage
         _autoSave.Start();
     }
 
-    private void UpdateTitle() => _title.Text = _path is null ? "No page open" : _path + (Dirty ? "  ●" : "");
+    private void UpdateTitle() => _title.Text = _path is null ? "No page open" : DisplayName(_path) + (Dirty ? "  ●" : "");
+
+    /// <summary>How a file is named on screen: its wiki path, or for a file outside the wiki the full path to it.</summary>
+    public static string DisplayName(string path)
+    {
+        if (!WikiService.IsExternal(path)) return path;
+        try { return Wiki.Resolve(path); } catch { return Path.GetFileName(path); }
+    }
 
     // ---- tree ----
 
@@ -735,7 +749,8 @@ public sealed class WikiPage : UserControl, IPage
         var scroll = _pendingPreviewScroll ?? 0;
         try
         {
-            await _preview.InvokeScript($"(function(){{ syncEnabled = {(SyncActive ? "true" : "false")}; setContent({JsonSerializer.Serialize(html)}, {JsonSerializer.Serialize(folder)}, {JsonSerializer.Serialize(path ?? "")}, {scroll.ToString(System.Globalization.CultureInfo.InvariantCulture)}); return 'ok'; }})()");
+            var tasks = _editable && path is not null && WikiService.IsMarkdown(path);
+            await _preview.InvokeScript($"(function(){{ syncEnabled = {(SyncActive ? "true" : "false")}; tasksEditable = {(tasks ? "true" : "false")}; setContent({JsonSerializer.Serialize(html)}, {JsonSerializer.Serialize(folder)}, {JsonSerializer.Serialize(path ?? "")}, {scroll.ToString(System.Globalization.CultureInfo.InvariantCulture)}); return 'ok'; }})()");
             // Side by side, the new text is shown where the editor is.
             QueueSyncPreview();
             Avamux.Core.Diagnostics.Timeline.Note("wiki rendered", path);
@@ -889,10 +904,7 @@ public sealed class WikiPage : UserControl, IPage
                 case "open":
                     if (S("url") is not { } url) break;
                     if (url.StartsWith("http://") || url.StartsWith("https://") || url.StartsWith("mailto:") || url.StartsWith("ftp://")) Shell.Open(url);
-                    else if (url.StartsWith("file:") && LocalFile(url) is { } local)
-                    {
-                        if (File.Exists(local) || Directory.Exists(local)) Shell.Open(local); else Ui.Toast(this, "File not found", local);
-                    }
+                    else if (url.StartsWith("file:") && LocalFile(url) is { } local) _ = MarkdownFiles.OpenAsync(this, local);
                     break;
                 case "copyText": _ = App.Services.Host.SetClipboardAsync(S("text") ?? ""); break;
                 case "scroll":
@@ -916,9 +928,33 @@ public sealed class WikiPage : UserControl, IPage
                     }
                     break;
                 case "page": FollowWikiPath(S("path") ?? ""); break;
+                case "task":
+                    if (S("path") == _path && m["line"] is { } taskLine) ToggleTask(taskLine.GetValue<int>(), m["checked"]?.GetValue<bool>());
+                    break;
             }
         }
         catch (Exception ex) { Log.Warn("wiki", "Bad message from the preview: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// A checkbox ticked in the preview: the "[ ]" of the task on that line of the page becomes "[x]" (or back), as
+    /// an edit that can be undone. A line the preview got wrong (the text changed meanwhile) is put right by rendering again.
+    /// </summary>
+    private void ToggleTask(int line, bool? check)
+    {
+        if (!_editable || _path is null || !WikiService.IsMarkdown(_path)) return;
+        var doc = _editor.Document;
+        // The block that reported it starts on its line; a list item's own line is the one holding the box.
+        for (var n = line; n >= 1 && n <= doc.LineCount && n < line + 2; n++)
+        {
+            var at = doc.GetLineByNumber(n);
+            var text = doc.GetText(at);
+            if (Core.Wiki.MarkdownTasks.Find(text) is not { } box) continue;
+            if (check is { } on && on == box.Checked) return;
+            doc.Replace(at.Offset + box.Column, 1, box.Checked ? " " : "x");
+            return;
+        }
+        _ = RenderAsync();
     }
 
     /// <summary>Right-click actions on a picture and the buttons of a file view.</summary>
@@ -993,7 +1029,13 @@ public sealed class WikiPage : UserControl, IPage
             case LinkKind.Web: items.Add(Ui.Item("Open in Browser", () => FollowLink(link), icon: Icons.OpenInNew)); break;
             case LinkKind.File:
                 var file = LocalFile(link.Target);
-                items.Add(Ui.Item("Open", () => FollowLink(link), file is not null && (File.Exists(file) || Directory.Exists(file)), Icons.OpenInNew));
+                if (file is not null && WikiService.IsMarkdown(file) && File.Exists(file))
+                {
+                    // Both ways, whatever Settings → Wiki says a click does.
+                    items.Add(Ui.Item("Open in avamux", () => MarkdownFiles.OpenInAvamux(file, this), icon: Icons.OpenInNew));
+                    items.Add(Ui.Item("Open in Default App", () => Shell.Open(file)));
+                }
+                else items.Add(Ui.Item("Open", () => FollowLink(link), file is not null && (File.Exists(file) || Directory.Exists(file)), Icons.OpenInNew));
                 items.Add(Ui.Item("Show in Folder", () => Shell.ShowInFolder(file!), file is not null && (File.Exists(file) || Directory.Exists(file)), Icons.FolderOpen));
                 break;
             case LinkKind.Wiki: items.Add(Ui.Item("Open", () => FollowLink(link), icon: Icons.OpenInNew)); break;
@@ -1012,7 +1054,7 @@ public sealed class WikiPage : UserControl, IPage
                 if (Regex.IsMatch(link.Target, "^(https?|ftp|mailto):", RegexOptions.IgnoreCase)) Shell.Open(link.Target);
                 break;
             case LinkKind.File:
-                if (LocalFile(link.Target) is { } file && (File.Exists(file) || Directory.Exists(file))) Shell.Open(file);
+                if (LocalFile(link.Target) is { } file) _ = MarkdownFiles.OpenAsync(this, file);
                 else Ui.Toast(this, "File not found", link.Target);
                 break;
             case LinkKind.Wiki: FollowWikiPath(WikiTarget(link)); break;
@@ -1029,6 +1071,8 @@ public sealed class WikiPage : UserControl, IPage
     private async Task OfferCreateAsync(string target)
     {
         if (target.Length == 0) return;
+        // Beside a file outside the wiki, a missing file is just missing: pages are only made in the wiki.
+        if (WikiService.IsExternal(target) || WikiService.IsExternal(_path)) { Ui.Toast(this, "File not found", target); return; }
         if (!await Ui.ConfirmAsync(Ui.Owner(this), "Create page", $"\"{target}\" does not exist yet. Create it?", "Create")) return;
         Ui.Try(this, () => Open(Wiki.Write(target, $"# {Path.GetFileNameWithoutExtension(target)}\n\n")));
     }

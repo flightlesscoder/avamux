@@ -1,0 +1,63 @@
+using Avalonia.Controls;
+using Avamux.Core;
+using Avamux.Core.Wiki;
+
+namespace Avamux.Views;
+
+/// <summary>
+/// Opening a file from a link: a markdown file can go to avamux's own editor and preview (the wiki's, in a window
+/// of its own for a file outside the wiki) or to the system's default app, as Settings → Wiki → "Open markdown links
+/// in" says; "ask" asks, with a box to remember the answer. Anything else goes to the default app.
+/// </summary>
+public static class MarkdownFiles
+{
+    /// <summary>A local file path from a link: a path, a ~/ path or a file: URL. Null for anything else.</summary>
+    public static string? LocalPath(string link)
+    {
+        var t = link.Trim();
+        if (t.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            return Uri.TryCreate(t, UriKind.Absolute, out var u) && u.IsFile ? u.LocalPath : null;
+        if (t.StartsWith("~/", StringComparison.Ordinal)) return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), t[2..]);
+        if (Path.IsPathRooted(t) && !t.StartsWith("//", StringComparison.Ordinal)) return Uri.UnescapeDataString(t);
+        return null;
+    }
+
+    /// <summary>Opens a file that a link pointed at: a markdown one as the setting says, anything else in its default app.</summary>
+    public static async Task OpenAsync(Control from, string fullPath)
+    {
+        if (!File.Exists(fullPath) && !Directory.Exists(fullPath)) { Ui.Toast(from, "File not found", fullPath); return; }
+        if (!File.Exists(fullPath) || !WikiService.IsMarkdown(fullPath)) { Shell.Open(fullPath); return; }
+        var choice = App.Services.Config.Settings.Wiki.OpenMarkdownLinks.Trim().ToLowerInvariant();
+        if (choice is not ("avamux" or "app"))
+        {
+            var remember = new CheckBox { Content = "Always do this (Settings → Wiki can change it)" };
+            var picked = await Ui.ChoiceAsync(Ui.Owner(from), "Open a markdown file",
+                $"Open {Path.GetFileName(fullPath)} in avamux's markdown editor and preview, or in the system's default app?\n{fullPath}",
+                remember, ("Cancel", false), ("Default App", false), ("avamux", true));
+            if (picked is not (1 or 2)) return;
+            choice = picked == 2 ? "avamux" : "app";
+            if (remember.IsChecked == true)
+                Ui.Try(from, () => App.Services.Config.Set("wiki.openMarkdownLinks", System.Text.Json.Nodes.JsonValue.Create(choice)), "Could not save the choice");
+        }
+        if (choice == "app") Shell.Open(fullPath);
+        else OpenInAvamux(fullPath, from);
+    }
+
+    /// <summary>
+    /// A markdown file in avamux: a page of the wiki opens on the Wiki page; a file elsewhere in a window of its own,
+    /// with the same editor and preview (saving writes the file where it is).
+    /// </summary>
+    public static void OpenInAvamux(string fullPath, Control? near = null)
+    {
+        var wiki = App.Services.Wiki;
+        var path = wiki.External(fullPath);
+        if (!WikiService.IsExternal(path) && Ui.Main is { } main)
+        {
+            main.Navigate("wiki");
+            main.Page<WikiPage>("wiki")?.Open(path);
+            main.Activate();
+            return;
+        }
+        WikiWindow.Show(path, near);
+    }
+}

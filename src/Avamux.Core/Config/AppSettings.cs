@@ -40,6 +40,8 @@ public sealed class TerminalSettings
     public int CursorPulseRate { get; set; } = 30;
     /// <summary>Strength of the glow, 0 to 100.</summary>
     public int CursorPulseGlow { get; set; } = 60;
+    /// <summary>The heartbeat cursor (shape, colour, rate, glow above) in avamux's text editors too: the wiki, the merge tool, C# Interactive, the theme editor.</summary>
+    public bool CursorPulseEditors { get; set; }
     /// <summary>Old monitor look for the terminal view: scanlines, glowing text, darkened corners.</summary>
     public bool Crt { get; set; }
     /// <summary>Strength of the CRT effect, 0 to 100.</summary>
@@ -119,6 +121,8 @@ public sealed class RepositorySettings
     public int LogCount { get; set; } = 50;
     /// <summary>Default command that lists a repository's pull requests. Empty uses the GitHub CLI (gh).</summary>
     public string PullRequestCommand { get; set; } = "";
+    /// <summary>A commit made without a message is left with an empty one, instead of one describing its files. The commit dialog can choose either way each time.</summary>
+    public bool BlankCommitMessage { get; set; }
 }
 
 public sealed class WikiSettings
@@ -147,6 +151,10 @@ public sealed class WikiSettings
     public bool CommitWarning { get; set; } = true;
     /// <summary>Files this many megabytes or more count as big for <see cref="CommitWarning"/>.</summary>
     public double CommitWarningMegabytes { get; set; } = 5;
+    /// <summary>A markdown file opened from a link (in the wiki, a chat, an event): ask, avamux (its wiki editor and preview) or app (the system's default app).</summary>
+    public string OpenMarkdownLinks { get; set; } = "ask";
+    /// <summary>Show the formatting bar (bold, italic, lists, tasks …) above the editor of a markdown page.</summary>
+    public bool FormattingBar { get; set; } = true;
 }
 
 public sealed class UiSettings

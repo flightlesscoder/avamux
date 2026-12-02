@@ -746,7 +746,7 @@ public sealed class EventsPage : UserControl, IPage
         foreach (var name in e.Attachments)
         {
             var path = Events.AttachmentPath(e, name);
-            files.Children.Add(Ui.Apply(Ui.Link(name, () => Shell.Open(path), "Open " + path), b => { ((TextBlock)b.Content!).FontSize = 12; b.Margin = new Thickness(0, 0, 10, 0); }));
+            files.Children.Add(Ui.Apply(Ui.Link(name, () => _ = MarkdownFiles.OpenAsync(files, path), "Open " + path), b => { ((TextBlock)b.Content!).FontSize = 12; b.Margin = new Thickness(0, 0, 10, 0); }));
         }
         return new Grid
         {
@@ -925,7 +925,7 @@ public sealed class EventsPage : UserControl, IPage
                     Children =
                     {
                         Ui.IconButton(Icons.Close, "Remove this attachment", () => { kept.Remove(name); BuildAttachments(); }).Dock(Dock.Right),
-                        Ui.Apply(Ui.Link(name, () => Shell.Open(Events.AttachmentPath(e!, name)), "Open"), b => b.HorizontalAlignment = HorizontalAlignment.Left),
+                        Ui.Apply(Ui.Link(name, () => _ = MarkdownFiles.OpenAsync(this, Events.AttachmentPath(e!, name)), "Open"), b => b.HorizontalAlignment = HorizontalAlignment.Left),
                     },
                 });
             foreach (var path in added.ToList())

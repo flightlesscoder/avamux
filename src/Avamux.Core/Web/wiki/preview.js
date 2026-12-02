@@ -36,6 +36,7 @@
     document.body.classList.toggle('wide', !!content.querySelector('.imgview, iframe.doc, video.media, pre.file, .tablewrap'));
     for (const host of content.querySelectorAll('.imgview')) mountViewer(host, host.dataset.src, false);
     addCopyButtons();
+    enableTasks();
     restoring = true;
     window.scrollTo(0, y);
     if (!same && y > 0) {
@@ -45,6 +46,29 @@
     setTimeout(() => { restoring = false; }, same ? 150 : 700);
     return true;
   };
+
+  // ---- task lists ----
+
+  /** Set by the app: the page can be edited, so its checkboxes tick and untick the "[ ]" in the text. */
+  window.tasksEditable = false;
+
+  function enableTasks() {
+    if (!window.tasksEditable) return;
+    for (const box of content.querySelectorAll('li.task-list-item input[type=checkbox]')) {
+      box.disabled = false;
+      box.classList.add('task');
+      box.title = box.checked ? 'Click to untick' : 'Click to tick';
+    }
+  }
+
+  content.addEventListener('change', ev => {
+    const box = ev.target;
+    if (!(box instanceof HTMLInputElement) || !box.classList.contains('task')) return;
+    // The block it sits in knows its line in the page: the paragraph of a list item, or the item itself.
+    const at = box.closest('[data-line]');
+    if (!at) return;
+    post({ t: 'task', line: Number(at.dataset.line), checked: box.checked, path: current });
+  });
 
   // ---- code blocks ----
 

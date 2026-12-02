@@ -299,6 +299,7 @@ public sealed class InteractivePage : UserControl, IPage
         editor.Options.EnableEmailHyperlinks = false;
         editor.Options.HighlightCurrentLine = false;
         editor.Options.ConvertTabsToSpaces = true;
+        EditorCursor.Attach(editor);
         return editor;
     }
 

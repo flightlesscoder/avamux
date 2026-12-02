@@ -54,6 +54,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `terminal.copyOnSelect` | false | |
 | `terminal.cursorBlink` | true | |
 | `terminal.cursorPulse`, `…Shape`, `…Color`, `…Double`, `…Rate`, `…Glow` | false, `block`, empty, false, 30, 60 | |
+| `terminal.cursorPulseEditors` | false | The same cursor in the wiki and other editors. |
 | `terminal.crt`, `terminal.crtIntensity`, `terminal.crtFlicker`, `terminal.crtGlow` | false, 50, false, `fast` | |
 | `terminal.closeTabOnExit` | true | |
 | `terminal.preserveDeadSessions` | true | |
@@ -83,10 +84,13 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `wiki.editorPictures`, `wiki.editorPictureHeight` | true, 220 | |
 | `wiki.syncScroll` | true | |
 | `wiki.commitWarning`, `wiki.commitWarningMegabytes` | true, 5 | |
+| `wiki.openMarkdownLinks` | `ask` | `ask`, `avamux` or `app`. |
+| `wiki.formattingBar` | true | |
 | **repositories** | | [Repositories](repositories.md#settings) |
 | `repositories.editor` | `nvim` | |
 | `repositories.logCount` | 50 | |
 | `repositories.pullRequestCommand` | empty (`gh pr list`) | |
+| `repositories.blankCommitMessage` | false | |
 | **watching** | | [Watching](watches.md#settings) |
 | `watching.enabled` | true | |
 | `watching.defaultIntervalMinutes` | 5 | |

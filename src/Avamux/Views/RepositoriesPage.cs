@@ -52,7 +52,7 @@ public sealed class RepositoriesPage : UserControl, IPage
     private readonly ListBox _diff = new() { Classes = { "rows" } };
     private readonly TextBlock _diffTitle = new() { FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = Ui.Mono, FontSize = 12.5 };
     private readonly TextBlock _diffSub = new() { Foreground = Ui.Dim, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, IsVisible = false };
-    private readonly Button _stage, _edit, _remove, _diffMode, _fileModeButton, _open, _commitButton, _changeUp, _changeDown;
+    private readonly Button _stage, _edit, _remove, _diffMode, _fileModeButton, _open, _commitButton, _changeUp, _changeDown, _files;
     private readonly TextBlock _changeCount = new() { Foreground = Ui.Dim, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, MinWidth = 60, TextAlignment = TextAlignment.Center };
     private readonly StackPanel _changeNav;
     private readonly Button[] _tabs;
@@ -85,6 +85,7 @@ public sealed class RepositoriesPage : UserControl, IPage
     private string _diffText = "";
     private string? _openLink;
     private DiffDoc? _doc;               // the diff on screen, when hunks and lines of it can be staged
+    private DiffDoc? _commitDoc;         // a whole commit's diff on screen (History): a double-click on a file of it opens that file
     private RepoEntry? _docRepo;
     private bool _docStaged;
     private int _generation;
@@ -147,6 +148,10 @@ public sealed class RepositoriesPage : UserControl, IPage
         _diff.DoubleTapped += (_, _) =>
         {
             if (_diff.SelectedItem is Row { Commit: { } c } && _branch is { } b && Repos.Find(b.RepoId) is { } repo) _ = ViewCommitAsync(repo, c.Hash);
+            // A line of a whole commit's diff: that file, on its own.
+            else if (_diff.SelectedItem is Row { Diff: { File: >= 0 } line } && _commitDoc is { } doc && line.File < doc.Files.Count
+                     && _tab == Tab.History && _view is null && _commit is { } k && Repos.Find(k.RepoId) is { } repo2)
+                _ = ViewCommitAsync(repo2, k.Commit.Hash, doc.Files[line.File].Path);
         };
         ScrollViewer.SetHorizontalScrollBarVisibility(_diff, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
 
@@ -162,6 +167,8 @@ public sealed class RepositoriesPage : UserControl, IPage
         _changeNav.IsVisible = false;
         _remove = Ui.IconButton(Icons.Delete, "Remove the selected repository from the list (files are not touched)", () => _ = RemoveAsync());
         _commitButton = Ui.IconButton(Icons.Check, "Commit what is staged", () => _ = CommitAsync(CurrentRepo), "Commit");
+        _files = Ui.IconButton(Icons.FileTree, "See this commit's files one at a time, as a diff or as the whole file (double-click the commit, or a line of a file in its diff, to do the same)",
+            () => { if (_commit is { } k && Repos.Find(k.RepoId) is { } repo) _ = ViewCommitAsync(repo, k.Commit.Hash); }, "Files");
         _tabs = new[] { "Changes", "History", "Branches", "Pull Requests" }.Select((label, i) =>
         {
             var b = new Button { Content = label, Classes = { "tab" } };
@@ -225,7 +232,7 @@ public sealed class RepositoriesPage : UserControl, IPage
                     {
                         Children =
                         {
-                            Ui.Row(4, Ui.Row(0, _diffMode, _fileModeButton), _changeNav, _stage, _edit, _open,
+                            Ui.Row(4, _files, Ui.Row(0, _diffMode, _fileModeButton), _changeNav, _stage, _edit, _open,
                                 Ui.IconButton(Icons.Console, "Open a terminal in this repository", OpenTerminal, "Terminal"),
                                 Ui.TextButton("Copy", () => _ = App.Services.Host.SetClipboardAsync(_diffText), "Copy what is shown to the clipboard")).Dock(Dock.Right),
                             new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _diffTitle, _diffSub } },
@@ -808,14 +815,18 @@ public sealed class RepositoriesPage : UserControl, IPage
                 var selected = revealHere is not null
                     ? revealHere.StartsWith(c.Hash, StringComparison.OrdinalIgnoreCase)
                     : _commit is not null && _commit.RepoId == repo.Id && _commit.Commit.Hash == c.Hash;
-                rows.Add(new ListBoxItem
+                var row = new ListBoxItem
                 {
                     Tag = new CommitRef(repo.Id, c), IsSelected = selected, Padding = new Thickness(12, 5, 8, 5),
                     Content = Ui.Column(1,
                         new TextBlock { Text = c.Subject, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis },
                         Ui.Text($"{c.Hash} · {c.Author} · {c.Date}", "dim", 11)),
                     ContextMenu = CommitMenu(repo, c),
-                });
+                };
+                // Into the commit: its files listed here, each shown on its own (as on the Changes tab).
+                row.DoubleTapped += (_, e) => { e.Handled = true; _ = ViewCommitAsync(repo, c.Hash); };
+                ToolTip.SetTip(row, "Double-click to see its files one at a time");
+                rows.Add(row);
             }
             if (total is { } all && commits.Count < all)
             {
@@ -1104,9 +1115,9 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     // ---- right-hand pane ----
 
-    private void SetButtons(bool stage = false, bool edit = false, bool modes = false, bool open = false)
+    private void SetButtons(bool stage = false, bool edit = false, bool modes = false, bool open = false, bool files = false)
     {
-        _stage.IsVisible = stage; _edit.IsVisible = edit; _open.IsVisible = open;
+        _stage.IsVisible = stage; _edit.IsVisible = edit; _open.IsVisible = open; _files.IsVisible = files;
         _diffMode.IsVisible = _fileModeButton.IsVisible = modes;
         _changeNav.IsVisible = modes;
         _diffMode.Opacity = _fileMode ? 0.55 : 1;
@@ -1124,7 +1135,7 @@ public sealed class RepositoriesPage : UserControl, IPage
     private async Task ShowAsync()
     {
         var gen = _generation;
-        _doc = null; _docRepo = null; _openLink = null;
+        _doc = null; _docRepo = null; _openLink = null; _commitDoc = null;
         // A conflicted file, or a repository's merge row, is the merge tool's to show.
         if (_tab == Tab.Changes && _view is null && _file is null)
         {
@@ -1150,11 +1161,30 @@ public sealed class RepositoriesPage : UserControl, IPage
         if (_view is { } view)
         {
             var body = view.Info.Body.Length > 0 ? view.Info.Body.ReplaceLineEndings(" ") : null;
-            SetTitle($"{view.Info.ShortHash}  {view.Info.Subject}", $"{view.Repo.Name} · {view.Info.Author} · {view.Info.Date}" + (body is null ? "" : " · " + body));
-            ToolTip.SetTip(_diffTitle, $"{view.Info.Hash}\n{view.Info.Subject}\n\n{view.Info.Body}".TrimEnd());
-            SetButtons(modes: false);
-            if (_viewFile is { } vf) { text = await Repos.CommitFileDiffAsync(view.Repo, vf.Hash, vf.File.Path); rows = DiffRows(DiffDoc.Parse(text)); }
-            else rows = [new Row(RowKind.Info, "Select a file of this commit.")];
+            var about = $"{view.Info.ShortHash} {view.Info.Subject} · {view.Info.Author} · {view.Info.Date}";
+            if (_viewFile is { } vf)
+            {
+                var file = vf.File;
+                SetTitle(file.Path + (file.OriginalPath is { } was ? $"  (was {was})" : ""), $"{char.ToUpperInvariant(file.Description[0])}{file.Description[1..]} in {about}");
+                ToolTip.SetTip(_diffTitle, $"{file.Path}\n\n{view.Info.Hash}\n{view.Info.Subject}\n\n{view.Info.Body}".TrimEnd());
+                SetButtons(modes: true);
+                var diff = await Repos.CommitFileDiffAsync(view.Repo, vf.Hash, file.Path);
+                if (_fileMode)
+                {
+                    // The file as this commit left it; a deleted one as it was just before.
+                    text = await Repos.FileTextAsync(view.Repo, file.Path, file.Status == "D" ? vf.Hash + "^" : vf.Hash);
+                    var changed = DiffDoc.Parse(diff).Lines.Where(l => l.Kind == DiffKind.Add && l.New is not null).Select(l => l.New!.Value).ToHashSet();
+                    rows = FileRows(text, file.Path, changed);
+                }
+                else { text = diff; rows = DiffRows(DiffDoc.Parse(text)); }
+            }
+            else
+            {
+                SetTitle($"{view.Info.ShortHash}  {view.Info.Subject}", $"{view.Repo.Name} · {view.Info.Author} · {view.Info.Date}" + (body is null ? "" : " · " + body));
+                ToolTip.SetTip(_diffTitle, $"{view.Info.Hash}\n{view.Info.Subject}\n\n{view.Info.Body}".TrimEnd());
+                SetButtons();
+                rows = [new Row(RowKind.Info, "Select a file of this commit.")];
+            }
         }
         else if (_tab == Tab.Changes && _file is { } f && Repos.Find(f.RepoId) is { } fileRepo)
         {
@@ -1187,10 +1217,12 @@ public sealed class RepositoriesPage : UserControl, IPage
         }
         else if (_tab == Tab.History && _commit is { } k && Repos.Find(k.RepoId) is { } repo2)
         {
-            SetTitle($"{k.Commit.Hash}  {k.Commit.Subject}", $"{repo2.Name} · {k.Commit.Author} · {k.Commit.Date} · right-click the commit for more");
-            SetButtons();
+            SetTitle($"{k.Commit.Hash}  {k.Commit.Subject}", $"{repo2.Name} · {k.Commit.Author} · {k.Commit.Date} · Files (or a double-click) shows them one at a time");
+            SetButtons(files: true);
             text = await Repos.ShowAsync(repo2, k.Commit.Hash);
-            rows = DiffRows(DiffDoc.Parse(text));
+            var commitDoc = DiffDoc.Parse(text);
+            rows = DiffRows(commitDoc);
+            _commitDoc = commitDoc;
         }
         else if (_tab == Tab.Branches && _branch is { } b && Repos.Find(b.RepoId) is { } repo3)
         {
@@ -1456,7 +1488,8 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     // ---- actions ----
 
-    private async Task ViewCommitAsync(RepoEntry repo, string hash)
+    /// <param name="path">The file to show first; the commit's first file when not given.</param>
+    private async Task ViewCommitAsync(RepoEntry repo, string hash, string? path = null)
     {
         await Ui.TryAsync(this, async () =>
         {
@@ -1465,7 +1498,8 @@ public sealed class RepositoriesPage : UserControl, IPage
             _view = new CommitView(repo, info, files);
             // Coming back to History should land on this commit, wherever it is in the list.
             if (_tab == Tab.History) _revealCommit = (repo.Id, info.Hash);
-            _viewFile = files.Count > 0 ? new CommitFileRef(repo.Id, info.Hash, files[0]) : null;
+            var first = files.FirstOrDefault(f => f.Path == path) ?? files.FirstOrDefault();
+            _viewFile = first is null ? null : new CommitFileRef(repo.Id, info.Hash, first);
             _lastSelected = null;
             await RefreshAsync();
         }, "Could not open the commit");
@@ -1520,7 +1554,16 @@ public sealed class RepositoriesPage : UserControl, IPage
             else Ui.Toast(from, "Nothing is staged", $"Stage files, hunks or lines in {repo.Name} first.");
             return false;
         }
-        var message = new TextBox { AcceptsReturn = true, MinHeight = 90, TextWrapping = TextWrapping.Wrap, PlaceholderText = "What changed, and why" };
+        // The message is optional: without one, git gets a plain description of the files ("Update Home.md").
+        var fallback = RepoService.DefaultCommitMessage(status.Changes.Where(c => everything || c.Staged)
+            .Select(c => (c.Untracked ? 'A' : everything && !c.Staged ? c.WorkTree : c.Index, c.Path)).DistinctBy(c => c.Path).ToList());
+        var message = new TextBox { AcceptsReturn = true, MinHeight = 90, TextWrapping = TextWrapping.Wrap };
+        // Or no message at all, when that is what is wanted (Settings → Repositories gives the box's starting state).
+        var blank = new CheckBox { Content = "Leave the message blank", IsChecked = App.Services.Config.Settings.Repositories.BlankCommitMessage, FontSize = 12.5 };
+        ToolTip.SetTip(blank, "Commit with an empty message instead of one describing the files. Writing a message keeps it.");
+        void Hint() => message.PlaceholderText = blank.IsChecked == true ? "Optional. Left empty, the commit has no message." : $"Optional. Left empty: \"{fallback}\"";
+        blank.IsCheckedChanged += (_, _) => Hint();
+        Hint();
         var summary = $"{files.Count} {(everything ? "changed" : "staged")} file{(files.Count == 1 ? "" : "s")} on {status.Branch ?? "?"}.";
         var list = Ui.Apply(Ui.Text(string.Join("\n", files.Take(12)) + (files.Count > 12 ? $"\n… and {files.Count - 12} more" : ""), "dim", 12), t => { t.FontFamily = Ui.Mono; t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; });
         var body = Ui.Column(10, Ui.Text(summary, "dim", 12.5), list);
@@ -1536,9 +1579,9 @@ public sealed class RepositoriesPage : UserControl, IPage
             if (heavy.Count > 0) body.Children.Add(HeavyWarning(heavy, wiki.CommitWarningMegabytes, out leaveOut));
         }
         body.Children.Add(Ui.Field("Message", message));
+        body.Children.Add(blank);
         return await Ui.FormAsync(Ui.Owner(from), $"Commit to {repo.Name}", body, async () =>
         {
-            if (string.IsNullOrWhiteSpace(message.Text)) return "Write a commit message.";
             if (leaveOut?.IsChecked == true)
                 foreach (var f in heavy)
                 {
@@ -1548,7 +1591,7 @@ public sealed class RepositoriesPage : UserControl, IPage
             if (leaveOut?.IsChecked == true && !everything) await Repos.StageAsync(repo, ".gitignore"); // the new patterns go in with this commit
             if (everything) await Repos.StageAllAsync(repo);
             else if (leaveOut?.IsChecked == true && (await Repos.StatusAsync(repo)).Changes.All(c => !c.Staged)) return "Nothing is left to commit: everything staged was left out.";
-            await Repos.CommitAsync(repo, message.Text.Trim());
+            await Repos.CommitAsync(repo, message.Text, blank.IsChecked == true);
             return null;
         }, "Commit", 560);
     }

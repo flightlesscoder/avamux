@@ -60,6 +60,8 @@ While the page has the keyboard.
 | Ctrl+V, Shift+Insert | Paste; a picture or a copied file is saved next to the page and linked |
 | Ctrl+X / Ctrl+C / Ctrl+A | Cut / copy / select all |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+B / Ctrl+I / Ctrl+U | Bold / italic / underline the selection or the word at the caret (again: take it off) |
+| Ctrl+K | Make the selection a link |
 | Down on the last line / Up on the first | To the end / the start of the page (with Shift: select to there) |
 | Right-click | Undo, redo, cut, copy, paste, delete, select all (editor menu) |
 | Alt+Left, mouse back button | Back through visited pages |

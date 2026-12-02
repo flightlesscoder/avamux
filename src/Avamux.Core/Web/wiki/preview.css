@@ -17,6 +17,7 @@ th, td { border: 1px solid var(--scroll); padding: 5px 11px; }
 th { background: var(--lineSoft); }
 hr { border: 0; border-top: 1px solid var(--line); }
 li.task-list-item { list-style: none; margin-left: -1.3em; }
+li.task-list-item input.task { cursor: pointer; accent-color: var(--accent); }
 mark { background: var(--warn); color: var(--onAccent); }
 .dim { color: var(--faint); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }

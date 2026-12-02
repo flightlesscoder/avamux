@@ -434,7 +434,7 @@ public sealed partial class ChatMessageView : UserControl
             else if (a.MimeType.StartsWith("video/", StringComparison.Ordinal)) column.Children.Add(MediaPlayers.VideoTile(a.Path, a.Name));
             else column.Children.Add(Ui.Row(4,
                 new TextBlock { Text = "📄 " + a.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
-                Ui.IconButton(Icons.OpenInNew, "Open it", () => Avamux.Core.Shell.Open(a.Path)),
+                Ui.IconButton(Icons.OpenInNew, "Open it", () => _ = MarkdownFiles.OpenAsync(column, a.Path)),
                 Ui.IconButton(Icons.FolderOpen, "Show it in the file manager", () => Avamux.Core.Shell.ShowInFolder(a.Path))));
         }
         if (pictures.Children.Count > 0) column.Children.Insert(0, pictures);

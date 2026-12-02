@@ -13,7 +13,7 @@ namespace Avamux.Views;
 /// with a map of what takes the space on any of them. Readings are taken only while the page is on screen; disk
 /// scans carry on regardless (they belong to the app, not the page).
 /// </summary>
-public sealed class SystemPage : UserControl, IPage
+public sealed class SystemPage : UserControl, IPage, ISubPage
 {
     public const int HistoryLength = 60;
 
@@ -33,6 +33,8 @@ public sealed class SystemPage : UserControl, IPage
     private bool _sampling, _listing;
     private DateTime _volumesAt = DateTime.MinValue;
     private SystemSnapshot? _last;
+    private readonly ProcessesView _processes = new() { IsVisible = false };
+    private readonly DockPanel _overview;
 
     private static DiskScanService Disks => App.Services.Disks;
 
@@ -56,7 +58,9 @@ public sealed class SystemPage : UserControl, IPage
                 _folders,
             },
         };
-        Content = new DockPanel { Children = { header.Dock(Dock.Top), new ScrollViewer { Content = body } } };
+        _overview = new DockPanel { Children = { header.Dock(Dock.Top), new ScrollViewer { Content = body } } };
+        _processes.Back = ShowOverview;
+        Content = new Panel { Children = { _overview, _processes } };
 
         _timer.Tick += (_, _) => Tick();
         AttachedToVisualTree += (_, _) => _timer.Start();
@@ -71,12 +75,39 @@ public sealed class SystemPage : UserControl, IPage
         Tick();
     }
 
+    /// <summary>"processes", "processes:cpu" or "processes:memory" opens the process list sorted that way; anything else the cards.</summary>
+    public void OpenPart(string part)
+    {
+        var bits = part.Split(':');
+        if (bits[0] != "processes") { ShowOverview(); return; }
+        ShowProcesses(bits.Length > 1 && bits[1].StartsWith("mem", StringComparison.OrdinalIgnoreCase) ? ProcessSort.Memory
+            : bits.Length > 1 && Enum.TryParse<ProcessSort>(bits[1], true, out var sort) ? sort : ProcessSort.Cpu);
+    }
+
+    /// <summary>The process list, in place of the cards. It is sampled on this page's timer, so only while it is on screen.</summary>
+    public void ShowProcesses(ProcessSort sort)
+    {
+        _overview.IsVisible = false;
+        _processes.IsVisible = true;
+        _processes.Start(sort);
+    }
+
+    private void ShowOverview()
+    {
+        _processes.IsVisible = false;
+        _overview.IsVisible = true;
+        _volumesAt = DateTime.MinValue;
+        Tick();
+    }
+
     /// <summary>On screen: the page and its window can be seen, and the boss screen is not up.</summary>
     private bool Showing => IsEffectivelyVisible && TopLevel.GetTopLevel(this) is MainWindow { WindowState: not WindowState.Minimized, BossShowing: false };
 
     private void Tick()
     {
         if (!Showing) return;
+        // The process list is all there is on screen: the cards wait until they are back.
+        if (_processes.IsVisible) { _processes.Sample(); return; }
         foreach (var row in _rows.Values) row.Update();
         if (!_sampling)
         {
@@ -142,7 +173,21 @@ public sealed class SystemPage : UserControl, IPage
     private Metric Card(string key, string title, Geometry icon)
     {
         if (_cards.TryGetValue(key, out var card)) return card;
-        return _cards[key] = new Metric(title, icon);
+        card = _cards[key] = new Metric(title, icon);
+        // CPU and memory open the process list, sorted by what was clicked.
+        if (key is "cpu" or "mem")
+        {
+            var sort = key == "cpu" ? ProcessSort.Cpu : ProcessSort.Memory;
+            card.Card.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+            ToolTip.SetTip(card.Card, key == "cpu" ? "Click to see which processes use the most CPU" : "Click to see which processes use the most memory");
+            card.Card.PointerReleased += (_, e) =>
+            {
+                if (e.InitialPressMouseButton != Avalonia.Input.MouseButton.Left) return;
+                e.Handled = true;
+                ShowProcesses(sort);
+            };
+        }
+        return card;
     }
 
     private void Show(SystemSnapshot s)
