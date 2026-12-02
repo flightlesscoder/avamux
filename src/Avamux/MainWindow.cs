@@ -370,7 +370,7 @@ public sealed class MainWindow : AppWindow
         if (e.Property == PageTitle.DetailProperty && ReferenceEquals(sender, _pages.GetValueOrDefault(CurrentPage))) UpdateTitle();
     };
 
-    /// <summary>The window's title: what the page in view shows, the page's name, then "avamux".</summary>
+    /// <summary>The window's title: "avamux", the page's name, then what the page in view shows.</summary>
     private void UpdateTitle()
     {
         var page = _pages.GetValueOrDefault(CurrentPage);

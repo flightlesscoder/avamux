@@ -377,11 +377,11 @@ public sealed class WikiModeMemoryTests
 public sealed class PageTitleTests
 {
     [Fact]
-    public void Titles_put_what_is_shown_first_then_the_page_then_avamux()
+    public void Titles_put_avamux_first_then_the_page_then_what_is_shown()
     {
-        Assert.Equal("Notes/Plan.md — Wiki — avamux", PageTitle.Compose("Notes/Plan.md", "Wiki"));
-        Assert.Equal("Wiki — avamux", PageTitle.Compose(null, "Wiki"));
-        Assert.Equal("bash — avamux", PageTitle.Compose("bash", null));
+        Assert.Equal("avamux — Wiki — Notes/Plan.md", PageTitle.Compose("Notes/Plan.md", "Wiki"));
+        Assert.Equal("avamux — Wiki", PageTitle.Compose(null, "Wiki"));
+        Assert.Equal("avamux — bash", PageTitle.Compose("bash", null));
         Assert.Equal("avamux", PageTitle.Compose(" ", null));
     }
 

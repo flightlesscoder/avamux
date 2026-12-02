@@ -5,7 +5,7 @@ namespace Avamux.Views;
 
 /// <summary>
 /// What a page is showing right now (the wiki page open, the repository, the weeks in view, the terminal's title),
-/// for the title of the window it is in: "Notes/Plan.md — Wiki — avamux". A page sets it; the window follows.
+/// for the title of the window it is in: "avamux — Wiki — Notes/Plan.md". A page sets it; the window follows.
 /// </summary>
 public sealed class PageTitle
 {
@@ -25,7 +25,7 @@ public sealed class PageTitle
         label.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) SetDetail(page, label.Text); };
     }
 
-    /// <summary>A window title: the detail (if any), the page's name (if any), then "avamux".</summary>
+    /// <summary>A window title: "avamux", then the page's name (if any), then the detail (if any).</summary>
     public static string Compose(string? detail, string? page) =>
-        string.Join(" — ", new[] { detail, page, "avamux" }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        string.Join(" — ", new[] { "avamux", page, detail }.Where(s => !string.IsNullOrWhiteSpace(s)));
 }

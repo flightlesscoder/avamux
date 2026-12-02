@@ -194,7 +194,7 @@ public sealed class TerminalWindow : AppWindow
     public TerminalWindow(string group)
     {
         Group = group;
-        Title = "avamux terminals";
+        Title = PageTitle.Compose(null, "Terminals");
         Icon = AppIcon.Window;
         Width = 980; Height = 640; MinWidth = 420; MinHeight = 260;
         Page = new TerminalsPage(group);
@@ -658,7 +658,7 @@ public sealed class TerminalsPage : UserControl, IPage
         UpdateDock();
         var shown = SelectedPane is { } pane && Manager.Find(pane) is { } sel ? sel.Title : null;
         PageTitle.SetDetail(this, shown);
-        if (TopLevel.GetTopLevel(this) is TerminalWindow w) w.Title = shown is null ? "avamux terminals" : PageTitle.Compose(shown, null);
+        if (TopLevel.GetTopLevel(this) is TerminalWindow w) w.Title = PageTitle.Compose(shown, "Terminals");
     }
 
     /// <summary>The marker in front of a tab's title: what the terminal is doing right now.</summary>

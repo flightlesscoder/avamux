@@ -16,10 +16,10 @@ The navigation bar down the side holds every page, then your [custom pages](cust
 - `avamux app nav <page>` switches page from the command line. Some pages take a part after a colon:
   `avamux app nav workloads:models`.
 
-The window's title says what is on screen: the page, and what the page is showing first, so it reads well in the
-taskbar and the window switcher. For example `Notes/Plan.md — Wiki — avamux`, `avamux2 · History — Repositories —
-avamux`, `December 2026 — Events — avamux`, `Processes — System — avamux`, or the current terminal's own title
-(`vim notes.txt — Terminals — avamux`). Wiki and terminal windows of their own do the same.
+The window's title says what is on screen: avamux, then the page, then what the page is showing. For example
+`avamux — Wiki — Notes/Plan.md`, `avamux — Repositories — avamux2 · History`, `avamux — Events — December 2026`,
+`avamux — System — Processes`, or the current terminal's own title (`avamux — Terminals — vim notes.txt`). Wiki,
+terminal and browser windows of their own do the same.
 
 When something needs attention while avamux is in the background (an agent waiting, an event starting, a watch that
 changed), the taskbar or dock icon flashes or gets a badge (`ui.taskbarAlert`). `avamux app notify <title> [message]`

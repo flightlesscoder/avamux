@@ -27,8 +27,8 @@ public sealed class WikiWindow : AppWindow
         Width = 1040; Height = 720; MinWidth = 420; MinHeight = 300;
         Page = new WikiPage(path);
         Body = Page;
-        Title = WikiPage.DisplayName(path) + " — avamux wiki";
-        Page.Opened += p => Title = (p is null ? "Wiki" : WikiPage.DisplayName(p)) + " — avamux wiki";
+        Title = PageTitle.Compose(WikiPage.DisplayName(path), "Wiki");
+        Page.Opened += p => Title = PageTitle.Compose(p is null ? null : WikiPage.DisplayName(p), "Wiki");
         Closing += (_, _) => Page.Leave();
     }
 
