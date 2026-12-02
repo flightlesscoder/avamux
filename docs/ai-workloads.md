@@ -42,14 +42,43 @@ avamux ai workloads profiles                  # every profile; profile show|set|
 ```
 
 A found script cannot be removed, only hidden (`profile set <profile> --hidden true`); `profile set` also changes its
-name, start arguments, group, idle time, RPC servers, leases and notes.
+name, start arguments, group, idle time, RPC servers, leases, notes and what it serves.
+
+### What a profile serves
+
+Each profile says what it serves: `chat`, `vision`, `audio`, `embedding`, `image`, `video`, `speech`,
+`transcription` or `music`, and which API it speaks: `openai`, `sd-server`, `whisper`, `openai-speech` or `kokoro`.
+Unless you set them (`--capabilities`, `--api`), they are worked out from what it runs:
+
+| It runs | It serves |
+|---|---|
+| llama-server | chat; with `--mmproj`, vision too; with `--embedding`, embeddings only; Voxtral and other audio models, audio and transcription |
+| sd-server | image; video when it makes frames (`--video-frames`) or the model is a video one |
+| whisper-server | transcription |
+| a speech server (Kokoro, Chatterbox, XTTS, Piper) | speech |
+
+AI Chat's avamux harness offers only chat profiles; media modes use the rest.
+
+```sh
+avamux ai workloads profiles --capability image
+avamux ai workloads profile set my-server --capabilities chat,vision --api openai
+```
+
+### Profiles other programs keep
+
+Profiles can come from another program's settings, read where they are every time, so nothing is set up twice.
+Like found scripts, they can be hidden or renamed, and what they serve corrected, but what they run comes from their
+source.
+
+Plugins add these through `Workloads.Importers` (below): an importer reads another launcher's store or a stack's
+models file and offers each of its servers as a profile.
 
 ## Swapping
 
 Profiles in one group never run together. Servers on this computer are in `gpu` to begin with, so starting one first
 stops whatever holds the GPU or its port, and says so first.
 
-- It refuses while the server in the way is answering a request, unless you insist (`--force`). `--no-swap` refuses
+- It refuses while the server in the way is answering a request, unless you insist (`--force`). In the window the refusal comes with **Force the swap** (on the toast, or **Force the swap and try again** on a chat's error), which cuts that request off and starts this one. `--no-swap` refuses
   instead of stopping anything.
 - It also names other programs holding GPU memory (a game, say), and warns when a server would be left with less than
   800 MiB of the card.
@@ -89,16 +118,34 @@ ended, and jobs from queue plugins.
 
 ## Models
 
-Model files on disk:
+Model files on disk, each with what it is, read from the file itself first and its name second:
 
-- **GGUF** files (split ones counted once), with what their header says: architecture, size, quantisation, context,
-  layers, experts;
-- **safetensors**, **ONNX** and **whisper.cpp** files.
+| Kind | How it is known |
+|---|---|
+| chat | A GGUF with a model architecture (with its size, quantisation, context, layers and experts) |
+| projector | A GGUF `mmproj` file, for vision, audio or both; shown with the model beside it that it goes with |
+| embedding | A GGUF of an embedding architecture (BERT, nomic-bert …) |
+| image, video | Diffusion models: GGUF (city96's and sd.cpp's), single-file safetensors, and diffusers pipelines (`model_index.json`), by their blocks. Families: SDXL (and its Pony, Illustrious and NoobAI fine-tunes), SD 1.5, SD3, Flux, Chroma, AuraFlow, Wan, LTX … |
+| vae, text-encoder, lora, upscaler | The parts of image and video pipelines |
+| transcription | whisper.cpp files |
+| speech | Kokoro, Piper (an `.onnx` with its `.onnx.json`), Chatterbox, XTTS |
 
-Each shows which profiles use it, and a GGUF file has a button that makes a llama.cpp profile from it. Files are
-searched for in `~/models`, `~/.ollama/models`, `~/.lmstudio/models`, `~/.cache/huggingface/hub`,
-`~/.cache/lm-studio/models` and `~/.cache/llama.cpp` (those that exist), and in `ai.workloadModels`.
-`avamux ai workloads folders` shows the list, and `--models` replaces it.
+Split files (GGUF and safetensors) are counted once. Files in Hugging Face's cache are named by the name they have
+in their snapshot, not by their hash.
+
+**The same file in more than one place** is found by size, then by a fingerprint of three pieces of it (start,
+middle, end), so a library of hundreds of gigabytes is checked in seconds. The Models tab says how much space copies
+take, and filtering for `duplicates` lists them.
+
+Each shows which profiles use it, and a GGUF chat model has a button that makes a llama.cpp profile from it (with its
+projector, when it has one). Files are searched for in `~/models`, `~/.ollama/models`, `~/.lmstudio/models`,
+`~/.cache/huggingface/hub`, `~/.cache/lm-studio/models` and `~/.cache/llama.cpp` (those that exist), and in
+`ai.workloadModels`. `avamux ai workloads folders` shows the list, and `--models` replaces it.
+
+```sh
+avamux ai workloads models --kind image      # or video, projector, lora …
+avamux ai workloads models --duplicates      # the same file in more than one place
+```
 
 ## For plugins
 
@@ -110,6 +157,13 @@ Plugins extend AI Workloads in two ways.
 - `AddLeaseProvider(IWorkloadLeaseProvider)`: a profile, or an RPC server it uses, can need a lease from another
   machine's queue before it starts. The lease is released when the server stops, and losing it stops the server.
   `avamux ai workloads leases` lists the ones held.
+- A source that describes a container (`WorkloadInfo.Container`, its podman or docker name) has it shown once, as the
+  source has it: the list of containers leaves it out.
+- What a source starts that outlives avamux (a front-end, a helper server) can be noted with
+  `Workloads.NoteStarted(sourceId, workloadId)`: avamux then asks about it with its own servers when it quits
+  ("Close AI servers?") and stops it with the source's Stop action. `NoteStopped` forgets it.
+- Profiles that share a pid file and an alias (one server, several models it can be started with) are told apart by
+  the model the running server loaded: only the profile of that model shows as running.
 
 **Your own setup**, through hooks on avamux's services (`AppServices`), so machine-specific conventions live in a
 plugin and not in avamux:
@@ -121,6 +175,8 @@ plugin and not in avamux:
 | `Workloads.ContainerPatterns` | Container names that are AI workloads. |
 | `Workloads.StartHooks` | Something to do after a server starts. |
 | `Workloads.EndpointResolvers` | Which local server an AI Chat provider talks to. A chat whose server is not answering then shows a bar that starts a profile for that port. |
+| `Workloads.CardHolds` | Another queue that uses this PC's card and should hold off while avamux uses it (asked before media jobs and before a server on the card loads; given back after). |
+| `Workloads.Importers` | Profiles another program keeps (a `ProfileImporter`: its id, name, and a function that reads them; ids start with `import:`). |
 | `Ai.SessionEnvironment` | Variables AI sessions need. |
 
 `avamux ai workloads problems` lists sources that could not answer (another machine switched off, a gateway not set

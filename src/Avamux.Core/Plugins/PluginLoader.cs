@@ -50,5 +50,12 @@ public static class PluginLoader
             if (found is null && Path.Combine(_folder, name.Name + ".dll") is var beside && File.Exists(beside)) found = beside;
             return found is null ? null : LoadFromAssemblyPath(found);
         }
+
+        /// <summary>Native libraries a plugin's packages bring (SQLite's, say): from its runtimes folder for this system.</summary>
+        protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
+        {
+            var found = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
+            return found is null ? IntPtr.Zero : LoadUnmanagedDllFromPath(found);
+        }
     }
 }

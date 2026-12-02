@@ -1,0 +1,6 @@
+{
+  "id": "mcp",
+  "name": "MCP tools",
+  "assembly": "Avamux.Plugins.Mcp.dll",
+  "description": "Tools for models in AI Chat's avamux harness: files and a shell (as pi has them) and the tools other plugins add, with switches by category, pack and tool, avamux-wide, per provider and per chat."
+}

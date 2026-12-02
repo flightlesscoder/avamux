@@ -144,6 +144,22 @@ public class SpeechTests
     }
 
     [Fact]
+    public async Task A_voice_of_its_own_is_spoken_with_and_the_settings_stay_for_the_rest()
+    {
+        var (box, app) = Make();
+        using var _ = box;
+        await using var __ = app;
+        Assert.Null(await app.Speech.StartAsync());
+        var guide = app.Speech.Stream("guide", new SpeechVoice("bf_emma", 1.2, 0.5));
+        guide.Update("Hers.");
+        guide.Finish();
+        await WaitFor(() => Said().Count == 1);
+        Assert.Null(await app.Speech.SpeakAsync("Mine.", voice: new SpeechVoice(Speed: 0.9)));
+        await WaitFor(() => Said().Count == 2);
+        Assert.Equal(["say bf_emma 1.2 Hers.", "say af_nova 0.9 Mine."], Said());
+    }
+
+    [Fact]
     public async Task A_reply_is_spoken_as_it_streams_in()
     {
         var (box, app) = Make();
@@ -160,6 +176,40 @@ public class SpeechTests
         spoken.Finish();
         await WaitFor(() => Said().Count == 2);
         Assert.Equal("say af_nova 1.05 And the second.", Said()[1]);
+    }
+
+    [Fact]
+    public async Task A_reply_after_the_model_was_unloaded_starts_it_again()
+    {
+        var (box, app) = Make();
+        using var _ = box;
+        await using var __ = app;
+        Assert.Null(await app.Speech.StartAsync());
+        await app.Speech.ShutdownAsync(); // as when idle
+        Assert.Equal(SpeechState.Off, app.Speech.State);
+        var spoken = app.Speech.Stream("reply");
+        spoken.Update("Still here. And talking.");
+        spoken.Finish();
+        await WaitFor(() => Said().Count == 2);
+        Assert.Equal("say af_nova 1.05 Still here.", Said()[0]);
+    }
+
+    [Fact]
+    public async Task Kept_loaded_it_is_not_unloaded_when_idle_and_is_once_let_go()
+    {
+        var (box, app) = Make();
+        using var _ = box;
+        await using var __ = app;
+        app.Config.Set("ai.tts.idleMinutes", JsonValue.Create(0.01)); // 0.6 s
+        var hold = app.Speech.KeepLoaded();
+        Assert.Null(await app.Speech.StartAsync());
+        await app.Speech.SpeakAsync("One sentence.");
+        await WaitFor(() => Said().Count == 1 && app.Speech.State == SpeechState.Ready);
+        await Task.Delay(1500);
+        Assert.Equal(SpeechState.Ready, app.Speech.State);
+        Assert.True(app.Speech.HeldLoaded);
+        hold.Dispose();
+        await WaitFor(() => app.Speech.State == SpeechState.Off, 5000);
     }
 
     [Fact]

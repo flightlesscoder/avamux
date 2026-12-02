@@ -232,6 +232,35 @@ public static class Ui
     /// <summary>Shows a toast in the main window, whichever window asked.</summary>
     public static void Toast(Control? from, string title, string message = "") => Main?.Toast(title, message);
 
+    /// <summary>A toast with a button that does something about it.</summary>
+    public static void Toast(Control? from, string title, string message, string label, Action run) => Main?.Toast(title, message, (label, run));
+
+    /// <summary>
+    /// A start that was refused because what it swaps out is answering a request: says so, with a button that forces
+    /// the swap (cutting that request off). Anything else as a plain toast.
+    /// </summary>
+    public static void StartFailed(Control? from, string title, Exception ex, Action? started = null)
+    {
+        if (ex.GetBaseException() is Avamux.Core.Workloads.WorkloadBusyException busy)
+            Toast(from, title, busy.Message, "Force the swap", () => _ = ForceSwapAsync(from, busy.ProfileId, started));
+        else Toast(from, title, ex.GetBaseException().Message);
+    }
+
+    /// <summary>Starts a profile even though what it swaps out is answering a request, and says how it went.</summary>
+    public static async Task<bool> ForceSwapAsync(Control? from, string profileId, Action? started = null)
+    {
+        var name = App.Services.Workloads.Profile(profileId)?.Name ?? profileId;
+        Toast(from, "Swapping in " + name, "The request it was answering is cut off. This can take a few minutes.");
+        try
+        {
+            var result = await Task.Run(() => App.Services.Workloads.ForceSwapAsync(profileId));
+            Toast(from, name, result);
+            started?.Invoke();
+            return true;
+        }
+        catch (Exception ex) { Toast(from, "Could not start " + name, ex.GetBaseException().Message); return false; }
+    }
+
     /// <summary>Runs a UI action, turning any failure into a toast instead of a crash report.</summary>
     public static void Try(Control? from, Action action, string what = "That did not work")
     {

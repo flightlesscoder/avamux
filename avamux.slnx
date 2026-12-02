@@ -4,6 +4,11 @@
     <Project Path="src/Avamux.Core/Avamux.Core.csproj" />
     <Project Path="src/Avamux.Plugin.Abstractions/Avamux.Plugin.Abstractions.csproj" />
     <Project Path="src/Avamux.Plugins.AiActions/Avamux.Plugins.AiActions.csproj" />
+    <Project Path="src/Avamux.Plugins.Startup/Avamux.Plugins.Startup.csproj" />
+    <Project Path="src/Avamux.Plugins.Dock/Avamux.Plugins.Dock.csproj" />
+    <Project Path="src/Avamux.Plugins.Ports/Avamux.Plugins.Ports.csproj" />
+    <Project Path="src/Avamux.Plugins.Data/Avamux.Plugins.Data.csproj" />
+    <Project Path="src/Avamux.Plugins.Mcp/Avamux.Plugins.Mcp.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/menu-plugin/SampleMenuPlugin.csproj" />

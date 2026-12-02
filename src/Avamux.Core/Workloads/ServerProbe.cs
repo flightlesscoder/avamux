@@ -87,6 +87,8 @@ public static class ServerProbe
         baseUrl = baseUrl.TrimEnd('/');
         if (baseUrl.EndsWith("/v1", StringComparison.Ordinal)) baseUrl = baseUrl[..^3];
         var health = await GetJsonAsync(baseUrl + "/health", ct);
+        // A server without /health (sd-server answers 404) is asked for its models instead.
+        if (health?["_status"] is JsonValue missing && missing.ToString() is "404" or "405") health = null;
         if (health is null)
         {
             // Not every server has /health (Ollama, LM Studio, vLLM do /v1/models).

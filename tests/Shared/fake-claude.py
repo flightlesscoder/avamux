@@ -54,6 +54,10 @@ def result(ok=True, subtype="success", text=""):
 def turn(text):
     interrupted.clear()
     send({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": os.getcwd()})
+    if "usage" in text:
+        send({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "rateLimitType": "five_hour", "resetsAt": 1794005400,
+              "unifiedWindows": {"five_hour": {"utilization": 0.5, "resetsAt": 1794005400, "status": "allowed"},
+                                 "seven_day": {"utilization": 0.42, "resetsAt": 1794384000, "status": "allowed"}}}})
     if "ask" in text:
         r = ask({"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": [{"question": "Which colour?", "header": "Colour", "multiSelect": False, "options": [{"label": "Red", "description": "warm"}, {"label": "Blue", "description": "cool"}]}]}})
         answer = (r or {}).get("response", {}).get("updatedInput", {}).get("answers", {}).get("Which colour?", "none")

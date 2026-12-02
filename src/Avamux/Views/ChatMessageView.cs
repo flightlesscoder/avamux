@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
@@ -61,7 +62,7 @@ public sealed partial class ChatMessageView : UserControl
     }
 
     private static string Signature(AiChatMessage m) =>
-        $"{m.Text.Length}|{m.Text.GetHashCode()}|{m.Thinking?.Length}|{m.Tools.Count}|{m.Tools.Count(t => t.Done)}|{m.IsWriting}|{m.IsThinking}|{m.Error}|{m.Edited}|{m.Notes.Count}|{m.Stopped}";
+        $"{m.Text.Length}|{m.Text.GetHashCode()}|{m.Thinking?.Length}|{m.Tools.Count}|{m.Tools.Count(t => t.Done)}|{m.IsWriting}|{m.IsThinking}|{m.Error}|{m.Edited}|{m.Notes.Count}|{m.Stopped}|{m.Progress}|{m.ProgressFraction:0.00}";
 
     private void Build(bool force = false)
     {
@@ -153,7 +154,9 @@ public sealed partial class ChatMessageView : UserControl
     {
         var column = new StackPanel { Spacing = 6, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Stretch };
         var waiting = m.IsWriting && m.Text.Length == 0;
-        if (!string.IsNullOrEmpty(m.Thinking) || m.IsThinking || waiting && m.Tools.Count == 0)
+        // Work that says how it is going (a media job, a server starting, a long prompt being read) shows that instead.
+        var working = m.IsWriting && m.Progress is { Length: > 0 };
+        if (!string.IsNullOrEmpty(m.Thinking) || m.IsThinking || waiting && m.Tools.Count == 0 && !working)
             column.Children.Add(Thinking(m, live: m.IsWriting && m.Text.Length == 0 && (m.IsThinking || m.Tools.Count == 0)));
         foreach (var tool in m.Tools) column.Children.Add(Tool(m, tool));
         if (m.Text.Length > 0)
@@ -172,13 +175,31 @@ public sealed partial class ChatMessageView : UserControl
                 column.Children.Add(wrap);
             }
         }
+        if (working) column.Children.Add(ProgressCard(m));
+        if (m.Attachments.Count > 0) column.Children.Add(ReplyFiles(m));
         foreach (var note in m.Notes) column.Children.Add(new TextBlock { Text = note, Foreground = Ui.Dim, FontSize = 11.5, FontStyle = FontStyle.Italic, TextWrapping = TextWrapping.Wrap });
         if (m.Error is { } error)
+        {
+            var box = new StackPanel { Spacing = 6, Children = { new SelectableTextBlock { Text = error, Foreground = Ui.Tk("error"), TextWrapping = TextWrapping.Wrap, FontSize = 12.5 } } };
+            // A swap refused because what it would stop is answering someone: force it, then send the message again.
+            if (!m.IsWriting && App.Services.Workloads.RefusedSwap(error) is { } profile)
+            {
+                var force = new Button { Content = "Force the swap and try again", FontSize = 12, Padding = new Thickness(10, 3), HorizontalAlignment = HorizontalAlignment.Left };
+                ToolTip.SetTip(force, "Stops what is in the way now, cutting off the request it is answering, starts this one's server, and sends the message again");
+                force.Click += async (_, _) =>
+                {
+                    force.IsEnabled = false;
+                    if (await Ui.ForceSwapAsync(this, profile)) await _page.RunAsync(() => Chats.RetryAsync(_row.ChatId, m.Id));
+                    else force.IsEnabled = true;
+                };
+                box.Children.Add(force);
+            }
             column.Children.Add(new Border
             {
                 Background = new SolidColorBrush(Ui.Color("error"), 0.14), CornerRadius = Ui.R(6), Padding = new Thickness(10, 6),
-                Child = new SelectableTextBlock { Text = error, Foreground = Ui.Tk("error"), TextWrapping = TextWrapping.Wrap, FontSize = 12.5 },
+                Child = box,
             });
+        }
         if (m.Stopped) column.Children.Add(new TextBlock { Text = "Stopped.", Foreground = Ui.Dim, FontSize = 11.5 });
         if (!m.IsWriting)
         {
@@ -196,6 +217,9 @@ public sealed partial class ChatMessageView : UserControl
                 ActionButton(speaking ? Icons.Stop : Icons.VolumeHigh, speaking ? "Stop speaking" : "Speak (Kokoro)", () => _ = SpeechUi.ToggleAsync(this, m.Text, m.Id)),
                 retry,
                 ActionButton(Icons.BookOpenVariant, "Insert into a wiki page…", () => _ = InsertIntoWikiAsync(m.Text)));
+            // A reply that is only files (a picture, a recording) has no text to copy, edit, speak or put in the wiki.
+            if (m.Text.Length == 0)
+                foreach (var b in actions.Children.Where(c => c != retry && c is not StackPanel)) b.IsVisible = false;
             if (!Chats.CanEditReplies(_row.ChatId))
             {
                 // pi and Claude Code keep their own copy of the conversation: an edited reply would never reach them.
@@ -208,10 +232,26 @@ public sealed partial class ChatMessageView : UserControl
             if (ReplyVersions(m) is var (versions, current)) actions.Children.Insert(actions.Children.IndexOf(retry) + 1, Switcher(versions, current));
             var footer = Ui.Row(6, actions);
             if (m.Edited) footer.Children.Add(new TextBlock { Text = "edited", Foreground = Ui.Tk("faint"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
-            if (m.Model is { Length: > 0 } model) footer.Children.Add(new TextBlock { Text = model, Foreground = Ui.Tk("faint"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+            if (m.Model is { Length: > 0 } model) footer.Children.Add(new TextBlock { Text = App.Services.Ai.ModelLabel(m.ProviderId, model), Foreground = Ui.Tk("faint"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
             column.Children.Add(footer);
         }
         return column;
+    }
+
+    /// <summary>What the reply is doing now, with a bar: how far, when that is known, else that it is under way.</summary>
+    private static Control ProgressCard(AiChatMessage m)
+    {
+        var bar = new ProgressBar
+        {
+            Minimum = 0, Maximum = 1, Height = 4, MinHeight = 4, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left,
+            IsIndeterminate = m.ProgressFraction is null, Value = m.ProgressFraction ?? 0,
+        };
+        var text = new TextBlock { Text = m.Progress, Foreground = Ui.Dim, FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+        var percent = m.ProgressFraction is { } f ? new TextBlock { Text = $"{f * 100:0}%", Foreground = Ui.Tk("faint"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center } : null;
+        var row = Ui.Row(8, bar);
+        bar.Width = 320;
+        if (percent is not null) row.Children.Add(percent);
+        return new StackPanel { Spacing = 5, Children = { Ui.Row(6, new PathIcon { Data = Icons.Refresh, Width = 12, Height = 12, Foreground = Ui.Tk("accent") }, text), row } };
     }
 
     private Control Thinking(AiChatMessage m, bool live)
@@ -225,10 +265,13 @@ public sealed partial class ChatMessageView : UserControl
         else if (live)
         {
             var step = 0;
-            label.Text = "Thinking";
+            // With the time it has taken so far, so a long wait is seen to be one.
+            string Label() => "Thinking" + new string('.', step % 4) + ((DateTime.Now - m.Time).TotalSeconds is >= 5 and var secs
+                ? $"  {Avamux.Core.Media.MediaService.Elapsed(TimeSpan.FromSeconds(secs))}" : "");
+            label.Text = Label();
             _dots?.Stop();
             _dots = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
-            _dots.Tick += (_, _) => label.Text = "Thinking" + new string('.', ++step % 4);
+            _dots.Tick += (_, _) => { step++; label.Text = Label(); };
             _dots.Start();
         }
         else
@@ -378,6 +421,26 @@ public sealed partial class ChatMessageView : UserControl
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
     /// <summary>A picture, shown small: click to see it whole; right-click (or the download button) to save, copy or show it.</summary>
+    /// <summary>What a reply made: pictures shown, audio and video playable, other files to open or find.</summary>
+    private static Control ReplyFiles(AiChatMessage m)
+    {
+        var column = new StackPanel { Spacing = 8 };
+        var pictures = new WrapPanel();
+        foreach (var a in m.Attachments)
+        {
+            if (!File.Exists(a.Path)) { column.Children.Add(new TextBlock { Text = $"{a.Name} (no longer there)", Foreground = Ui.Dim, FontSize = 11.5 }); continue; }
+            if (a.IsImage) pictures.Children.Add(Ui.Apply(Picture(a.Path, a.Name, 420, 420), p => p.Margin = new Thickness(0, 0, 8, 8)));
+            else if (a.MimeType.StartsWith("audio/", StringComparison.Ordinal)) column.Children.Add(MediaPlayers.AudioRow(a.Path, a.Name));
+            else if (a.MimeType.StartsWith("video/", StringComparison.Ordinal)) column.Children.Add(MediaPlayers.VideoTile(a.Path, a.Name));
+            else column.Children.Add(Ui.Row(4,
+                new TextBlock { Text = "📄 " + a.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                Ui.IconButton(Icons.OpenInNew, "Open it", () => Avamux.Core.Shell.Open(a.Path)),
+                Ui.IconButton(Icons.FolderOpen, "Show it in the file manager", () => Avamux.Core.Shell.ShowInFolder(a.Path))));
+        }
+        if (pictures.Children.Count > 0) column.Children.Insert(0, pictures);
+        return column;
+    }
+
     public static Control Picture(string source, string alt, double maxWidth, double maxHeight)
     {
         var image = new Image { Stretch = Stretch.Uniform, MaxWidth = maxWidth, MaxHeight = maxHeight };
@@ -401,15 +464,31 @@ public sealed partial class ChatMessageView : UserControl
             catch (Exception ex) { holder.Child = new TextBlock { Text = $"{alt} (could not be shown: {ex.Message})", Foreground = Ui.Dim, Margin = new Thickness(8), TextWrapping = TextWrapping.Wrap, MaxWidth = maxWidth }; }
         }
         var save = Ui.IconButton(Icons.Download, "Save a copy…", () => _ = SaveAsync(holder, source, bytes, alt));
-        save.HorizontalAlignment = HorizontalAlignment.Right;
-        save.VerticalAlignment = VerticalAlignment.Top;
-        save.Margin = new Thickness(4);
         save.Background = new SolidColorBrush(Ui.Color("panel"), 0.85);
-        holder.Child = new Panel { Children = { image, save } };
+        var corner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4) };
+        if (!remote && maxWidth >= 200)
+        {
+            var edit = Ui.IconButton(Icons.Pencil, "Edit it: mask, instruct, repaint, remove, make larger", () => EditPicture(holder, source));
+            edit.Background = new SolidColorBrush(Ui.Color("panel"), 0.85);
+            corner.Children.Add(edit);
+        }
+        corner.Children.Add(save);
+        holder.Child = new Panel { Children = { image, corner } };
+        // In a private chat, hidden (blurred) until the chat's pictures are shown; a click on one shows them.
+        ChatPage? page = null;
+        void Hide() => image.Effect = page?.PicturesHidden == true ? new BlurEffect { Radius = Math.Max(16, maxWidth / 8) } : null;
+        holder.AttachedToVisualTree += (_, _) => { page = holder.FindAncestorOfType<ChatPage>(); if (page is not null) page.PicturesHiddenChanged += Hide; Hide(); };
+        holder.DetachedFromVisualTree += (_, _) => { if (page is not null) page.PicturesHiddenChanged -= Hide; page = null; };
         ToolTip.SetTip(holder, alt.Length > 0 ? $"{alt}\n{source}" : source);
-        holder.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Left && image.Source is Bitmap b) ImageWindow.Show(b, alt.Length > 0 ? alt : Path.GetFileName(source), holder); };
+        holder.PointerReleased += (_, e) =>
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+            if (holder.FindAncestorOfType<ChatPage>() is { PicturesHidden: true } p) { p.ShowPictures(true); return; }
+            if (image.Source is Bitmap b) ImageWindow.Show(b, alt.Length > 0 ? alt : Path.GetFileName(source), holder);
+        };
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("View", () => { if (image.Source is Bitmap b) ImageWindow.Show(b, alt, holder); }));
+        if (!remote) menu.Items.Add(Ui.Item("Edit…", () => EditPicture(holder, source), icon: Icons.Pencil));
         menu.Items.Add(Ui.Item("Save a Copy…", () => _ = SaveAsync(holder, source, bytes, alt), icon: Icons.Download));
         if (!remote)
         {
@@ -427,6 +506,10 @@ public sealed partial class ChatMessageView : UserControl
         _ = LoadAsync();
         return holder;
     }
+
+    /// <summary>A picture into the editor, sending back to the chat it is in.</summary>
+    private static void EditPicture(Control from, string source) =>
+        ImageEditor.Open(source, from.FindAncestorOfType<ChatPage>()?.ChatId, TopLevel.GetTopLevel(from) as Window);
 
     private static async Task SaveAsync(Control from, string source, byte[]? bytes, string alt)
     {

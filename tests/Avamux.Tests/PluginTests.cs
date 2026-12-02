@@ -1,3 +1,4 @@
+using Avamux.Core.Commands;
 using Avamux.Core;
 using Avamux.Core.Plugins;
 using Avamux.Plugins;
@@ -89,6 +90,70 @@ public class PluginTests
         Assert.Single(again.Plugins.MenuItems(Editor()));
     }
 
+    private sealed class PagePlugin : IAvamuxPlugin
+    {
+        public string Id => "pager";
+        public string Name => "Pager";
+        public string Description => "A page and a command.";
+        public void Activate(IPluginContext context)
+        {
+            context.AddPage(new PluginPage { Id = "pager", Name = "Pager", Icon = "apps", CreateView = () => new object() });
+            context.AddCommand(new PluginCommand
+            {
+                Name = "pager echo", Help = "Says it back.",
+                Params = [PluginCommandParam.Arg("text", "What to say.", true), PluginCommandParam.Switch("loud", "Shout.")],
+                Run = a => Task.FromResult<System.Text.Json.Nodes.JsonNode?>(a.Flag("loud") ? a.Require("text").ToUpperInvariant() : a.Require("text")),
+            });
+        }
+        public void Deactivate() { }
+    }
+
+    private sealed class GreedyPlugin : IAvamuxPlugin
+    {
+        public string Id => "greedy";
+        public string Name => "Greedy";
+        public string Description => "Wants a command of avamux's own.";
+        public void Activate(IPluginContext context) =>
+            context.AddCommand(new PluginCommand { Name = "terminal steal", Help = "", Run = _ => Task.FromResult<System.Text.Json.Nodes.JsonNode?>(null) });
+        public void Deactivate() { }
+    }
+
+    [Fact]
+    public async Task A_plugin_adds_a_page_and_commands_and_takes_them_back_when_switched_off()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new PagePlugin());
+        app.Plugins.AddBuiltIn(() => new GreedyPlugin());
+        app.Plugins.Start();
+
+        Assert.Equal("pager", Assert.Single(app.Plugins.Pages()).Page.Id);
+        Assert.NotNull(app.Plugins.FindPage("plugin:pager"));
+        Assert.NotNull(app.Plugins.FindPage("PAGER"));
+        Assert.Contains("a page: Pager", app.Plugins.Get("pager").Adds);
+        Assert.Contains("commands: avamux pager", app.Plugins.Get("pager").Adds);
+        var said = await app.Commands.ExecuteAsync("pager echo", new System.Text.Json.Nodes.JsonObject { ["text"] = "hi", ["loud"] = true });
+        Assert.Equal("HI", said["result"]!.GetValue<string>());
+        // The command line learns plugin commands from the app's description of them, and parses them.
+        var cli = CommandRegistry.Build(null);
+        Assert.NotNull(CliParser.Parse(cli, ["pager", "echo", "hi"]).Error);
+        cli.AddDescribed((System.Text.Json.Nodes.JsonArray)(await app.Commands.ExecuteAsync("app commands", new()))["result"]!);
+        var parsed = CliParser.Parse(cli, ["pager", "echo", "hi", "--loud"]);
+        Assert.Null(parsed.Error);
+        Assert.Equal("hi", parsed.Args["text"]!.GetValue<string>());
+
+        // avamux's own groups are not for plugins.
+        Assert.Contains("own command groups", app.Plugins.Get("greedy").Error);
+        Assert.Null(app.Commands.Find("terminal steal"));
+
+        app.Plugins.SetEnabled("pager", false);
+        Assert.Empty(app.Plugins.Pages());
+        Assert.Null(app.Commands.Find("pager echo"));
+        Assert.Equal("Unknown command 'pager echo'.", (await app.Commands.ExecuteAsync("pager echo", new()))["error"]!.GetValue<string>());
+        app.Plugins.SetEnabled("pager", true);
+        Assert.NotNull(app.Commands.Find("pager echo"));
+    }
+
     [Fact]
     public async Task A_plugin_that_fails_is_listed_with_its_problem_and_does_not_stop_the_others()
     {
@@ -101,6 +166,26 @@ public class PluginTests
         Assert.Equal("cannot start", app.Plugins.Get("failing").Error);
         // Broken throws while making its items: left out, the rest of the menu still comes.
         Assert.Equal("Test", Assert.Single(app.Plugins.MenuItems(Editor())).Header);
+    }
+
+    [Fact]
+    public async Task A_plugin_that_ships_with_avamux_is_listed_until_installed_by_its_id()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AvailableDir = Path.Combine(box.Root, "plugins-available");
+        var folder = Path.Combine(app.Plugins.AvailableDir, "sample");
+        Directory.CreateDirectory(folder);
+        File.Copy(SampleDll(), Path.Combine(folder, "SampleMenuPlugin.dll"));
+        File.WriteAllText(Path.Combine(folder, "plugin.json"), """{"id":"sample-menu","name":"Sample menu","assembly":"SampleMenuPlugin.dll","description":"Menus."}""");
+        app.Plugins.Start();
+        var available = Assert.Single(app.Plugins.Available());
+        Assert.Equal("Sample menu", available.Name);
+        var installed = Assert.Single(app.Plugins.Install("sample-menu"));
+        Assert.Equal("sample-menu", installed.Id);
+        Assert.True(File.Exists(Path.Combine(app.Paths.PluginsDir, "sample-menu", "SampleMenuPlugin.dll")));
+        Assert.Empty(app.Plugins.Available());                       // installed: no longer offered
+        Assert.Throws<FileNotFoundException>(() => app.Plugins.Install("nothing-like-it"));
     }
 
     private static string SampleDll()
@@ -155,6 +240,58 @@ public class PluginTests
         Assert.Null(app.Plugins.Find("sample-menu"));
         Assert.Empty(app.Plugins.MenuItems(menu));
         Assert.DoesNotContain("sample-clock", app.Watches.Kinds);
+    }
+
+    [Fact]
+    public async Task A_plugin_that_starts_off_is_listed_from_its_manifest_and_loaded_only_once_switched_on()
+    {
+        using var box = new Sandbox();
+        var folder = Path.Combine(box.Paths.PluginsDir, "quiet");
+        Directory.CreateDirectory(folder);
+        File.Copy(SampleDll(), Path.Combine(folder, "SampleMenuPlugin.dll"));
+        File.WriteAllText(Path.Combine(folder, "plugin.json"), """{"id":"sample-menu","name":"Quiet one","assembly":"SampleMenuPlugin.dll","description":"Off until asked.","enabledByDefault":false}""");
+        var menu = new MenuContext { Menu = Menus.WikiEditor, WikiPath = "a.md", SelectedText = "x", Editor = new FakeEditor("x") };
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.Start();
+            var e = app.Plugins.Get("sample-menu");
+            Assert.False(e.Enabled);
+            Assert.False(e.Loaded);                       // listed from plugin.json: its DLL was not loaded
+            Assert.Equal("Quiet one", e.Name);
+            Assert.Empty(app.Plugins.MenuItems(menu));
+            Assert.DoesNotContain("sample-clock", app.Watches.Kinds);
+            app.Plugins.SetEnabled("sample-menu", true);
+            Assert.True(e.Loaded);
+            Assert.Null(e.Error);
+            Assert.Single(app.Plugins.MenuItems(menu));
+        }
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.Start();                          // switched on stays on
+            Assert.True(app.Plugins.Get("sample-menu").Enabled);
+            Assert.Single(app.Plugins.MenuItems(menu));
+            app.Plugins.SetEnabled("sample-menu", false);
+            Assert.Empty(app.Plugins.MenuItems(menu));
+        }
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.Start();
+            Assert.False(app.Plugins.Get("sample-menu").Enabled);
+            Assert.False(app.Plugins.Get("sample-menu").Loaded);
+        }
+    }
+
+    [Fact]
+    public async Task A_manifest_whose_id_is_not_in_its_dll_is_a_problem_once_switched_on()
+    {
+        using var box = new Sandbox();
+        var folder = Path.Combine(box.Paths.PluginsDir, "wrong");
+        Directory.CreateDirectory(folder);
+        File.Copy(SampleDll(), Path.Combine(folder, "SampleMenuPlugin.dll"));
+        File.WriteAllText(Path.Combine(folder, "plugin.json"), """{"id":"other","name":"Other","assembly":"SampleMenuPlugin.dll"}""");
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.Start();
+        Assert.Contains("no plugin with the id 'other'", app.Plugins.Get("other").Error);
     }
 
     [Fact]

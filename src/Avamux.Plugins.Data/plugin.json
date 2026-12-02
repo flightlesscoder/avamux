@@ -1,0 +1,6 @@
+{
+  "id": "data",
+  "name": "Data",
+  "assembly": "Avamux.Plugins.Data.dll",
+  "description": "Database connections (SQLite, PostgreSQL, SQL Server, MySQL and MariaDB, MongoDB, Redis), a query editor beside the schema, C# snippets against a connection, and results to sort, copy and export."
+}

@@ -20,6 +20,16 @@ public interface IAiProvider
     IAiSession StartSession(AiSessionOptions options);
 }
 
+/// <summary>
+/// A provider whose capabilities depend on the model (or preset) a conversation uses: AI Chat asks it, rather than
+/// reading <see cref="IAiProvider.Capabilities"/>, whether a conversation is given its history and whether its replies
+/// can be edited.
+/// </summary>
+public interface IAiModelCapabilities
+{
+    AiCapabilities CapabilitiesFor(AiProviderConfig config, string? model);
+}
+
 public sealed class AiCapabilities
 {
     public bool Thinking { get; init; }
@@ -37,6 +47,11 @@ public sealed class AiCapabilities
     /// change avamux's copy, so replies are not editable (editing the user's message branches instead).
     /// </summary>
     public bool EditReplies { get; init; }
+    /// <summary>
+    /// Keeps no conversation of its own: each session is given the conversation so far as messages
+    /// (<see cref="AiSessionOptions.History"/>), so branching, retrying and edited replies need nothing from it.
+    /// </summary>
+    public bool History { get; init; }
     /// <summary>Effort or thinking levels, lowest first; empty when there is no such choice.</summary>
     public IReadOnlyList<string> EffortLevels { get; init; } = [];
 }
@@ -97,7 +112,23 @@ public sealed class AiSessionOptions
     public bool Ephemeral { get; init; }
     /// <summary>A folder avamux keeps for this conversation (attachments, the provider's own session files).</summary>
     public string? StateDirectory { get; init; }
+    /// <summary>The AI Chat conversation this session is for (null for one-off runs): tools keep per-chat settings by it.</summary>
+    public string? ChatId { get; init; }
+    /// <summary>For providers with <see cref="AiCapabilities.History"/>: the conversation so far on this branch, oldest first.</summary>
+    public IReadOnlyList<AiHistoryMessage> History { get; init; } = [];
 }
+
+/// <summary>One message of the conversation so far, as avamux keeps it.</summary>
+/// <param name="Role">user or assistant.</param>
+/// <param name="ProviderId">Assistant messages: the provider that wrote it (it may not be this one).</param>
+/// <param name="Incomplete">Assistant messages: it failed (or was stopped) before it said or did anything.</param>
+/// <param name="Id">avamux's id for the message.</param>
+/// <param name="CompactedBefore">A summary of everything before this message, when the conversation was compacted here (<see cref="AiCompacted"/>).</param>
+public sealed record AiHistoryMessage(string Role, string Text, IReadOnlyList<AiAttachment> Attachments, IReadOnlyList<AiHistoryTool> Tools,
+    string? Thinking = null, string? ProviderId = null, string? Model = null, bool Incomplete = false, string? Id = null, string? CompactedBefore = null);
+
+/// <summary>A tool call an assistant message made, with what it gave back.</summary>
+public sealed record AiHistoryTool(string Id, string Name, string? InputJson, string? Output, bool IsError);
 
 /// <summary>A conversation. Events arrive on a background thread.</summary>
 public interface IAiSession : IAsyncDisposable
@@ -116,8 +147,20 @@ public interface IAiSession : IAsyncDisposable
     Task AnswerAsync(string requestId, AiAnswer answer);
 }
 
+/// <summary>
+/// A session that can end its turn early, at the next point where that is safe (once the tools running now have
+/// finished), so a message the user sent meanwhile goes next: steering. Sessions without it finish their turn first.
+/// </summary>
+public interface IAiSteerableSession
+{
+    /// <summary>Ends the turn at the next safe point (it finishes with the stop reason "steered").</summary>
+    void YieldSoon();
+}
+
 public sealed class AiUserMessage
 {
+    /// <summary>avamux's id for the message (AI Chat sets it), for providers that note things about it (compaction).</summary>
+    public string? Id { get; init; }
     public string Text { get; init; } = "";
     public List<AiAttachment> Attachments { get; init; } = [];
 }
@@ -164,6 +207,21 @@ public sealed record AiQuestionRequest(string Id, IReadOnlyList<AiQuestion> Ques
 /// <summary>The request was answered elsewhere or withdrawn (the turn was stopped).</summary>
 public sealed record AiRequestClosed(string Id) : AiEvent;
 public sealed record AiStatus(string Text) : AiEvent;
+/// <summary>How a long job is going ("Making the picture, 14 s"), shown while it runs and not kept; null text clears it.</summary>
+public sealed record AiProgress(string? Text, double? Fraction = null) : AiEvent;
+/// <summary>Files the reply made (pictures, audio, video, transcripts), kept with it and shown in it.</summary>
+public sealed record AiFiles(IReadOnlyList<AiAttachment> Files) : AiEvent;
+/// <summary>
+/// The conversation was compacted: what came before <paramref name="KeptFromMessageId"/> (an <see cref="AiUserMessage.Id"/>)
+/// is now <paramref name="Summary"/>. avamux keeps it with that message, so a session started again goes on from it.
+/// </summary>
+public sealed record AiCompacted(string Summary, string? KeptFromMessageId, int MessagesSummarized) : AiEvent;
+/// <summary>How much of the account's usage limits is used (Claude Code's five-hour and weekly windows, say), as the provider last said.</summary>
+public sealed record AiRateLimits(IReadOnlyList<AiRateLimit> Windows) : AiEvent;
+/// <param name="Window">The provider's name for it: "five_hour", "seven_day" …</param>
+/// <param name="UsedPercent">0 to 100, when it says.</param>
+/// <param name="Status">"allowed", "allowed_warning", "rejected" …</param>
+public sealed record AiRateLimit(string Window, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status);
 public sealed record AiError(string Message) : AiEvent;
 /// <param name="ProviderMessageId">The provider's id for the reply, for branching later (when it has one).</param>
 public sealed record AiTurnFinished(bool Ok, string? StopReason, string? ProviderMessageId = null) : AiEvent;
@@ -221,6 +279,10 @@ public sealed class AiChatRequest
     public List<(string Role, string Text)> History { get; init; } = [];
     /// <summary>With <see cref="History"/>: the provider's id for that exchange, so the chat continues it.</summary>
     public string? Resume { get; init; }
+    /// <summary>A plugin that looks after the chat ("plugin:companion"): AI Chat leaves reading its replies aloud to it.</summary>
+    public string? Owner { get; init; }
+    /// <summary>A private chat (see <c>AiChat.Private</c>); null: as its preset says.</summary>
+    public bool? Private { get; init; }
 }
 
 /// <summary>avamux's AI providers, for plugins.</summary>
@@ -234,4 +296,11 @@ public interface IAiService
     Task<AiRunResult> RunAsync(AiRunRequest request, Action<AiEvent>? onEvent = null, CancellationToken ct = default);
     /// <summary>Opens AI Chat on a new conversation; returns its id. Call from the UI thread.</summary>
     Task<string> OpenChatAsync(AiChatRequest request);
+    /// <summary>Shows one conversation in a window of its own (the conversation, its requests and a message box, without the list of chats).</summary>
+    Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions? options = null);
+    /// <summary>
+    /// One conversation as an Avalonia control, to put in a plugin's own window (call from the UI thread). With
+    /// <paramref name="overlay"/> it has no header and no background of its own, to lie over something else.
+    /// </summary>
+    object CreateChatView(string chatId, bool overlay = false);
 }

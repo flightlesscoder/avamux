@@ -5,8 +5,9 @@ namespace Avamux.Plugins;
 /// <summary>
 /// A plugin: a .NET class library that adds things to avamux without (necessarily) a page of its own. What it adds,
 /// it registers in <see cref="Activate"/>: right-click menu items, watch kinds, AI chat providers, a settings panel.
-/// avamux takes every registration back itself when the plugin is switched off, so <see cref="Deactivate"/> only has
-/// to stop what the plugin started on its own (timers, processes).
+/// avamux takes every registration back itself when the plugin is switched off, and ends the programs it started
+/// with <see cref="IPluginContext.Processes"/>, so <see cref="Deactivate"/> only has to stop what the plugin started on
+/// its own (timers, other processes).
 ///
 /// Put the built DLL (with anything it needs that avamux does not have) in a folder of its own under avamux's plugins
 /// folder (<c>avamux app paths</c>), or install it from Settings → Plugins or <c>avamux plugin install</c>. Every
@@ -48,12 +49,33 @@ public interface IPluginContext
     void AddWatchProvider(IWatchProvider provider);
     /// <summary>Adds a kind of AI provider, which can then be configured under Settings → AI Chat.</summary>
     void AddAiProvider(IAiProvider provider);
+    /// <summary>
+    /// Sets up an AI provider for the plugin's own conversations (a kind avamux has, such as "claude-code", with the
+    /// plugin's own command line, model, tools and environment). Chats can use it by its id; it is not saved or listed
+    /// under Settings → AI Chat, and it goes when the plugin is switched off.
+    /// </summary>
+    void AddAiProviderSetup(AiProviderConfig config);
     /// <summary>Adds a source of AI workloads (servers, queue jobs) to the AI Workloads page.</summary>
     void AddWorkloadSource(IWorkloadSource source);
     /// <summary>Adds something workload profiles can take a lease from before they start (see <see cref="IWorkloadLeaseProvider"/>).</summary>
     void AddLeaseProvider(IWorkloadLeaseProvider provider);
+    /// <summary>Adds a page to the navigation (see <see cref="PluginPage"/>).</summary>
+    void AddPage(PluginPage page);
+    /// <summary>Adds a command to the command line, the dashboard and other plugins (see <see cref="PluginCommand"/>).</summary>
+    void AddCommand(PluginCommand command);
     /// <summary>Adds a panel of the plugin's own settings, shown under the plugin in Settings → Plugins. The factory runs on the UI thread and returns an Avalonia Control.</summary>
     void AddSettingsView(Func<object> createView);
+    /// <summary>
+    /// Adds tools for models (see <see cref="AiToolPack"/>). They are offered only while the MCP plugin is installed and
+    /// on, as its switches allow; without it they are kept and cost nothing.
+    /// </summary>
+    void AddToolPack(AiToolPack pack);
+    /// <summary>Becomes what hands tools to models (the MCP plugin does this). One plugin at a time.</summary>
+    void SetToolHost(IAiToolHost host);
+    /// <summary>Every tool pack switched-on plugins added, for a tool host.</summary>
+    IReadOnlyList<AiToolPack> ToolPacks { get; }
+    /// <summary>Raised when plugins add or take back tool packs.</summary>
+    event Action? ToolPacksChanged;
 
     // ---- avamux ----
 
@@ -89,19 +111,86 @@ public interface IPluginContext
     Task<bool> ConfirmAsync(string title, string message, string action = "OK");
     /// <summary>Shows an Avalonia control in a window of avamux's (themed, owned by the main window).</summary>
     IPluginWindow ShowWindow(string title, object content, double width = 760, double height = 560);
+    /// <summary>Shows an Avalonia control in a window of avamux's, placed and kept as <paramref name="options"/> say.</summary>
+    IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options);
+
+    /// <summary>
+    /// A web page as an Avalonia control, to put in a plugin's own page or window (call from the UI thread): the page
+    /// with back, forward, reload, home and "open in the browser" above it, as Custom pages show one. Links that open a
+    /// new window open in it too. Dispose the control (when it is <see cref="IDisposable"/>) once it is not shown again.
+    /// </summary>
+    object CreateWebView(string url, string? title = null);
 
     /// <summary>Reads text aloud with Kokoro, asking to switch it on first if it is off (call from the UI thread).</summary>
     Task SpeakAsync(string text);
 
     /// <summary>avamux's AI providers: run a prompt, or open a conversation in AI Chat.</summary>
     IAiService Ai { get; }
+
+    /// <summary>Starts programs that end with the plugin (switched off, reloaded, avamux quitting): see <see cref="IPluginProcesses"/>.</summary>
+    IPluginProcesses Processes { get; }
 }
 
 /// <summary>A window opened with <see cref="IPluginContext.ShowWindow"/>.</summary>
 public interface IPluginWindow
 {
     string Title { get; set; }
+    /// <summary>Until it has closed.</summary>
+    bool IsOpen { get; }
+    /// <summary>Brings it back (shown, not minimized) and above other windows; with <paramref name="activate"/>, gives it the keyboard too.</summary>
+    void Raise(bool activate = false);
     void Close();
     /// <summary>Raised once the window has closed.</summary>
     event Action? Closed;
+}
+
+/// <summary>
+/// The programs a plugin runs (<see cref="IPluginContext.Processes"/>), kept together so that they end with it: when
+/// it is switched off or reloaded, when avamux quits, and, where avamux can see to it (Linux with a systemd user
+/// session), when avamux is gone without quitting. That includes whatever those programs start in turn.
+/// </summary>
+public interface IPluginProcesses
+{
+    /// <summary>Whether everything the programs start is kept with them (a systemd user slice), not only their children.</summary>
+    bool Contained { get; }
+    /// <summary>Starts a program among the plugin's. Give its arguments as <c>ArgumentList</c>; the shell is not used.</summary>
+    System.Diagnostics.Process Start(System.Diagnostics.ProcessStartInfo start);
+    /// <summary>
+    /// A script that runs its arguments (<c>wrapper program args…</c>) among the plugin's programs, for a program
+    /// avamux starts on the plugin's behalf: an AI provider's command, a terminal.
+    /// </summary>
+    string Wrapper { get; }
+    /// <summary>What runs now, the programs started and whatever they started.</summary>
+    IReadOnlyList<PluginProcessInfo> List();
+    /// <summary>Asks them all to end (SIGTERM), waits up to <paramref name="grace"/> (1.5 s), then kills what is left. avamux does this itself when the plugin is switched off.</summary>
+    void StopAll(TimeSpan? grace = null);
+}
+
+/// <summary>A program among a plugin's: its id, parent, name, command line, memory in use and CPU time so far.</summary>
+public sealed record PluginProcessInfo(int Pid, int ParentPid, string Name, string CommandLine, long MemoryBytes, double CpuSeconds, DateTime Started);
+
+/// <summary>How a plugin's window opens and is kept.</summary>
+public sealed class PluginWindowOptions
+{
+    public double Width { get; init; } = 760;
+    public double Height { get; init; } = 560;
+    /// <summary>False: it opens without taking the keyboard from whatever has it (a game being played, say).</summary>
+    public bool Activate { get; init; } = true;
+    /// <summary>A window of its own, with its own taskbar entry, rather than one that stays over avamux's main window and minimizes with it.</summary>
+    public bool Standalone { get; init; }
+    /// <summary>Kept above other windows.</summary>
+    public bool Topmost { get; init; }
+    /// <summary>
+    /// A part of the screens to keep away from, in pixels (where a full-screen game is): the window opens on a screen
+    /// that does not overlap it, when there is one. A remembered place there is not used either.
+    /// </summary>
+    public PluginRect? AwayFrom { get; init; }
+    /// <summary>Keeps its size and place under this name, between runs too.</summary>
+    public string? RememberAs { get; init; }
+}
+
+/// <summary>A rectangle in screen pixels.</summary>
+public readonly record struct PluginRect(int X, int Y, int Width, int Height)
+{
+    public bool Overlaps(PluginRect o) => X < o.X + o.Width && o.X < X + Width && Y < o.Y + o.Height && o.Y < Y + Height;
 }

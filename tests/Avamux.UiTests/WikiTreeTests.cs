@@ -195,4 +195,39 @@ public class WikiTreeTests
             h.Settle(minMs: 200);
         }
     }
+
+    [AvaloniaFact]
+    public void Right_clicking_below_the_entries_offers_a_new_page_or_folder_at_the_top()
+    {
+        using var h = new WikiHarness(Pages);
+        Find(h, "Notes").IsExpanded = false; // everything closed, as when collapsed
+        h.Settle();
+        var tree = Tree(h);
+        var below = tree.TranslatePoint(new Point(tree.Bounds.Width / 2, tree.Bounds.Height - 20), h.Window)!.Value;
+        h.Window.MouseMove(below);
+        h.Window.MouseDown(below, MouseButton.Right);
+        h.Window.MouseUp(below, MouseButton.Right);
+        h.Settle();
+        var menu = typeof(Avamux.Views.WikiPage).GetField("_rootMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(h.Page) as ContextMenu;
+        Assert.True(menu?.IsOpen);
+        var headers = menu!.Items.OfType<MenuItem>().Select(m => m.Header as string).ToList();
+        Assert.Contains("New Page…", headers);
+        Assert.DoesNotContain("Rename or Move…", headers);
+        Assert.DoesNotContain("Delete…", headers);
+        menu.Items.OfType<MenuItem>().First(m => m.Header as string == "New Folder…").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        h.Settle();
+        var dialog = h.Window.OwnedWindows.Single();
+        Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Folder name");
+        dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "Top";
+        dialog.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "OK").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        h.Settle(minMs: 300);
+        Assert.True(Directory.Exists(h.Full("Top")));
+
+        // An entry's own menu still opens for the entry, not the root's.
+        RightClick(h, Find(h, "Notes"));
+        Assert.True(Find(h, "Notes").ContextMenu?.IsOpen);
+        Assert.False(menu.IsOpen);
+        Find(h, "Notes").ContextMenu!.Close();
+    }
 }

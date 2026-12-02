@@ -54,7 +54,7 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | Group | What it covers | More |
 |---|---|---|
 | `app` | The window: activate, nav, notify, status, paths, screenshot, timeline, boss, quit. | [The window](window.md) |
-| `terminal` | Tabs and panes: new, split, send, read, list, select, rename, move, resize, stats, close. | [Terminals](terminals.md#from-the-command-line) |
+| `terminal` | Tabs and panes: new (from a profile, too), profiles, split, send, read, list, select, rename, move, resize, stats, close. | [Terminals](terminals.md#from-the-command-line) |
 | `browser` | Browser panes, for you and for agents. | [Browser panes](browser-panes.md#for-agents) |
 | `wiki` | Pages: list, read, write, render, search, open, import, mkdir, move, delete, tags, today. | [Wiki](wiki.md#from-the-command-line) |
 | `repo` | Repositories: status, changes, diff, stage, commit, log, branches, switch, prs, and more. | [Repositories](repositories.md#from-the-command-line) |
@@ -66,9 +66,14 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | `search` | One search over everything. | [Search](search.md) |
 | `system`, `disk` | System readings; disk scans. | [System](system.md) |
 | `caffeine` | Keeping the computer awake. | [Caffeine](caffeine.md) |
-| `ai` | AI Chat's providers and chats, one-off prompts, Kokoro speech, and AI Workloads (`ai workloads …`). | [AI Chat](ai-chat.md#from-the-command-line), [AI Workloads](ai-workloads.md#from-the-command-line) |
+| `ai` | AI Chat's providers and chats, one-off prompts, questions about avamux (`ai ask`), Kokoro speech, and AI Workloads (`ai workloads …`). | [AI Chat](ai-chat.md#from-the-command-line), [AI Workloads](ai-workloads.md#from-the-command-line) |
 | `page` | Custom pages. | [Custom pages](custom-pages.md#from-the-command-line) |
 | `plugin` | Plugins. | [Plugins](plugins.md#installing-and-managing) |
+| `dock` | The dock or taskbar: show, apps, pin, unpin, move, edit, space, set, backups, backup, restore, launchers. (The Dock plugin.) | [Dock](dock.md) |
+| `mcp` | Tools for models: which are on, ask or off, avamux-wide, per provider or per chat; profiles; the tools' options. (The MCP tools plugin, installed with `avamux plugin install mcp`.) | [MCP tools](mcp.md) |
+| `data` | Databases: connections, tables, query. Only when allowed under Settings → Plugins → Data. (The Data plugin, installed with `avamux plugin install data`.) | [Data](data.md) |
+| `ports` | What is listening on which port: list, who, kill, owners. (The Ports plugin.) | [Ports](ports.md) |
+| `startup` | What runs at login: list, enable, disable, add, remove, start, stop, snapshots, diff and the daily check, and `startup avamux on`. (The Startup plugin.) | [Startup](startup.md) |
 | `theme` | Themes and theme files. | [Themes](themes.md) |
 | `settings` | Every setting, and which file it comes from. | [Configuration](configuration.md) |
 

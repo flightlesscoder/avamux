@@ -49,6 +49,9 @@ public sealed class MainWindow : AppWindow
     private readonly Dictionary<string, string> _customSignatures = new();
 
     private static NavService Custom => App.Services.Nav;
+    private static Avamux.Core.Plugins.PluginService Plugins => App.Services.Plugins;
+    /// <summary>The plugin page each open plugin page was built from: a plugin switched off and on again registers a new one.</summary>
+    private readonly Dictionary<string, Avamux.Plugins.PluginPage> _pluginPages = new();
 
     public MainWindow()
     {
@@ -92,6 +95,7 @@ public sealed class MainWindow : AppWindow
         Custom.Changed += () => Dispatcher.UIThread.Post(SyncCustomPages);
         Custom.MarksChanged += () => Dispatcher.UIThread.Post(BuildNav);
         Custom.ReloadRequested += page => Dispatcher.UIThread.Post(() => ReloadCustomPage(page.Key));
+        Plugins.Changed += () => Dispatcher.UIThread.Post(SyncPluginPages);
         // Looking at the window is looking at the page in it: whatever it wanted attention for has been seen.
         Activated += (_, _) => { TaskbarAlert.Clear(this); if (IsCustom(CurrentPage)) Custom.ClearAttention(CurrentPage); };
         Ui.ThemeChanged += () => (_pages.GetValueOrDefault(CurrentPage) as IPage)?.OnShown();
@@ -156,30 +160,39 @@ public sealed class MainWindow : AppWindow
     /// <summary>The pages in the navigation, in its order: key, name and icon (the command palette's "Go to").</summary>
     public IReadOnlyList<(string Key, string Label, Geometry Icon)> Destinations() =>
         NavItems.Where(i => IsShown(i.Key) && i.Key != "today").Select(i => (i.Key, i.Tip.Split(':')[0], (Geometry)i.Icon))
+            .Concat(Plugins.Pages().Select(p => (PluginKey(p.Page), p.Page.Name, PluginIcon(p.Page))))
             .Concat(Custom.Pages.Where(p => p.Enabled).Select(p => (p.Key, p.Name, (Geometry)CustomPages.IconFor(p)))).ToList();
 
     /// <summary>The AI pages are only in the navigation when switched on under Settings → AI Workloads.</summary>
     private static bool IsShown(string key)
     {
         if (IsCustom(key)) return Custom.Find(key) is { Enabled: true };
+        if (IsPlugin(key)) return Plugins.FindPage(key) is not null;
         var ai = App.Services.Config.Settings.Ai;
         return key switch { "chat" => ai.Chat, "workloads" => ai.Workloads, _ => true };
     }
 
     private static bool IsCustom(string key) => key.StartsWith(CustomPage.KeyPrefix, StringComparison.Ordinal);
+    private static bool IsPlugin(string key) => key.StartsWith(Avamux.Core.Plugins.PluginService.PageKeyPrefix, StringComparison.Ordinal);
+    private static string PluginKey(Avamux.Plugins.PluginPage page) => Avamux.Core.Plugins.PluginService.PageKeyPrefix + page.Id;
+    private static Geometry PluginIcon(Avamux.Plugins.PluginPage page) => Icons.Resolve(page.Icon) ?? Icons.Puzzle;
 
     /// <summary>The key of a page given as a built-in name, a custom page's key, or a custom page's name. Null when there is none.</summary>
     private static string? ResolvePage(string page) =>
-        page == "today" || CommandRegistry.Pages.Contains(page) ? page : Custom.Find(page) is { Enabled: true } custom ? custom.Key : null;
+        page == "today" || CommandRegistry.Pages.Contains(page) ? page
+        : Custom.Find(page) is { Enabled: true } custom ? custom.Key
+        : Plugins.FindPage(page) is { } plugin ? PluginKey(plugin) : null;
 
     private void BuildNav()
     {
         var settings = App.Services.Config.Settings;
         var mini = settings.Ui.NavStyle.Trim().Equals("mini", StringComparison.OrdinalIgnoreCase);
         var custom = Custom.Pages.Where(p => p.Enabled).ToList();
+        var pluginPages = Plugins.Pages().Select(p => p.Page).ToList();
         var caffeine = App.Services.Caffeine.Status;
         var signature = $"{mini}|{settings.Ai.Chat}|{settings.Ai.Workloads}|{caffeine.Mode}|{caffeine.Holding}|" +
-                        string.Join("|", custom.Select(p => $"{p.Id}\u001f{p.Name}\u001f{p.Icon}\u001f{p.Kind}\u001f{Custom.Attention(p.Id)}\u001f{Custom.Badge(p.Id)}"));
+                        string.Join("|", custom.Select(p => $"{p.Id}\u001f{p.Name}\u001f{p.Icon}\u001f{p.Kind}\u001f{Custom.Attention(p.Id)}\u001f{Custom.Badge(p.Id)}")) + "|plugins|" +
+                        string.Join("|", pluginPages.Select(p => $"{p.Id}\u001f{p.Name}\u001f{p.Icon}"));
         if (signature == _navSignature) return;
         _navSignature = signature;
         _buildingNav = true;
@@ -189,6 +202,7 @@ public sealed class MainWindow : AppWindow
             _nav.Width = mini ? 46 : 92;
             _nav.Classes.Set("mini", mini);
             var items = NavItems.Where(i => IsShown(i.Key)).Select(i => (Item: i, Page: (CustomPage?)null))
+                .Concat(pluginPages.Select(p => (Item: new NavItem(PluginKey(p), p.Name, p.Tip.Length > 0 ? $"{p.Name}\n{p.Tip}" : p.Name, PluginIcon(p)), Page: (CustomPage?)null)))
                 .Concat(custom.Select(p => (Item: new NavItem(p.Key, p.Name, $"{p.Name}\n{p.Target}", CustomPages.IconFor(p)), Page: (CustomPage?)p)));
             foreach (var (item, page) in items)
             {
@@ -263,10 +277,25 @@ public sealed class MainWindow : AppWindow
         if (reopen && IsShown(CurrentPage)) Show(CurrentPage);
     }
 
+    /// <summary>After plugins changed: pages of plugins switched off (or switched on again, with a new page) are closed and disposed.</summary>
+    private void SyncPluginPages()
+    {
+        var reopen = false;
+        foreach (var key in _pages.Keys.Where(IsPlugin).ToList())
+        {
+            if (Plugins.FindPage(key) is { } now && _pluginPages.GetValueOrDefault(key) == now) continue;
+            CloseCustomPage(key);
+            if (key == CurrentPage) reopen = true;
+        }
+        BuildNav();
+        if (reopen && IsShown(CurrentPage)) Show(CurrentPage);
+    }
+
     private void CloseCustomPage(string key)
     {
         if (!_pages.Remove(key, out var page)) return;
         _customSignatures.Remove(key);
+        _pluginPages.Remove(key);
         _pageHost.Children.Remove(page);
         try { (page as IDisposable)?.Dispose(); }
         catch (Exception ex) { Avamux.Core.Logging.Log.Error("page", $"Closing {key} failed", ex); }
@@ -293,6 +322,19 @@ public sealed class MainWindow : AppWindow
                 page = CustomPages.Message(CustomPages.IconFor(custom), $"{custom.Name} could not be opened", ex.GetBaseException().Message, "Try again", () => Custom.Reload(custom.Id));
             }
             _customSignatures[key] = custom.Signature;
+        }
+        else if (IsPlugin(key) && Plugins.FindPage(key) is { } plugin)
+        {
+            try
+            {
+                page = plugin.CreateView() as Control ?? throw new InvalidOperationException("The plugin's page is not an Avalonia control.");
+            }
+            catch (Exception ex)
+            {
+                Avamux.Core.Logging.Log.Error("page", $"Could not open the plugin page '{plugin.Name}'", ex);
+                page = CustomPages.Message(PluginIcon(plugin), $"{plugin.Name} could not be opened", ex.GetBaseException().Message);
+            }
+            _pluginPages[key] = plugin;
         }
         else page = key switch
         {
@@ -350,40 +392,57 @@ public sealed class MainWindow : AppWindow
         var page = GetOrCreate(key);
         Avamux.Core.Diagnostics.Timeline.Note("page shown", key);
         var leaving = CurrentPage != key && _pages.GetValueOrDefault(CurrentPage) is ICustomPage { } old && old is Control { IsVisible: true } ? old : null;
+        var leavingPlugin = CurrentPage != key && IsPlugin(CurrentPage) && _pages.GetValueOrDefault(CurrentPage) is Avamux.Plugins.IPageVisibility gone ? gone : null;
         foreach (var p in _pages.Values) p.IsVisible = ReferenceEquals(p, page);
         // Before the hidden pages' web views are taken off screen: browser panes kept alive move to the parking layer.
         Avamux.Browser.BrowserHost.Instance.Sync();
         CurrentPage = key;
         leaving?.OnHidden();
         (page as IPage)?.OnShown();
+        try { leavingPlugin?.OnHidden(); if (IsPlugin(key)) (page as Avamux.Plugins.IPageVisibility)?.OnShown(); }
+        catch (Exception ex) { Avamux.Core.Logging.Log.Warn("page", $"{key}: {ex.Message}"); }
         if (IsCustom(key)) Custom.ClearAttention(key);
     }
 
-    public void Toast(string title, string message)
+    public void Toast(string title, string message) => Toast(title, message, null);
+
+    /// <summary>A toast with a button (Force the swap …): it stays until clicked or closed, rather than going by itself.</summary>
+    public void Toast(string title, string message, (string Label, Action Run)? action)
     {
+        var body = new StackPanel
+        {
+            Children =
+            {
+                new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Ui.Tk("text"), TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Tk("textSoft"), IsVisible = message.Length > 0 },
+            },
+        };
         var toast = new Border
         {
             Background = Ui.Tk("panelHi"), BorderBrush = Ui.Tk("lineStrong"), BorderThickness = new Thickness(1),
             CornerRadius = Ui.R(8), Padding = new Thickness(14, 10), MaxWidth = 380,
-            Child = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Ui.Tk("text"), TextWrapping = TextWrapping.Wrap },
-                    new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Tk("textSoft"), IsVisible = message.Length > 0 },
-                },
-            },
+            Child = body,
         };
         void Remove()
         {
             _toasts.Children.Remove(toast);
             if (_toasts.Children.Count == 0) _toastPopup.IsOpen = false;
         }
-        toast.PointerPressed += (_, _) => Remove();
+        if (action is { } a)
+        {
+            var button = new Button { Content = a.Label, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            button.Classes.Add("accent");
+            button.Click += (_, e) => { e.Handled = true; Remove(); a.Run(); };
+            var close = new Button { Content = "Close", Margin = new Thickness(8, 8, 0, 0) };
+            close.Click += (_, e) => { e.Handled = true; Remove(); };
+            body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { button, close } });
+        }
+        else toast.PointerPressed += (_, _) => Remove();
         _toasts.Children.Add(toast);
         while (_toasts.Children.Count > 4) _toasts.Children.RemoveAt(0);
         _toastPopup.IsOpen = IsVisible;
-        DispatcherTimer.RunOnce(Remove, TimeSpan.FromSeconds(6));
+        // One with a button waits for it (a while), so there is time to decide.
+        DispatcherTimer.RunOnce(Remove, TimeSpan.FromSeconds(action is null ? 6 : 60));
     }
 
     private bool _serversAsked;

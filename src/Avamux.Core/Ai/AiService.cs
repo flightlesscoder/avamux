@@ -11,6 +11,10 @@ public interface IAiChatHost
     Task<string> OpenChatAsync(AiChatRequest request);
     /// <summary>Shows an existing conversation in AI Chat.</summary>
     Task ShowChatAsync(string chatId);
+    /// <summary>Shows one conversation in a window of its own.</summary>
+    Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions options);
+    /// <summary>One conversation as a control (UI thread).</summary>
+    object CreateChatView(string chatId, bool overlay);
 }
 
 /// <summary>
@@ -33,8 +37,13 @@ public sealed class AiService : IAiService, IAsyncDisposable
         _file = app.Paths.StateFile("ai-providers");
         Directory.CreateDirectory(Dir);
         PiExtensionPath = WritePiExtension();
-        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), new CommandProvider()];
+        Harness = new HarnessProvider(app);
+        _builtIn = [new ClaudeCodeProvider(), new PiProvider(PiExtensionPath), Harness, new CommandProvider(), new Media.MediaProvider(app), new HelpProvider(app)];
         _state = Load();
+        // Media chats' one setup: not listed among providers, never saved.
+        _provided.Add(("avamux", new AiProviderConfig { Id = Media.MediaProvider.ProviderId, Kind = Media.MediaProvider.KindId, Name = "Media" }));
+        // Help chats' one setup, the same way.
+        _provided.Add(("avamux", new AiProviderConfig { Id = HelpProvider.ProviderId, Kind = HelpProvider.KindId, Name = "Help" }));
         Chats = new ChatService(app, this);
         app.Plugins.Changed += () => KindsChanged?.Invoke();
     }
@@ -42,6 +51,13 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// <summary>The folder avamux keeps AI things in: chats, the pi extension, one-off runs.</summary>
     public string Dir => Path.Combine(_app.Paths.DataDir, "ai");
     public string PiExtensionPath { get; }
+
+    /// <summary>What hands tools to models: the MCP plugin while it is installed and on; null otherwise (no tools).</summary>
+    public IAiToolHost? ToolHost => TestToolHost ?? _app.Plugins.ToolHost();
+    internal IAiToolHost? TestToolHost { get; set; }
+
+    /// <summary>The avamux harness kind (avamux holds the conversation and talks to a model server itself).</summary>
+    public HarnessProvider Harness { get; }
 
     /// <summary>AI Chat's conversations.</summary>
     public ChatService Chats { get; }
@@ -69,6 +85,16 @@ public sealed class AiService : IAiService, IAsyncDisposable
 
     public IAiProvider? Kind(string kind) => Kinds.FirstOrDefault(k => k.Kind == kind);
 
+    /// <summary>What a provider can do with a given model (or preset): its kind's own capabilities, unless it says per model (<see cref="IAiModelCapabilities"/>).</summary>
+    public AiCapabilities? CapabilitiesOf(AiProviderConfig config, string? model)
+    {
+        var kind = Kind(config.Kind);
+        if (kind is IAiModelCapabilities perModel)
+            try { return perModel.CapabilitiesFor(config, model); }
+            catch (Exception ex) { Log.Warn("ai", $"{kind.DisplayName} could not say what it can do: {ex.Message}"); }
+        return kind?.Capabilities;
+    }
+
     /// <summary>Adds a kind directly (tests, and code that is not a plugin).</summary>
     public void AddKind(IAiProvider kind) { lock (_gate) _extra.Add(kind); KindsChanged?.Invoke(); }
 
@@ -77,18 +103,33 @@ public sealed class AiService : IAiService, IAsyncDisposable
     private sealed class ProviderFile
     {
         public List<AiProviderConfig> Providers { get; set; } = [];
+        /// <summary>The avamux harness was offered once (added to files written before it existed); removing it then sticks.</summary>
+        public bool HarnessOffered { get; set; }
     }
 
     private ProviderFile Load()
     {
-        if (File.Exists(_file)) return JsonUtil.LoadFile<ProviderFile>(_file);
+        if (File.Exists(_file))
+        {
+            var file = JsonUtil.LoadFile<ProviderFile>(_file);
+            if (!file.HarnessOffered)
+            {
+                file.HarnessOffered = true;
+                if (file.Providers.All(p => p.Kind != HarnessProvider.KindId && p.Id != "avamux"))
+                    file.Providers.Add(new AiProviderConfig { Id = "avamux", Kind = HarnessProvider.KindId, Name = "avamux" });
+                try { JsonUtil.SaveFile(_file, file); } catch (Exception ex) { Log.Warn("ai", "Could not save ai-providers.json: " + ex.Message); }
+            }
+            return file;
+        }
         // First run: one of each tested kind, with nothing restricted (Settings → AI Chat restricts them).
         return new ProviderFile
         {
+            HarnessOffered = true,
             Providers =
             [
                 new AiProviderConfig { Id = "claude-code", Kind = ClaudeCodeProvider.KindId, Name = "Claude Code" },
                 new AiProviderConfig { Id = "pi", Kind = PiProvider.KindId, Name = "pi" },
+                new AiProviderConfig { Id = "avamux", Kind = HarnessProvider.KindId, Name = "avamux" },
             ],
         };
     }
@@ -101,11 +142,69 @@ public sealed class AiService : IAiService, IAsyncDisposable
 
     public IReadOnlyList<AiProviderConfig> Configs { get { lock (_gate) return _state.Providers.Select(p => p.Clone()).ToList(); } }
 
+    /// <summary>
+    /// Whether a provider's model runs on the user's own machines: avamux's harness on a local workload, another
+    /// machine a plugin adds, or a server at a local or private address. Hosted APIs and agents (whose models may be
+    /// anywhere) do not.
+    /// </summary>
+    public bool RunsOnOwnMachines(string providerId)
+    {
+        if (Config(providerId) is not { } config || !HarnessProvider.Runs(config.Kind)) return false;
+        try
+        {
+            var target = Harness.Resolve(config, null);
+            if (target.Remote is not null) return true;
+            if (target.Profile is { Kind: Workloads.WorkloadProfile.Api }) return false;
+            return Uri.TryCreate(target.BaseUrl, UriKind.Absolute, out var uri) && OwnHost(uri.Host);
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    /// <summary>This machine, or one on the local or a private network.</summary>
+    public static bool OwnHost(string host)
+    {
+        host = host.Trim('[', ']').ToLowerInvariant();
+        if (host is "localhost" || host.EndsWith(".local", StringComparison.Ordinal) || host.EndsWith(".lan", StringComparison.Ordinal) || host.EndsWith(".home.arpa", StringComparison.Ordinal)) return true;
+        if (!System.Net.IPAddress.TryParse(host, out var ip)) return false;
+        if (System.Net.IPAddress.IsLoopback(ip)) return true;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6) return ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal || ip.IsIPv6SiteLocal;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168 || b[0] == 100 && b[1] is >= 64 and <= 127 || b[0] == 169 && b[1] == 254;
+    }
+
     public AiProviderConfig? Config(string idOrName)
     {
         lock (_gate)
-            return (_state.Providers.FirstOrDefault(p => p.Id == idOrName) ?? _state.Providers.FirstOrDefault(p => string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase)))?.Clone();
+            return (_state.Providers.FirstOrDefault(p => p.Id == idOrName) ?? _provided.FirstOrDefault(p => p.Config.Id == idOrName).Config
+                    ?? _state.Providers.FirstOrDefault(p => string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase)))?.Clone();
     }
+
+    private readonly List<(string Owner, AiProviderConfig Config)> _provided = [];
+
+    /// <summary>
+    /// A provider set up by a plugin for its own conversations (its own command line, prompt, tools): usable by its id
+    /// like any other, but not saved, not listed under Settings → AI Chat or offered for other chats, and gone when the
+    /// plugin is switched off.
+    /// </summary>
+    public void Provide(string owner, AiProviderConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(config.Id)) throw new ArgumentException("A provider a plugin sets up needs an id.");
+        if (Kind(config.Kind) is null) throw new ArgumentException($"Unknown provider kind '{config.Kind}'.");
+        lock (_gate)
+        {
+            if (_state.Providers.Any(p => p.Id == config.Id) || _provided.Any(p => p.Config.Id == config.Id && p.Owner != owner))
+                throw new InvalidOperationException($"There is already an AI provider '{config.Id}'.");
+            _provided.RemoveAll(p => p.Config.Id == config.Id);
+            _provided.Add((owner, config.Clone()));
+            _models.Remove(config.Id);
+        }
+    }
+
+    /// <summary>Takes back the providers a plugin set up.</summary>
+    public void Unprovide(string owner) { lock (_gate) _provided.RemoveAll(p => p.Owner == owner); }
+
+    /// <summary>Whether a provider id is one a plugin set up (and so not to be changed in Settings).</summary>
+    public bool IsProvided(string id) { lock (_gate) return _provided.Any(p => p.Config.Id == id); }
 
     public AiProviderConfig GetConfig(string idOrName) => Config(idOrName) ?? throw new KeyNotFoundException($"No AI provider '{idOrName}'. See `avamux ai providers`.");
 
@@ -114,6 +213,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(config.Name)) throw new ArgumentException("A provider needs a name.");
         if (Kind(config.Kind) is null) throw new ArgumentException($"Unknown provider kind '{config.Kind}'. Known: {string.Join(", ", Kinds.Select(k => k.Kind))}.");
+        if (IsProvided(config.Id)) throw new InvalidOperationException($"'{config.Id}' is set up by a plugin; it cannot be changed here.");
         lock (_gate)
         {
             if (string.IsNullOrWhiteSpace(config.Id))
@@ -149,6 +249,12 @@ public sealed class AiService : IAiService, IAsyncDisposable
     public async Task<IReadOnlyList<AiModel>> ModelsAsync(string idOrName)
     {
         if (Config(idOrName) is not { } config || Kind(config.Kind) is not { } kind) return [];
+        // The harness's models are what is running and set up now; it keeps its own short cache.
+        if (kind is HarnessProvider harness)
+        {
+            try { return await harness.ListModelsAsync(config); }
+            catch (Exception ex) { Log.Warn("ai", $"Could not list the models of {config.Name}: {ex.Message}"); return []; }
+        }
         Task<IReadOnlyList<AiModel>> task;
         lock (_gate)
             if (!_models.TryGetValue(config.Id, out task!))
@@ -160,6 +266,15 @@ public sealed class AiService : IAiService, IAsyncDisposable
             Log.Warn("ai", $"Could not list the models of {config.Name}: {ex.Message}");
             return [];
         }
+    }
+
+    /// <summary>A model as people should read it: the harness names its models by where they run (<c>profile:…</c>), so those get their profile's name.</summary>
+    public string ModelLabel(string? providerId, string model)
+    {
+        if (model.Length == 0 || providerId is null) return model;
+        if (providerId == Media.MediaProvider.ProviderId) return _app.Media.Preset(model)?.Name ?? model;
+        if (Config(providerId) is not { } c || !HarnessProvider.Runs(c.Kind)) return model;
+        return Harness.Label(model);
     }
 
     // ---- IAiService ----
@@ -187,9 +302,13 @@ public sealed class AiService : IAiService, IAsyncDisposable
     /// </summary>
     public HookList<Func<AiProviderConfig, string?, IReadOnlyDictionary<string, string>?>> SessionEnvironment { get; } = new();
 
+    /// <summary>Other machines whose chat models the avamux harness can talk to, added by plugins.</summary>
+    public HookList<IRemoteChatServer> RemoteChats { get; } = new();
+
     /// <summary>Starts a conversation with a configured provider.</summary>
     public IAiSession Start(string providerId, string? model, string? effort, string? folder, string? systemPrompt = null,
-        string? resume = null, bool fork = false, string? forkAt = null, bool noTools = false, bool ephemeral = false, string? stateDirectory = null)
+        string? resume = null, bool fork = false, string? forkAt = null, bool noTools = false, bool ephemeral = false, string? stateDirectory = null,
+        IReadOnlyList<AiHistoryMessage>? history = null, string? chatId = null)
     {
         var config = GetConfig(providerId);
         if (!config.Enabled) throw new InvalidOperationException($"{config.Name} is switched off (Settings → AI Chat).");
@@ -202,7 +321,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
         {
             Provider = config, Model = string.IsNullOrWhiteSpace(model) ? config.Model : model, Effort = string.IsNullOrWhiteSpace(effort) ? config.Effort : effort,
             WorkingDirectory = folder ?? DefaultFolder, SystemPrompt = systemPrompt, Resume = resume, ForkOnResume = fork, ForkAt = forkAt,
-            NoTools = noTools, Ephemeral = ephemeral, StateDirectory = stateDirectory,
+            NoTools = noTools, Ephemeral = ephemeral, StateDirectory = stateDirectory, History = history ?? [], ChatId = chatId,
         });
     }
 
@@ -308,6 +427,18 @@ public sealed class AiService : IAiService, IAsyncDisposable
         }
     }
 
+    public Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions? options = null)
+    {
+        Chats.Get(chatId);
+        return ChatHost?.ShowChatWindowAsync(chatId, title, options ?? new PluginWindowOptions()) ?? throw new InvalidOperationException("There is no window to show it in.");
+    }
+
+    public object CreateChatView(string chatId, bool overlay = false)
+    {
+        Chats.Get(chatId);
+        return ChatHost?.CreateChatView(chatId, overlay) ?? throw new InvalidOperationException("There is no window to show it in.");
+    }
+
     public Task<string> OpenChatAsync(AiChatRequest request) =>
         ChatHost?.OpenChatAsync(request) ?? Task.FromResult(Chats.Create(request).Id);
 
@@ -318,9 +449,28 @@ public sealed class AiService : IAiService, IAsyncDisposable
         : path.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..]) : path;
 
     /// <summary>A short description of a tool call: its name and the argument that says what it does.</summary>
+    /// <summary>A Claude Code provider option: "true" gives its chats avamux's tools, through <c>avamux mcp serve</c>.</summary>
+    public const string AvamuxToolsOption = "avamuxTools";
+
+    /// <summary>How agents start avamux (for <c>avamux mcp serve</c>): this program, unless it is a test host.</summary>
+    public static string AvamuxCommand { get; set; } =
+        Environment.ProcessPath is { } exe && !Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            && !Path.GetFileName(exe).StartsWith("testhost", StringComparison.OrdinalIgnoreCase) ? exe : "avamux";
+
+    /// <summary>Claude Code's --mcp-config for avamux's tools, for the chat it runs in.</summary>
+    public static string AvamuxMcpConfig(string? chatId)
+    {
+        var args = new JsonArray("mcp", "serve");
+        if (chatId is { Length: > 0 }) { args.Add("--chat"); args.Add(chatId); }
+        return new JsonObject
+        {
+            ["mcpServers"] = new JsonObject { ["avamux"] = new JsonObject { ["type"] = "stdio", ["command"] = AvamuxCommand, ["args"] = args } },
+        }.ToJsonString();
+    }
+
     public static string ToolSummary(string tool, JsonObject input)
     {
-        foreach (var key in new[] { "file_path", "path", "command", "pattern", "url", "query", "description", "prompt", "notebook_path", "skill" })
+        foreach (var key in new[] { "file_path", "path", "command", "pattern", "url", "query", "description", "prompt", "notebook_path", "skill", "profile", "workload", "target", "text", "question", "title" })
             if (input[key] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0)
             {
                 s = s.Replace('\n', ' ');

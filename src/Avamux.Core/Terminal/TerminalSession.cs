@@ -5,7 +5,7 @@ using Avamux.Core.Logging;
 namespace Avamux.Core.Terminal;
 
 public sealed record TerminalInfo(string Id, string Title, string? Name, string Process, string? OscTitle, int Pid,
-    string Cwd, string Command, DateTime Created, bool Running, int? ExitCode, int Cols, int Rows, string State, string? Agent);
+    string Cwd, string Command, DateTime Created, bool Running, int? ExitCode, int Cols, int Rows, string State, string? Agent, string? Profile = null);
 
 /// <summary>What a terminal is doing, as far as can be told from outside.</summary>
 public enum TerminalState
@@ -34,6 +34,12 @@ public sealed class TerminalSession
 
     public string Id { get; }
     public string? Name { get; set; }
+    /// <summary>The profile the tab was started from, if any.</summary>
+    public string? Profile { get; init; }
+    /// <summary>A colour marking the tab (#rrggbb), from its profile.</summary>
+    public string? Color { get; init; }
+    /// <summary>Font and colours of its own, from its profile.</summary>
+    public TerminalLook? Look { get; init; }
     public string Process { get; private set; }
     public string? OscTitle { get; set; }
     public string Cwd { get; }
@@ -268,5 +274,5 @@ public sealed class TerminalSession
         return text.Length == 0 ? null : text;
     }
 
-    public TerminalInfo Info() => new(Id, Title, Name, Process, OscTitle, Pid, Cwd, Command, Created, Running, ExitCode, Cols, Rows, State.ToString(), Agent);
+    public TerminalInfo Info() => new(Id, Title, Name, Process, OscTitle, Pid, Cwd, Command, Created, Running, ExitCode, Cols, Rows, State.ToString(), Agent, Profile);
 }

@@ -1,3 +1,4 @@
+extern alias mcp;
 using System.Diagnostics;
 using Avamux.Core;
 using Avamux.Core.Ai;
@@ -21,6 +22,10 @@ public sealed class LiveAiFactAttribute : FactAttribute
     public static bool On => Environment.GetEnvironmentVariable("AVAMUX_AI_TESTS") is "1" or "true" or "yes";
     public LiveAiFactAttribute() { if (!On) Skip = Why; Timeout = 600_000; }
 }
+
+/// <summary>The live tests that need the local model server share one, and run one class at a time.</summary>
+[CollectionDefinition("LocalModel")]
+public sealed class LocalModelCollection : ICollectionFixture<LocalModel> { }
 
 /// <summary>A local model server for pi, started for the tests when none is running, and stopped again by whoever started it.</summary>
 public sealed class LocalModel : IAsyncLifetime
@@ -150,7 +155,8 @@ public class LiveClaudeTests
 }
 
 [Trait("Category", "AiLive")]
-public class LivePiTests(LocalModel model) : IClassFixture<LocalModel>
+[Collection("LocalModel")]
+public class LivePiTests(LocalModel model)
 {
     [LiveAiFact]
     public async Task Pi_answers_with_the_local_model()
@@ -172,5 +178,107 @@ public class LivePiTests(LocalModel model) : IClassFixture<LocalModel>
     {
         Assert.True(model.Problem is null, model.Problem);
         await LiveEdits.EditedMessageReplacesTheOldOneAsync("pi", Environment.GetEnvironmentVariable("AVAMUX_PI_TEST_MODEL"), null);
+    }
+}
+
+/// <summary>The avamux harness against a real local llama-server (the same AVAMUX_PI_TEST_* server pi's tests use).</summary>
+[Trait("Category", "AiLive")]
+[Collection("LocalModel")]
+public class LiveHarnessTests(LocalModel model)
+{
+    private string Model => $"url:http://127.0.0.1:{model.Port}|";
+
+    [LiveAiFact]
+    public async Task The_harness_sees_an_edited_message_and_not_the_old_one()
+    {
+        Assert.Null(model.Problem);
+        await LiveEdits.EditedMessageReplacesTheOldOneAsync("avamux", Model, "off");
+    }
+
+    [LiveAiFact]
+    public async Task Compact_makes_a_real_summary_and_the_conversation_goes_on_from_it()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = Model, Effort = "off" });
+        await chats.SendAsync(chat.Id, "Remember this: the project is called Bluebird and it ships on Friday. Reply with just: OK");
+        await chats.SendAsync(chat.Id, "/compact");
+        var compacted = ChatService.Thread(chat).Last();
+        Assert.Null(compacted.Error);
+        Assert.Contains("## Goal", compacted.Text);
+        await chats.SendAsync(chat.Id, "What is the project called? Reply with one word.");
+        var answer = ChatService.Thread(chat).Last();
+        Assert.Null(answer.Error);
+        Assert.Contains("Bluebird", answer.Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [LiveAiFact]
+    public async Task The_harness_sees_an_edited_reply()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = Model, Effort = "off" });
+        await chats.SendAsync(chat.Id, "Pick a fruit and reply with just its name, in lower case.");
+        var reply = ChatService.Thread(chat)[1];
+        Assert.Null(reply.Error);
+        chats.EditReply(chat.Id, reply.Id, "durian");
+        await chats.SendAsync(chat.Id, "Which fruit did you just pick? Reply with one word.");
+        var answer = ChatService.Thread(chat).Last();
+        Assert.Null(answer.Error);
+        Assert.Contains("durian", answer.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.True(chat.ContextWindow > 0);
+    }
+}
+
+/// <summary>The avamux harness with the MCP tools plugin, against a real local model (AVAMUX_PI_TEST_* as above).</summary>
+[Trait("Category", "AiLive")]
+[Collection("LocalModel")]
+public class LiveHarnessToolTests(LocalModel model)
+{
+    [LiveAiFact]
+    public async Task A_real_model_reads_a_file_with_the_read_tool_and_answers_from_it()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new mcp::Avamux.Plugins.Mcp.McpPlugin());
+        app.Plugins.Start();
+        var folder = Directory.CreateDirectory(Path.Combine(box.Root, "work")).FullName;
+        File.WriteAllText(Path.Combine(folder, "secret.txt"), "The password of the day is periwinkle.\n");
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = $"url:http://127.0.0.1:{model.Port}|", Effort = "off", WorkingDirectory = folder });
+        await chats.SendAsync(chat.Id, "Use the read tool to read secret.txt, then tell me the password of the day in one word.");
+        var reply = ChatService.Thread(chat).Last();
+        Assert.Null(reply.Error);
+        Assert.Contains(reply.Tools, t => t.Name == "read" && t.Output!.Contains("periwinkle"));
+        Assert.Contains("periwinkle", reply.Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [LiveAiFact]
+    public async Task A_real_model_asks_the_user_with_ask_user_and_reads_the_wiki_with_wiki_read()
+    {
+        Assert.Null(model.Problem);
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new mcp::Avamux.Plugins.Mcp.McpPlugin());
+        app.Plugins.Start();
+        File.WriteAllText(Path.Combine(box.Paths.WikiDir, "Pets.md"), "# Pets\n\nThe cat is called Biscuit. The dog is called Pepper.\n");
+        var chats = app.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "avamux", Model = $"url:http://127.0.0.1:{model.Port}|", Effort = "off", WorkingDirectory = box.Root });
+        var sending = chats.SendAsync(chat.Id, "Use the ask_user tool to ask me whether I mean the cat or the dog (offer both as options). Then use wiki_read to read the wiki page Pets, and tell me that pet's name in one word.");
+        var until = DateTime.UtcNow.AddMinutes(4);
+        while (chats.Requests(chat.Id).Count == 0 && !sending.IsCompleted && DateTime.UtcNow < until) await Task.Delay(100);
+        var question = Assert.IsType<AiQuestionRequest>(Assert.Single(chats.Requests(chat.Id)).Request);
+        await chats.AnswerAsync(chat.Id, question.Id, new AiAnswer { Answers = new() { [question.Questions[0].Question] = "the dog" } });
+        await sending;
+        var reply = ChatService.Thread(chat).Last();
+        Assert.Null(reply.Error);
+        Assert.Contains(reply.Tools, t => t.Name == "ask_user" && t.Output == "The user answered: the dog");
+        Assert.Contains(reply.Tools, t => t.Name == "wiki_read" && t.Output!.Contains("Pepper"));
+        Assert.Contains("Pepper", reply.Text, StringComparison.OrdinalIgnoreCase);
     }
 }

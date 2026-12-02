@@ -160,22 +160,7 @@ public static class ProcessScanner
     {
         var result = new Dictionary<int, List<int>>();
         if (!OperatingSystem.IsLinux()) return result;
-        var byInode = new Dictionary<string, int>();
-        foreach (var file in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
-        {
-            try
-            {
-                foreach (var line in File.ReadLines(file).Skip(1))
-                {
-                    var f = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (f.Length < 10 || f[3] != "0A") continue; // LISTEN
-                    var local = f[1];
-                    var port = int.Parse(local[(local.LastIndexOf(':') + 1)..], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                    byInode[f[9]] = port;
-                }
-            }
-            catch { }
-        }
+        var byInode = Listening();
         foreach (var pid in pids)
         {
             try
@@ -195,6 +180,40 @@ public static class ProcessScanner
             catch { /* not ours to look at, or gone */ }
         }
         return result;
+    }
+
+    /// <summary>The listening TCP sockets, by inode: their ports.</summary>
+    private static Dictionary<string, int> Listening()
+    {
+        var byInode = new Dictionary<string, int>();
+        foreach (var file in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
+        {
+            try
+            {
+                foreach (var line in File.ReadLines(file).Skip(1))
+                {
+                    var f = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (f.Length < 10 || f[3] != "0A") continue; // LISTEN
+                    var local = f[1];
+                    var port = int.Parse(local[(local.LastIndexOf(':') + 1)..], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    byInode[f[9]] = port;
+                }
+            }
+            catch { }
+        }
+        return byInode;
+    }
+
+    /// <summary>Whether something on this machine listens on a TCP port (Linux; elsewhere false).</summary>
+    public static bool IsListening(int port) => OperatingSystem.IsLinux() && port > 0 && Listening().ContainsValue(port);
+
+    /// <summary>The process listening on a TCP port (Linux; elsewhere, or when it cannot be seen, null).</summary>
+    public static ProcInfo? Holder(int port)
+    {
+        if (!IsListening(port)) return null;
+        var processes = List();
+        var ports = ListeningPorts(processes.Select(p => p.Pid));
+        return processes.FirstOrDefault(p => ports.TryGetValue(p.Pid, out var list) && list.Contains(port));
     }
 
     /// <summary>Where a process writes its output, when that is a file (a server started with its output sent to a log).</summary>

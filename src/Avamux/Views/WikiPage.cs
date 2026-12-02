@@ -62,8 +62,6 @@ public sealed class WikiPage : UserControl, IPage
     private readonly DockPanel _explorer;
     private readonly Button _explorerTab, _tagsTab;
     private readonly Action _renderSoon;
-    private readonly HashSet<string> _collapsed = [];
-    private readonly HashSet<string> _opened = [];   // big folders the user opened (they start closed)
     private readonly bool _standalone;
     private readonly Button[] _modeButtons;
     private readonly WikiGitMenu _git;
@@ -77,6 +75,7 @@ public sealed class WikiPage : UserControl, IPage
     private bool _loading, _previewReady, _buildingTree, _editable;
     /// <summary>An entry's right-click menu is open: the tree is not built again under it (it would close), only once it closes.</summary>
     private ContextMenu? _treeMenu;
+    private ContextMenu? _rootMenu;   // the menu of the space below the tree's entries
     private bool _treeStale;
     private int _mode = 1;            // 0 edit, 1 split, 2 preview — the user's choice for editable files
     private double? _pendingPreviewScroll;
@@ -112,6 +111,7 @@ public sealed class WikiPage : UserControl, IPage
                 var w = App.Services.Config.Settings.Wiki;
                 return new EditorPictureOptions(w.EditorPictures, Math.Clamp(w.EditorPictureHeight, 40, 2000), (long)(Math.Max(0, w.ClickToPreviewMegabytes) * 1024 * 1024));
             });
+        EditorEnds.Attach(_editor);
         _editorHost = new Border { Child = _editor, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
         _previewHost = new Border { Child = _preview };
         _split.Children.Add(_editorHost);
@@ -219,6 +219,15 @@ public sealed class WikiPage : UserControl, IPage
         {
             if (e.GetCurrentPoint(_tree).Properties.IsRightButtonPressed) e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // A right-click below the entries (or with every folder closed) opens the menu of the wiki's root, for a new
+        // page or folder at the top. An entry's own menu has handled the request before it gets here.
+        _tree.ContextRequested += (_, e) =>
+        {
+            if (e.Handled) return;
+            e.Handled = true;
+            _rootMenu ??= NodeMenu(new WikiNode("Wiki", "", true, []));
+            _rootMenu.Open(_tree);
+        };
         _tree.SelectionChanged += (_, _) =>
         {
             if (_buildingTree || (_tree.SelectedItem as TreeViewItem)?.Tag is not WikiNode node) return;
@@ -418,13 +427,13 @@ public sealed class WikiPage : UserControl, IPage
     private const int TreeBatch = 500;
 
     /// <summary>
-    /// Whether a folder is open in the tree: as the user last left it; a big folder starts closed, unless it holds
-    /// the open page.
+    /// Whether a folder is open in the tree: as the user last left it (kept in ui-state.json, so across runs); a big
+    /// folder starts closed, unless it holds the open page.
     /// </summary>
     private bool IsOpen(WikiNode node) =>
         node.Children.Count > BigFolder
-            ? _opened.Contains(node.Path) || _path is not null && _path.StartsWith(node.Path + "/", StringComparison.Ordinal)
-            : !_collapsed.Contains(node.Path);
+            ? State.WikiFolderMarked(node.Path, big: true) || _path is not null && _path.StartsWith(node.Path + "/", StringComparison.Ordinal)
+            : !State.WikiFolderMarked(node.Path, big: false);
 
     /// <remarks>
     /// The tree holds a control for every entry it lists, so a wiki of tens of thousands of files must not list them
@@ -465,8 +474,7 @@ public sealed class WikiPage : UserControl, IPage
                 if (e.Property != TreeViewItem.IsExpandedProperty) return;
                 if (item.IsExpanded) List();
                 if (_buildingTree) return;
-                if (item.IsExpanded) { _collapsed.Remove(node.Path); _opened.Add(node.Path); }
-                else { _collapsed.Add(node.Path); _opened.Remove(node.Path); }
+                State.WikiFolderOpen(node.Path, item.IsExpanded);
             };
         }
         return item;
@@ -499,6 +507,12 @@ public sealed class WikiPage : UserControl, IPage
             menu.Items.Add(Ui.Item("New Folder…", () => _ = NewFolderAsync(FolderOf(node.Path)))); // beside the page
             menu.Items.Add(new Separator());
         }
+        else if (node.Path.Length == 0)
+        {
+            menu.Items.Add(Ui.Item("New Page…", () => _ = NewPageAsync("")));
+            menu.Items.Add(Ui.Item("New Folder…", () => _ = NewFolderAsync("")));
+            menu.Items.Add(new Separator());
+        }
         else
         {
             menu.Items.Add(Ui.Item("New Page Here…", () => _ = NewPageAsync(node.Path)));
@@ -507,9 +521,12 @@ public sealed class WikiPage : UserControl, IPage
         }
         menu.Items.Add(Ui.Item("Show in Folder", () => Shell.ShowInFolder(Wiki.Resolve(node.Path))));
         menu.Items.Add(Ui.Item("Copy Path", () => { _ = App.Services.Host.SetClipboardAsync(Wiki.Resolve(node.Path)); }));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(Ui.Item("Rename or Move…", () => { _ = RenameAsync(node); }));
-        menu.Items.Add(Ui.Item("Delete…", () => { _ = DeleteAsync(node); }));
+        if (node.Path.Length > 0) // the wiki itself is not renamed or deleted from here
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.Item("Rename or Move…", () => { _ = RenameAsync(node); }));
+            menu.Items.Add(Ui.Item("Delete…", () => { _ = DeleteAsync(node); }));
+        }
         PluginMenus.Attach(menu, () => new Avamux.Plugins.MenuContext
         {
             Menu = Avamux.Plugins.Menus.WikiTree, WikiPath = node.Path, IsFolder = node.IsFolder,

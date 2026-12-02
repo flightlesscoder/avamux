@@ -19,6 +19,8 @@ public sealed class AiChat
     /// <summary>Text waiting in the message box.</summary>
     public string? Draft { get; set; }
     public bool Pinned { get; set; }
+    /// <summary>A plugin that looks after this chat ("plugin:companion"): AI Chat leaves reading its replies aloud to it.</summary>
+    public string? Owner { get; set; }
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime Updated { get; set; } = DateTime.Now;
     public long? ContextTokens { get; set; }
@@ -27,6 +29,13 @@ public sealed class AiChat
     public List<AiChatMessage> Messages { get; set; } = [];
     /// <summary>For each parent ("" for the first message), the child on the branch shown.</summary>
     public Dictionary<string, string> Selected { get; set; } = [];
+    /// <summary>A media chat's own settings (size, steps, voice …), on top of its preset's.</summary>
+    public Dictionary<string, string> MediaSettings { get; set; } = [];
+    /// <summary>
+    /// Private: not titled from what is written in it, left out of <c>avamux ai chat</c> unless asked for with
+    /// --private, its pictures hidden until shown, and its media jobs' prompt helper used only on the user's own machines.
+    /// </summary>
+    public bool Private { get; set; }
 }
 
 public sealed class AiChatMessage
@@ -50,6 +59,8 @@ public sealed class AiChatMessage
     /// <summary>The text was changed by hand after it was written.</summary>
     public bool Edited { get; set; }
     public string? Error { get; set; }
+    /// <summary>User messages: a summary of everything before this message on its branch (the conversation was compacted here).</summary>
+    public string? CompactedSummary { get; set; }
     /// <summary>Status lines the provider sent while writing (retries, compaction).</summary>
     public List<string> Notes { get; set; } = [];
     public bool Stopped { get; set; }
@@ -58,6 +69,10 @@ public sealed class AiChatMessage
     [JsonIgnore] public bool IsWriting { get; set; }
     /// <summary>Assistant messages: thinking now (no text yet).</summary>
     [JsonIgnore] public bool IsThinking { get; set; }
+    /// <summary>Assistant messages: how a long job is going, while it runs.</summary>
+    [JsonIgnore] public string? Progress { get; set; }
+    /// <summary>How far the work in <see cref="Progress"/> is, 0 to 1, when that is known.</summary>
+    [JsonIgnore] public double? ProgressFraction { get; set; }
 }
 
 public sealed class AiChatTool
@@ -105,6 +120,8 @@ public sealed class ChatService : IAsyncDisposable
         public required string Key { get; set; }
         /// <summary>A reply it wrote was edited since: the next message starts a session given the conversation as it is now.</summary>
         public bool Stale { get; set; }
+        /// <summary>Its provider is given the conversation by avamux (<see cref="AiCapabilities.History"/>).</summary>
+        public bool TakesHistory { get; init; }
         public AiChatMessage? Writing { get; set; }
         public DateTime? ThinkingSince { get; set; }
         public List<PendingRequest> Requests { get; } = [];
@@ -196,7 +213,10 @@ public sealed class ChatService : IAsyncDisposable
             Title = request.Title ?? "New chat", ProviderId = provider,
             Model = request.Model ?? config?.Model ?? "", Effort = request.Effort ?? config?.Effort ?? "",
             Folder = request.WorkingDirectory ?? _ai.DefaultFolder, SystemPrompt = request.SystemPrompt, Draft = request.Draft,
+            Owner = request.Owner,
         };
+        chat.Private = request.Private ?? PrivatePreset(provider, chat.Model);
+        if (chat.Private && request.Title is null) chat.Title = PrivateTitle;
         string? parent = null;
         foreach (var (role, text) in request.History)
         {
@@ -207,12 +227,30 @@ public sealed class ChatService : IAsyncDisposable
             chat.Selected[parent ?? ""] = m.Id;
             parent = m.Id;
         }
-        if (request.Title is null && request.History.FirstOrDefault(h => h.Role == "user").Text is { } first) chat.Title = TitleFrom(first);
+        if (request.Title is null && !chat.Private && request.History.FirstOrDefault(h => h.Role == "user").Text is { } first) chat.Title = TitleFrom(first);
         lock (_gate) _chats[chat.Id] = chat;
         SaveNow(chat.Id);
         Raise(null);
         if (request.Send is { Length: > 0 } send) _ = SendAsync(chat.Id, send);
         return chat;
+    }
+
+    public const string PrivateTitle = "Private chat";
+
+    /// <summary>A media chat on a private preset is private.</summary>
+    private bool PrivatePreset(string provider, string model) =>
+        provider == Media.MediaProvider.ProviderId && model.Length > 0 && _app.Media.Preset(model) is { Private: true };
+
+    /// <summary>Makes a chat private, or not; a private chat titled from its first message loses that title.</summary>
+    public void SetPrivate(string id, bool on)
+    {
+        var c = Get(id);
+        lock (c)
+        {
+            if (on && !c.Private && Thread(c).FirstOrDefault(m => m.Role == "user") is { } first && c.Title == TitleFrom(first.Text)) c.Title = PrivateTitle;
+            c.Private = on;
+        }
+        Touched(c, list: true);
     }
 
     private static string NewId() => Guid.NewGuid().ToString("N")[..12];
@@ -224,11 +262,24 @@ public sealed class ChatService : IAsyncDisposable
     }
 
     public void Rename(string id, string title) { var c = Get(id); lock (c) c.Title = title.Trim().Length > 0 ? title.Trim() : c.Title; Touched(c, list: true); }
+    /// <summary>
+    /// Changes the instructions a chat's agent is given. The next message continues the same conversation with them
+    /// (the session is started again, resuming it).
+    /// </summary>
+    public void SetSystemPrompt(string id, string? prompt)
+    {
+        var c = Get(id);
+        lock (c) { if (c.SystemPrompt == prompt) return; c.SystemPrompt = prompt; }
+        lock (_gate) if (_live.TryGetValue(id, out var live)) live.Stale = true;
+        SaveSoon(c.Id);
+    }
+
     public void Pin(string id, bool pinned) { var c = Get(id); lock (c) c.Pinned = pinned; Touched(c, list: true); }
     public void SetDraft(string id, string? draft) { var c = Get(id); lock (c) c.Draft = draft; SaveSoon(c.Id); }
 
     public async Task DeleteAsync(string id)
     {
+        try { _ai.ToolHost?.ForgetChat(id); } catch (Exception ex) { Log.Warn("ai", "The tool host could not forget a chat: " + ex.Message); }
         var c = Get(id);
         await DropLiveAsync(c.Id);
         lock (_gate) { _chats.Remove(c.Id); if (_saves.Remove(c.Id, out var t)) t.Dispose(); }
@@ -324,12 +375,116 @@ public sealed class ChatService : IAsyncDisposable
     }
 
     /// <summary>Sends a message at the end of the branch shown, and completes when the reply is written.</summary>
-    public Task SendAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments = null)
+    public async Task SendAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments = null)
     {
         var c = Get(chatId);
         AiChatMessage? last;
         lock (c) last = Thread(c).LastOrDefault();
-        return RunAsync(c, last?.Id, text, attachments ?? [], fork: false, forkToken: null);
+        await RunAsync(c, last?.Id, text, attachments ?? [], fork: false, forkToken: null);
+        _ = Task.Run(() => DrainAsync(c.Id));
+    }
+
+    // ---- messages sent while a reply is being written ----
+
+    /// <summary>A message waiting for the reply being written: to steer it (taken as soon as the provider can), or to follow it.</summary>
+    public sealed record QueuedMessage(string Text, IReadOnlyList<AiChatAttachment> Attachments, bool Steer);
+
+    private readonly Dictionary<string, List<QueuedMessage>> _queued = [];
+
+    /// <summary>
+    /// Sends a message while the chat is writing a reply. Steering asks the provider to end its turn at the next safe
+    /// point (after the tools running now) and the message goes next; providers that cannot do that, and follow-ups,
+    /// wait for the turn to finish. Queued messages go one at a time, steering ones first. Not busy: sent now.
+    /// </summary>
+    public Task QueueAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments, bool steer)
+    {
+        var c = Get(chatId);
+        Live? live;
+        lock (_gate)
+        {
+            if (!_live.TryGetValue(c.Id, out live) || !live.Session.IsBusy) live = null;
+            else
+            {
+                if (!_queued.TryGetValue(c.Id, out var list)) _queued[c.Id] = list = [];
+                list.Add(new QueuedMessage(text, attachments ?? [], steer));
+            }
+        }
+        if (live is null) return SendTypedAsync(chatId, text, attachments);
+        if (steer && live.Session is IAiSteerableSession steerable) steerable.YieldSoon();
+        Raise(c.Id);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Whether the chat's provider can be steered (end its turn early for a message sent meanwhile).</summary>
+    public bool SteersNow(string chatId) { lock (_gate) return _live.TryGetValue(chatId, out var l) && l.Session is IAiSteerableSession; }
+
+    /// <summary>What waits to be sent in a chat, in the order it will go.</summary>
+    public IReadOnlyList<QueuedMessage> Queued(string chatId)
+    {
+        lock (_gate) return _queued.TryGetValue(chatId, out var list) ? Order(list) : [];
+    }
+
+    private static List<QueuedMessage> Order(List<QueuedMessage> list) => [.. list.Where(q => q.Steer), .. list.Where(q => !q.Steer)];
+
+    /// <summary>Takes back what waits to be sent (when the reply is stopped, it goes back into the message box).</summary>
+    public IReadOnlyList<QueuedMessage> TakeQueued(string chatId)
+    {
+        List<QueuedMessage>? list;
+        lock (_gate) { _queued.Remove(chatId, out list); }
+        if (list is not null) Raise(chatId);
+        return list is null ? [] : Order(list);
+    }
+
+    /// <summary>Drops one waiting message (by its place in <see cref="Queued"/>).</summary>
+    public void Unqueue(string chatId, int index)
+    {
+        lock (_gate)
+        {
+            if (!_queued.TryGetValue(chatId, out var list)) return;
+            var ordered = Order(list);
+            if (index < 0 || index >= ordered.Count) return;
+            list.Remove(ordered[index]);
+        }
+        Raise(chatId);
+    }
+
+    private async Task DrainAsync(string chatId)
+    {
+        QueuedMessage? next;
+        lock (_gate)
+        {
+            if (_live.TryGetValue(chatId, out var live) && live.Session.IsBusy) return;
+            if (!_queued.TryGetValue(chatId, out var list) || list.Count == 0) return;
+            next = Order(list)[0];
+            list.Remove(next);
+            if (list.Count == 0) _queued.Remove(chatId);
+        }
+        Raise(chatId);
+        try { await SendTypedAsync(chatId, next.Text, next.Attachments); }
+        catch (Exception ex) { Log.Warn("ai", $"Could not send a queued message: {ex.Message}"); }
+    }
+
+    /// <summary>A chat owner's handler for what is typed in the chat's view: (chat id, text, attachments) → sent.</summary>
+    public delegate Task TypedHandler(string chatId, string text, IReadOnlyList<AiChatAttachment> attachments);
+
+    private readonly Dictionary<string, TypedHandler> _typed = [];
+
+    /// <summary>
+    /// Whoever owns chats (<see cref="AiChatRequest.Owner"/>, a plugin say) can take what the user types in them, to
+    /// send it the way it sends its own questions (with what it adds to them) instead of as typed. Null lets go.
+    /// </summary>
+    public void SetTypedHandler(string owner, TypedHandler? handler)
+    {
+        lock (_gate) { if (handler is null) _typed.Remove(owner); else _typed[owner] = handler; }
+    }
+
+    /// <summary>A message the user typed in a chat's view: to the chat's owner when it takes them (<see cref="SetTypedHandler"/>), sent as is otherwise.</summary>
+    public Task SendTypedAsync(string chatId, string text, IReadOnlyList<AiChatAttachment>? attachments = null)
+    {
+        var c = Get(chatId);
+        TypedHandler? handler = null;
+        if (c.Owner is { } owner) lock (_gate) _typed.TryGetValue(owner, out handler);
+        return handler is not null ? handler(c.Id, text, attachments ?? []) : SendAsync(chatId, text, attachments);
     }
 
     /// <summary>Sends a new version of a message of the user's: a branch from just before it.</summary>
@@ -359,7 +514,7 @@ public sealed class ChatService : IAsyncDisposable
     /// turn (<see cref="AiCapabilities.EditReplies"/>). An agent that keeps its own copy would never see the edit.
     /// </summary>
     public bool CanEditReplies(string chatId) =>
-        Find(chatId) is { } c && _ai.Config(c.ProviderId) is { } config && _ai.Kind(config.Kind)?.Capabilities.EditReplies == true;
+        Find(chatId) is { } c && _ai.Config(c.ProviderId) is { } config && _ai.CapabilitiesOf(config, c.Model)?.EditReplies == true;
 
     /// <summary>Changes the saved text of a reply (nothing is sent again). Refused when the provider would not see it (<see cref="CanEditReplies"/>).</summary>
     public void EditReply(string chatId, string messageId, string text)
@@ -381,6 +536,8 @@ public sealed class ChatService : IAsyncDisposable
 
     public async Task StopAsync(string chatId)
     {
+        // Stopping stops what was waiting too (AI Chat puts it back into the message box first).
+        lock (_gate) _queued.Remove(chatId);
         Live? live;
         lock (_gate) _live.TryGetValue(chatId, out live);
         if (live is not null) await live.Session.AbortAsync();
@@ -397,12 +554,24 @@ public sealed class ChatService : IAsyncDisposable
     }
 
     /// <summary>Changes a chat's provider, model, effort or folder. Model and effort apply to the live conversation; the others start a new one (given what was said so far).</summary>
+    /// <summary>Sets (or, with an empty value, clears) one of a media chat's own settings: size, steps, voice, the workload …</summary>
+    public void SetMediaSetting(string chatId, string key, string? value)
+    {
+        var c = Get(chatId);
+        lock (c) { if (string.IsNullOrWhiteSpace(value)) c.MediaSettings.Remove(key); else c.MediaSettings[key] = value.Trim(); }
+        Touched(c);
+    }
+
     public async Task ConfigureAsync(string chatId, string? provider = null, string? model = null, string? effort = null, string? folder = null)
     {
         var c = Get(chatId);
         var restart = false;
         lock (c)
         {
+            // A model that is given its history where the one before kept its own (or the other way round) needs a session of its own.
+            if (provider is null && model is not null && model != c.Model && _ai.Config(c.ProviderId) is { } same
+                && _ai.CapabilitiesOf(same, model)?.History != _ai.CapabilitiesOf(same, c.Model)?.History)
+                restart = true;
             if (provider is not null && provider != c.ProviderId)
             {
                 var config = _ai.GetConfig(provider);
@@ -414,6 +583,7 @@ public sealed class ChatService : IAsyncDisposable
             if (folder is not null && folder != c.Folder) { c.Folder = folder; restart = true; }
             if (model is not null) c.Model = model;
             if (effort is not null) c.Effort = effort;
+            if (PrivatePreset(c.ProviderId, c.Model)) c.Private = true;
         }
         Live? live;
         lock (_gate) _live.TryGetValue(c.Id, out live);
@@ -438,6 +608,11 @@ public sealed class ChatService : IAsyncDisposable
         lock (_gate) { if (_live.Remove(chatId, out live)) { } }
         if (live is not null) await live.Session.DisposeAsync();
     }
+
+    private static AiHistoryMessage ToHistory(AiChatMessage m) =>
+        new(m.Role, m.Text, m.Attachments.Select(a => a.ToAi()).ToList(),
+            m.Tools.Select(t => new AiHistoryTool(t.Id, t.Name, t.Input, t.Output, t.IsError)).ToList(), m.Thinking, m.ProviderId, m.Model,
+            Incomplete: m.Role == "assistant" && m.Error is not null && m.Text.Length == 0 && m.Tools.Count == 0, Id: m.Id, CompactedBefore: m.CompactedSummary);
 
     /// <summary>The transcript of a branch, for a provider that cannot continue the conversation itself.</summary>
     private static string Transcript(IEnumerable<AiChatMessage> messages)
@@ -469,7 +644,7 @@ public sealed class ChatService : IAsyncDisposable
             c.Selected[user.Id] = reply.Id;
             c.Updated = DateTime.Now;
             c.Draft = null;
-            if (c.Title is "New chat" or "" && parentId is null) c.Title = TitleFrom(text);
+            if (c.Title is "New chat" or "" && parentId is null) c.Title = c.Private ? PrivateTitle : TitleFrom(text);
         }
         Touched(c, list: true);
 
@@ -483,17 +658,20 @@ public sealed class ChatService : IAsyncDisposable
         if (live is not null && (fork || live.Key != key || live.Stale)) { await DropLiveAsync(c.Id); live = null; }
         if (live is null)
         {
+            // A provider that keeps no conversation of its own is given this branch as messages, and needs nothing else.
+            var takesHistory = _ai.Config(c.ProviderId) is { } cfg && _ai.CapabilitiesOf(cfg, c.Model)?.History == true;
             // A branch: from the conversation before the edited message. Its first message has nothing before it: start afresh.
-            var forkHere = fork && resume is not null && forkToken is { Length: > 0 };
+            var forkHere = !takesHistory && fork && resume is not null && forkToken is { Length: > 0 };
             var system = c.SystemPrompt;
-            if (before.Count > 0 && (resume is null || mixed || fork && !forkHere))
+            if (!takesHistory && before.Count > 0 && (resume is null || mixed || fork && !forkHere))
                 system = (system is null ? "" : system + "\n\n") + Transcript(before);
-            if (fork && !forkHere) resume = null;
+            if (takesHistory || fork && !forkHere) resume = null;
             IAiSession session;
             try
             {
                 session = _ai.Start(c.ProviderId, c.Model, c.Effort, string.IsNullOrWhiteSpace(c.Folder) ? null : c.Folder, system,
-                    resume: resume, fork: forkHere, forkAt: forkHere ? forkToken : null, stateDirectory: FolderOf(c.Id));
+                    resume: resume, fork: forkHere, forkAt: forkHere ? forkToken : null, stateDirectory: FolderOf(c.Id),
+                    history: takesHistory ? before.Select(ToHistory).ToList() : null, chatId: c.Id);
             }
             catch (Exception ex)
             {
@@ -501,13 +679,13 @@ public sealed class ChatService : IAsyncDisposable
                 Touched(c);
                 return;
             }
-            live = new Live { Session = session, Key = key };
+            live = new Live { Session = session, Key = key, TakesHistory = takesHistory };
             var l = live;
             session.Event += e => OnEvent(c, l, e);
             lock (_gate) _live[c.Id] = live;
         }
         live.Writing = reply;
-        try { await live.Session.SendAsync(new AiUserMessage { Text = text, Attachments = attachments.Select(a => a.ToAi()).ToList() }); }
+        try { await live.Session.SendAsync(new AiUserMessage { Id = user.Id, Text = text, Attachments = attachments.Select(a => a.ToAi()).ToList() }); }
         catch (Exception ex) { lock (c) reply.Error ??= ex.Message; }
         finally
         {
@@ -524,7 +702,24 @@ public sealed class ChatService : IAsyncDisposable
         }
     }
 
+    /// <summary>The usage limits each provider last reported (<see cref="AiRateLimits"/>), by provider id.</summary>
+    public IReadOnlyDictionary<string, (AiRateLimits Limits, DateTime At)> RateLimits { get { lock (_rates) return new Dictionary<string, (AiRateLimits, DateTime)>(_rates); } }
+    private readonly Dictionary<string, (AiRateLimits, DateTime)> _rates = [];
+
+    /// <summary>Every event of a chat's session as it comes (on a background thread), after the chat took it in: for plugins that follow a conversation (to speak it, say).</summary>
+    public event Action<string, AiEvent>? SessionEvent;
+
     private void OnEvent(AiChat c, Live live, AiEvent e)
+    {
+        if (e is AiRateLimits limits) lock (_rates) _rates[c.ProviderId] = (limits, DateTime.Now);
+        try { OnEventCore(c, live, e); }
+        finally
+        {
+            try { SessionEvent?.Invoke(c.Id, e); } catch (Exception ex) { Log.Error("ai", "A chat event handler failed", ex); }
+        }
+    }
+
+    private void OnEventCore(AiChat c, Live live, AiEvent e)
     {
         var m = live.Writing;
         if (m is null) return;
@@ -562,7 +757,9 @@ public sealed class ChatService : IAsyncDisposable
                     {
                         tool.Done = true;
                         tool.IsError = f.IsError;
-                        tool.Output = f.Output is { Length: > 20000 } o ? o[..20000] + "\n…" : f.Output;
+                        // A provider given the conversation by avamux sees the output kept here again later: keep as much as it was given.
+                        var keep = live.TakesHistory ? HarnessSession.OutputLimit + 100 : 20000;
+                        tool.Output = f.Output is { } o && o.Length > keep ? o[..keep] + "\n…" : f.Output;
                     }
                     break;
                 case AiUsage u:
@@ -571,11 +768,21 @@ public sealed class ChatService : IAsyncDisposable
                     if (u.CostUsd is { } cost) c.CostUsd = cost;
                     break;
                 case AiStatus s: m.Notes.Add(s.Text); break;
+                case AiProgress pr: m.Progress = pr.Text; m.ProgressFraction = pr.Text is null ? null : pr.Fraction; break;
+                case AiFiles files:
+                    foreach (var f in files.Files) m.Attachments.Add(new AiChatAttachment(f.Path, f.MimeType, f.Name));
+                    break;
+                case AiCompacted compacted:
+                    if (compacted.KeptFromMessageId is { } kept && c.Messages.FirstOrDefault(x => x.Id == kept) is { } from) from.CompactedSummary = compacted.Summary;
+                    m.Notes.Add($"Compacted the conversation: {compacted.MessagesSummarized} earlier messages are now a summary.");
+                    break;
                 case AiError err: m.Error = m.Error is null ? err.Message : m.Error + "\n" + err.Message; break;
                 case AiTurnFinished f:
                     if (live.ThinkingSince is { } s3) { m.ThinkingSeconds = (m.ThinkingSeconds ?? 0) + (DateTime.Now - s3).TotalSeconds; live.ThinkingSince = null; }
                     m.Stopped = f.StopReason == "stopped";
                     m.IsWriting = false;
+                    m.Progress = null;
+                    m.ProgressFraction = null;
                     m.IsThinking = false;
                     listChanged = true;
                     break;
@@ -592,7 +799,7 @@ public sealed class ChatService : IAsyncDisposable
                 lock (_gate) live.Requests.RemoveAll(r => r.Id == closed.Id);
                 break;
         }
-        if (e is AiTextDelta or AiThinkingDelta) { SaveSoon(c.Id); Raise(c.Id); }
+        if (e is AiTextDelta or AiThinkingDelta or AiProgress) { SaveSoon(c.Id); Raise(c.Id); }
         else Touched(c, listChanged);
     }
 

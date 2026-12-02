@@ -206,6 +206,12 @@ public sealed class WebServer : IAsyncDisposable
         sock.Flow.Queued(replay.Length);
         void OnExit(TerminalSession s, int code) => _ = sock.SendJsonAsync(new JsonObject { ["t"] = "exit", ["code"] = code });
         session.Exited += OnExit;
+        // A tab's own font and colours, before any output, so the history is drawn with them.
+        if (session.Look is { } look)
+            await sock.SendJsonAsync(new JsonObject
+            {
+                ["t"] = "look", ["fontFamily"] = look.FontFamily, ["fontSize"] = look.FontSize, ["background"] = look.Background, ["foreground"] = look.Foreground,
+            });
         var pump = Task.Run(async () =>
         {
             if (replay.Length > 0) await sock.SendAsync(replay, WebSocketMessageType.Binary);

@@ -27,7 +27,7 @@ public sealed class SettingsAiTests
         h.Settle(minMs: 300);
 
         var actions = Row(page, "AI Actions provider");
-        Assert.Equal(["The first one in the list", "Claude Code", "pi", "Local model  (switched off)"], Labels(actions));
+        Assert.Equal(["The first one in the list", "Claude Code", "pi", "avamux", "Local model  (switched off)"], Labels(actions));
         Assert.Equal("Claude Code", Selected(actions)); // the default, ai.actionsProvider = "claude-code"
         Assert.Equal("The first one in the list", Selected(Row(page, "Provider for new chats")));
 

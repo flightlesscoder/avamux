@@ -2,7 +2,8 @@
 
 A plugin is a .NET class library that adds to avamux without necessarily adding a page: right-click menu items (with
 submenus) in the wiki editor, the wiki preview, the wiki's folder tree and terminals; watch kinds; AI chat providers;
-AI workload sources and leases; a settings panel of its own. [AI Actions](ai-actions.md) is one, and ships with avamux.
+AI workload sources and leases; a settings panel of its own; pages in the navigation and commands of its own.
+[AI Actions](ai-actions.md), [Startup](startup.md), [Dock](dock.md) and [Ports](ports.md) are plugins, and ship with avamux.
 
 There are three interfaces, all in `src/Avamux.Plugin.Abstractions`:
 
@@ -61,6 +62,10 @@ adds there:
 | `AddWorkloadSource(IWorkloadSource)` | Workloads from somewhere else (another machine's queue, its models and jobs). See [AI Workloads](ai-workloads.md#for-plugins). |
 | `AddLeaseProvider(IWorkloadLeaseProvider)` | Leases a profile must get before it starts. |
 | `AddSettingsView(Func<object>)` | A panel under Settings → Plugins. |
+| `AddToolPack(AiToolPack)` | Tools for models, offered while [MCP tools](mcp.md) is installed and on. See [MCP tools](mcp.md#for-plugins). |
+| `SetToolHost(IAiToolHost)` | Becomes what hands tools to models. MCP tools does this; one plugin at a time. |
+| `AddPage(PluginPage)` | A page in the navigation, after avamux's own. [More below](#pages-and-commands). |
+| `AddCommand(PluginCommand)` | A command for the command line, the dashboard and other plugins: `avamux <group> …`. |
 
 `Deactivate()` is called when the plugin is switched off, reloaded, or avamux quits. avamux takes every registration
 back itself, so `Deactivate` only has to stop what the plugin started on its own: timers, processes.
@@ -93,6 +98,27 @@ A `PluginMenuItem` is a command (`PluginMenuItem.Command(header, onClick, icon)`
 (`robot`, `tag`, `sparkles`…). `OnClick` runs on the UI thread; an exception it throws is shown to the user and
 logged.
 
+### Pages and commands
+
+A plugin's page is listed in the navigation while the plugin is on; `avamux app nav <id>` and the command palette reach
+it too. Its control is made the first time the page is shown, and disposed (when it is `IDisposable`) once the plugin
+is switched off. A control that implements `IPageVisibility` hears when it comes into view and leaves it.
+
+```csharp
+context.AddPage(new PluginPage { Id = "startup", Name = "Startup", Icon = "apps", CreateView = () => new StartupView() });
+context.AddCommand(new PluginCommand
+{
+    Name = "startup list", Help = "What starts when you log in.",
+    Params = [PluginCommandParam.Switch("all", "Everything, not only what is on.")],
+    Run = async args => JsonValue.Create((await ListAsync(args.Flag("all"))).Count),
+});
+```
+
+A command's first word is its group, and a plugin cannot use one of avamux's own groups (`terminal`, `wiki`…). The
+command line learns a plugin's commands from the running app, so `avamux startup /?` explains them like any other.
+`Run` is called on a thread pool thread; an `ArgumentException`, `InvalidOperationException` or `KeyNotFoundException`
+it throws is shown to the user as the command's error.
+
 ### What the context offers
 
 | Member | What it does |
@@ -106,13 +132,26 @@ logged.
 | `Post(action)` | Run on the UI thread. |
 | `PromptAsync`, `ConfirmAsync` | Ask for a line of text, or a yes or no. |
 | `ShowWindow(title, content, width, height)` | Show an Avalonia control in a themed window of avamux's. |
+| `ShowWindow(title, content, options)` | The same, opened and kept as `PluginWindowOptions` say: without taking the keyboard (`Activate = false`, for a window that opens while a game is played), as a window of its own (`Standalone`), on top (`Topmost`), on a screen away from a rectangle (`AwayFrom`: a full-screen game's), with its size and place remembered under a name (`RememberAs`). The window can be `Raise`d later, with or without the keyboard. |
 | `SpeakAsync(text)` | Read text aloud with [Kokoro](ai-chat.md#speaking-replies-kokoro), asking to switch it on first if it is off. |
-| `Ai` | avamux's AI providers: run a prompt to the end (`RunAsync`, with the reply streaming in), or open a conversation in AI Chat (`OpenChatAsync`). |
+| `CreateWebView(url, title)` | A web page as an Avalonia control for the plugin's own page or window, with back, forward, reload, home and "open in the browser" above it (as Custom pages show one). |
+| `AddAiProviderSetup(config)` | An AI provider of the plugin's own (a kind avamux has, such as `claude-code`, with its own command, model, arguments and environment) for the conversations it starts: not saved, not listed under Settings → AI Chat, gone when the plugin is off. |
+| `Ai` | avamux's AI providers: run a prompt to the end (`RunAsync`, with the reply streaming in), open a conversation in AI Chat (`OpenChatAsync`), or show one conversation in a window of its own (`ShowChatWindowAsync`, with the same window options). A chat made with `Owner` set is the plugin's to read aloud: AI Chat does not speak its replies. |
+| `Processes` | Programs that end with the plugin: `Processes.Start(psi)` runs one, `Processes.Wrapper` is a script that runs a command among them (for a command avamux starts for you, such as an AI provider's), `List()` shows what runs. See [below](#programs-a-plugin-runs). |
 | `PluginId`, `Version`, `WikiDirectory` | Where it is running. |
 | `DataDirectory` | A folder for the plugin's own files: `plugin-data/<id>/` in the data folder. |
 | `Services` | avamux's own services (`Avamux.Core.AppServices`), for plugins that reference Avamux.Core. This is where [AI Workloads' hooks](ai-workloads.md#for-plugins) are. |
 
 The window and question members are for the UI thread.
+
+### Programs a plugin runs
+
+Programs started with `context.Processes` end with the plugin: when it is switched off or reloaded and when avamux
+quits, avamux asks them to end (SIGTERM), waits up to a second and a half, and kills what is left. That includes
+whatever they start in turn. On Linux with a systemd user session each one runs in a scope inside a slice of the
+plugin's (`avamux_<avamux pid>_<plugin id>.slice`), so a helper that starts in a session of its own, or whose parent
+has ended, is still among them; and a small process in that slice ends it when avamux is gone without quitting
+(killed, or crashed). Without systemd (macOS, other Linux), avamux follows each program's children instead.
 
 ## Installing and managing
 
@@ -121,8 +160,24 @@ folder of its own, or a single DLL as watch plugins were before), and page plugi
 each adds, and switches them on and off, reloads them after a rebuild, installs them (Install… copies the DLL and what
 it needs into `plugins/<id>/`) and uninstalls them.
 
+Some plugins come with avamux but are not installed until someone wants them, because they bring what few people need:
+they are listed under **Ready to install**, with an Install button (`avamux plugin available`, `avamux plugin install
+<id>`). [Data](data.md) and [MCP tools](mcp.md) are two. They live in `plugins-available/` beside avamux; installing one copies it into the
+plugins folder.
+
 Switching one off takes what it added away at once. .NET cannot unload an assembly, so its code stays in memory until
 avamux restarts; the list says so. Which plugins are off is kept in `plugins.json` in the data folder.
+
+A plugin folder can describe its plugin in a `plugin.json`:
+
+```json
+{ "id": "my-plugin", "name": "My plugin", "assembly": "MyPlugin.dll", "description": "What it does.", "enabledByDefault": false }
+```
+
+With `id`, `name` and `assembly` given, the plugin is listed from this file alone, and its DLL is loaded only when it
+is switched on: a plugin that is off is not loaded at all and costs nothing. `"enabledByDefault": false` makes it start
+off until someone switches it on (for a plugin that starts programs or uses a lot, say); avamux then remembers that it
+was switched on. Its `id` must be the `Id` of a plugin in the DLL.
 
 ```sh
 dotnet build samples/menu-plugin

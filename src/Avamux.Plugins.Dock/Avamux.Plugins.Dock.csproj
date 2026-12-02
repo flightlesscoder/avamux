@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Dock: what is pinned to the dock or taskbar (KDE Plasma, GNOME, macOS), its settings, backups and launchers.
+       Built only against the plugin contract and Avalonia; avamux registers it as a built-in plugin, which can be
+       switched off under Settings → Plugins. -->
+  <PropertyGroup>
+    <RootNamespace>Avamux.Plugins.Dock</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.2" />
+    <!-- Draws the SVG icons of icon themes. 4.9.x is built on the SkiaSharp and HarfBuzzSharp that Avalonia 12 uses. -->
+    <PackageReference Include="Svg.Skia" Version="4.9.1" />
+    <ProjectReference Include="..\Avamux.Plugin.Abstractions\Avamux.Plugin.Abstractions.csproj" />
+    <Compile Include="..\Avamux.Plugins.Shared\*.cs" LinkBase="Shared" />
+    <InternalsVisibleTo Include="Avamux.Tests" />
+    <InternalsVisibleTo Include="Avamux.UiTests" />
+  </ItemGroup>
+</Project>

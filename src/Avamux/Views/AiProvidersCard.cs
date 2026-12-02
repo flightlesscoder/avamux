@@ -109,7 +109,7 @@ public sealed class AiProvidersCard : UserControl
     private async Task EditAsync(AiProviderConfig? existing)
     {
         var c = existing?.Clone() ?? new AiProviderConfig { Kind = ClaudeCodeProvider.KindId };
-        var kinds = Ai.Kinds.ToList();
+        var kinds = Ai.Kinds.Where(k => k.Kind is not (Avamux.Core.Media.MediaProvider.KindId or HelpProvider.KindId)).ToList();
         var kind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = existing is null };
         foreach (var k in kinds) kind.Items.Add(new ComboBoxItem { Content = $"{k.DisplayName}: {k.Description}", Tag = k.Kind });
         kind.SelectedIndex = Math.Max(0, kinds.FindIndex(k => k.Kind == c.Kind));
@@ -127,6 +127,7 @@ public sealed class AiProvidersCard : UserControl
         var allowed = Box(string.Join(", ", c.AllowedTools), "Empty: no limit. e.g. Read, Grep, Glob, Bash(git *)");
         var denied = Box(string.Join(", ", c.DisallowedTools), "Empty: none. e.g. Bash(rm *), WebFetch");
         var folders = Box(string.Join("\n", c.ExtraFolders), "Folders besides the working folder, one per line", multi: true);
+        var avamuxTools = new CheckBox { Content = "Use avamux's tools: its terminals, wiki, browser panes, AI workloads and the tools of avamux plugins", IsChecked = c.Option(AiService.AvamuxToolsOption) == "true" };
         var confirm = Box(c.Option("confirmTools"), "Empty: never ask. e.g. bash, write, edit (or * for every tool)");
         var template = Box(c.Option("template"), "exec --json [--model {model}] {prompt}", mono: true);
         var output = new ComboBox { Items = { "text", "jsonl" }, SelectedItem = c.Option("output", "text") };
@@ -144,7 +145,8 @@ public sealed class AiProvidersCard : UserControl
             Ui.Field("Permission mode", mode, "Claude Code's --permission-mode. Its questions and permission requests are answered in the chat."),
             Ui.Field("Only these tools", allowed, "--allowedTools: tools it may use without asking."),
             Ui.Field("Never these tools", denied, "--disallowedTools."),
-            Ui.Field("Extra folders", folders, "--add-dir: folders it may use besides its working folder."));
+            Ui.Field("Extra folders", folders, "--add-dir: folders it may use besides its working folder."),
+            Ui.Field("avamux's tools", avamuxTools, "Through avamux mcp serve, as the MCP tools plugin offers them to other agents (avamux mcp set … --provider mcp-clients). Needs that plugin."));
         var piAllowed = Box(string.Join(", ", c.AllowedTools), "Empty: no limit. e.g. read, grep, find, ls");
         var piDenied = Box(string.Join(", ", c.DisallowedTools), "Empty: none. e.g. bash, write");
         var pi = Ui.Column(12,
@@ -187,6 +189,7 @@ public sealed class AiProvidersCard : UserControl
             c.DisallowedTools = Lines(isPi ? piDenied.Text : denied.Text);
             c.ExtraFolders = c.Kind == ClaudeCodeProvider.KindId ? Lines(folders.Text, commas: false) : [];
             if (c.Kind == PiProvider.KindId) c.Options["confirmTools"] = (confirm.Text ?? "").Trim(); else c.Options.Remove("confirmTools");
+            if (c.Kind == ClaudeCodeProvider.KindId && avamuxTools.IsChecked == true) c.Options[AiService.AvamuxToolsOption] = "true"; else c.Options.Remove(AiService.AvamuxToolsOption);
             if (c.Kind == CommandProvider.KindId) { c.Options["template"] = (template.Text ?? "").Trim(); c.Options["output"] = output.SelectedItem as string ?? "text"; }
             Ai.Put(c);
             return Task.FromResult<string?>(null);

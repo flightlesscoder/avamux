@@ -61,6 +61,9 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `terminal.agentProcesses` | `claude, codex, gemini, aider, opencode, goose, amp, cursor-agent, copilot, qwen, crush, droid, kiro-cli, pi` | |
 | `terminal.agentIdleSeconds` | 3 | |
 | `terminal.notifyAgentWaiting` | true | |
+| `terminal.profiles` | `[]` (your shell) | [Profiles](terminals.md#profiles) |
+| `terminal.defaultProfile` | empty (the first) | |
+| `terminal.detectProfiles` | true | |
 | **browser** | | [Browser panes](browser-panes.md#settings) |
 | `browser.agentControl` | true | |
 | `browser.homePage` | `about:blank` | |

@@ -20,6 +20,15 @@ public sealed record WorkloadOverview(IReadOnlyList<WorkloadEntry> Items, IReadO
 public sealed record StartCheck(WorkloadProfile Profile, IReadOnlyList<WorkloadEntry> Conflicts, IReadOnlyList<WorkloadEntry> Busy,
     IReadOnlyList<(int Pid, string Name, long MiB)> GpuHolders, long? FreeVramMiB, IReadOnlyList<string> Notes);
 
+/// <summary>
+/// A start refused because what it would swap out is answering a request right now. <see cref="ProfileId"/> is the
+/// profile that was to start: <see cref="WorkloadService.ForceSwapAsync"/> starts it anyway.
+/// </summary>
+public sealed class WorkloadBusyException(string profileId, string message) : InvalidOperationException(message)
+{
+    public string ProfileId { get; } = profileId;
+}
+
 public sealed class StartOptions
 {
     /// <summary>A context size for this start (llama.cpp profiles, and scripts that take one).</summary>
@@ -37,7 +46,7 @@ public sealed class StartOptions
 /// </summary>
 public sealed class WorkloadService : IAsyncDisposable
 {
-    public const string LocalSourceId = "local";
+    public const string LocalSourceId = "local", ContainersSourceId = "containers";
     /// <summary>Below this much free GPU memory after a start, avamux warns: a server this close to full can die on its next allocation.</summary>
     public const long LowVramMiB = 800;
     /// <summary>Other programs holding more than this much GPU memory are named before a start.</summary>
@@ -85,6 +94,63 @@ public sealed class WorkloadService : IAsyncDisposable
     /// start a profile for that port when nothing answers there.
     /// </summary>
     public HookList<Func<AiProviderConfig, string?, LocalEndpoint?>> EndpointResolvers { get; } = new();
+
+    /// <summary>
+    /// Profiles other programs keep (another launcher's servers, a stack's models.conf …). They are offered like found scripts:
+    /// read from where they are each time, changed only by what the user overrides (name, hidden, group, capabilities …).
+    /// </summary>
+    public HookList<ProfileImporter> Importers { get; } = new();
+
+    /// <summary>
+    /// Others that run things on this computer's card and should hold off while avamux uses it (another queue's worker):
+    /// each is asked with what avamux is about to do, may report what it is still finishing, and is given back when done.
+    /// </summary>
+    public HookList<Func<string, Action<string>, CancellationToken, Task<IAsyncDisposable?>>> CardHolds { get; } = new();
+
+    /// <summary>Asks every <see cref="CardHolds"/> to hold off; the result gives them all back.</summary>
+    public async Task<IAsyncDisposable> HoldCardAsync(string label, Action<string> progress, CancellationToken ct = default)
+    {
+        var held = new List<IAsyncDisposable>();
+        foreach (var hold in CardHolds.Items)
+        {
+            try { if (await hold(label, progress, ct) is { } h) held.Add(h); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { foreach (var h in held) await h.DisposeAsync(); throw; }
+            catch (Exception ex) { Log.Warn("workloads", "A card hold failed: " + ex.Message); }
+        }
+        return new Holds(held);
+    }
+
+    private sealed class Holds(List<IAsyncDisposable> held) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var h in held)
+                try { await h.DisposeAsync(); } catch (Exception ex) { Log.Warn("workloads", "Giving a card hold back failed: " + ex.Message); }
+        }
+    }
+
+    /// <summary>For tests: what is on the card instead of the real one (so a game being played does not hold them up).</summary>
+    internal Func<CancellationToken, Task<string?>>? GameCheck { get; set; }
+
+    /// <summary>
+    /// Something that is not AI work holding the card (a game), by name; null when there is none. A program holding more
+    /// than <paramref name="minMiB"/> that avamux does not know as an AI program counts.
+    /// </summary>
+    public async Task<string?> GameOnCardAsync(long minMiB = 1500, CancellationToken ct = default)
+    {
+        if (GameCheck is { } check) return await check(ct);
+        var gpu = await Gpu.ReadAsync(ct);
+        var procs = ProcessScanner.List().ToDictionary(p => p.Pid);
+        foreach (var (pid, mib) in gpu.UsedByPid.OrderByDescending(kv => kv.Value))
+        {
+            if (mib < minMiB || !procs.TryGetValue(pid, out var p)) continue;
+            if (ProcessScanner.Classify(p) is not null) continue;
+            var name = p.Name.ToLowerInvariant();
+            if (name.Contains("python") || name.Contains("llama") || name.Contains("whisper") || name.Contains("sd-server") || name.Contains("node")) continue;
+            return p.Name;
+        }
+        return null;
+    }
 
     /// <summary>Notes what context the server on a port of this computer was seen with.</summary>
     public void SeenContext(int port, long context) => _contexts[port] = context;
@@ -155,10 +221,34 @@ public sealed class WorkloadService : IAsyncDisposable
         // A process another source on this computer describes (a queue's model server) is shown once, as that source has it.
         var described = items.Where(e => e.SourceId != LocalSourceId && e.Machine == Local.Machine && e.Info.Pid is not null).Select(e => e.Info.Pid!.Value).ToHashSet();
         if (described.Count > 0) items.RemoveAll(e => e.SourceId == LocalSourceId && e.Info.Id.StartsWith(LocalSource.PidPrefix, StringComparison.Ordinal) && described.Contains(e.Info.Pid ?? 0));
+        // A container another source describes (as part of what it runs) is shown once, as that source has it.
+        var containers = items.Where(e => e.SourceId != ContainersSourceId && e.Info.Container is { Length: > 0 }).Select(e => e.Info.Container!).ToHashSet(StringComparer.Ordinal);
+        if (containers.Count > 0) items.RemoveAll(e => e.SourceId == ContainersSourceId && containers.Contains(e.Info.Id));
         var overview = new WorkloadOverview(items, problems, await gpuTask, DateTime.Now);
         _last = overview;
+        RememberVram(items);
         return overview;
     }
+
+    /// <summary>What running servers of profiles use of the card, kept for when they are not running (a big change is saved).</summary>
+    private void RememberVram(IEnumerable<WorkloadEntry> items)
+    {
+        lock (_gate)
+        {
+            var changed = false;
+            foreach (var e in items)
+                if (e.Info is { ProfileId: { Length: > 0 } id, VramMiB: > 0 and var mib, State: WorkloadState.Running or WorkloadState.Busy } && Profile(id) is not null)
+                    if (!_state.LastVramMiB.TryGetValue(id, out var had) || Math.Abs(had - mib) > Math.Max(256, had / 20))
+                    {
+                        _state.LastVramMiB[id] = mib;
+                        changed = true;
+                    }
+            if (changed) Save();
+        }
+    }
+
+    /// <summary>How much of the card a profile's server used the last time avamux saw it running.</summary>
+    public long? LastVramMiB(string profileId) { lock (_gate) return _state.LastVramMiB.TryGetValue(profileId, out var v) ? v : null; }
 
     /// <summary>The last overview, if one was taken in the last few seconds; else a fresh one.</summary>
     public async Task<WorkloadOverview> RecentAsync(TimeSpan maxAge, CancellationToken ct = default) =>
@@ -246,6 +336,19 @@ public sealed class WorkloadService : IAsyncDisposable
             Dictionary<string, ScriptOverride> overrides;
             lock (_gate) { own = _state.Profiles.Select(p => p.Clone()).ToList(); overrides = new(_state.Scripts); }
             var scripts = ScriptCatalog.Discover(ScriptFolders, ScriptConventions.Items);
+            foreach (var importer in Importers.Items)
+            {
+                IReadOnlyList<WorkloadProfile> list;
+                try { list = importer.Read(); }
+                catch (Exception ex) { Log.Warn("workloads", $"Could not read {importer.Name}'s profiles: {ex.Message}"); continue; }
+                foreach (var imported in list.Select(x => x.Clone()))
+                {
+                    if (imported.Id.Length == 0 || scripts.Any(x => x.Id == imported.Id)) continue;
+                    imported.Discovered = true;
+                    imported.ImportedFrom ??= importer.Name;
+                    scripts.Add(imported);
+                }
+            }
             foreach (var s in scripts)
             {
                 if (!overrides.TryGetValue(s.Id, out var o)) continue;
@@ -257,6 +360,8 @@ public sealed class WorkloadService : IAsyncDisposable
                 if (o.NeedsRpc is { } r) s.NeedsRpc = r;
                 if (o.Leases is { } l) s.Leases = l;
                 if (o.Notes is { } t) s.Notes = t;
+                if (o.Capabilities is { } caps) s.Capabilities = caps;
+                if (o.ServerApi is { } api) s.ServerApi = api;
             }
             // A script that talks to an RPC server needs the rpc profile with that address, when there is one.
             foreach (var s in scripts.Where(s => s.RpcAddress.Length > 0 && s.NeedsRpc.Count == 0))
@@ -264,6 +369,10 @@ public sealed class WorkloadService : IAsyncDisposable
             return [.. own, .. scripts.Where(s => own.All(o => o.Id != s.Id))];
         }
     }
+
+    /// <summary>The profiles that serve something (image, transcription …), not hidden, running ones first.</summary>
+    public IReadOnlyList<WorkloadProfile> ProfilesFor(string capability) =>
+        Profiles.Where(p => !p.Hidden && WorkloadCapabilities.Serves(p, capability)).ToList();
 
     public WorkloadProfile? Profile(string idOrName) =>
         Profiles.FirstOrDefault(p => p.Id == idOrName) ?? Profiles.FirstOrDefault(p => string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase))
@@ -279,12 +388,13 @@ public sealed class WorkloadService : IAsyncDisposable
             throw new ArgumentException($"Unknown profile kind '{profile.Kind}' (llama.cpp, script, command, rpc or api).");
         lock (_gate)
         {
-            if (profile.Id.StartsWith("script:", StringComparison.Ordinal) && _state.Profiles.All(p => p.Id != profile.Id))
+            if ((profile.Id.StartsWith("script:", StringComparison.Ordinal) || profile.Id.StartsWith("import:", StringComparison.Ordinal)) && _state.Profiles.All(p => p.Id != profile.Id))
             {
                 _state.Scripts[profile.Id] = new ScriptOverride
                 {
                     Name = profile.Name, Hidden = profile.Hidden, StartArgs = profile.StartArgs, Group = profile.Group, IdleMinutes = profile.IdleMinutes,
                     NeedsRpc = profile.NeedsRpc, Leases = profile.Leases, Notes = profile.Notes,
+                    Capabilities = profile.Capabilities.Count > 0 ? profile.Capabilities : null, ServerApi = profile.ServerApi.Length > 0 ? profile.ServerApi : null,
                 };
             }
             else
@@ -409,10 +519,40 @@ public sealed class WorkloadService : IAsyncDisposable
         if (mine is { Info.State: not WorkloadState.Stopped and not WorkloadState.Failed }) notes.Add($"{p.Name} is already running.");
         if (p.Model.Length > 0 && p.Kind == WorkloadProfile.LlamaCpp && !File.Exists(AiPath(p.Model))) notes.Add($"The model file is not there: {p.Model}");
         if (p.Kind == WorkloadProfile.LlamaCpp && !File.Exists(AiPath(p.Binary))) notes.Add($"llama-server is not there: {(p.Binary.Length > 0 ? p.Binary : "(not set)")}");
+        // Something else on the port (a web app, another server avamux does not know): the start could only fail.
+        if (mine is null or { Info.State: WorkloadState.Stopped or WorkloadState.Failed } && conflicts.Count == 0 && LocalPort(p) is { } port
+            && ProcessScanner.IsListening(port) && !(await ServerProbe.ProbeAsync(ServerProbe.LocalUrl(port), ct)).Answering)
+        {
+            var holder = ProcessScanner.Holder(port);
+            if (holder is null || !overview.Items.Any(e => e.SourceId == LocalSourceId && e.Info.Pid == holder.Pid))
+                notes.Add($"Port {port} is taken by another program, which is not a model server" + (holder is null ? "" :
+                    $": {holder.Name} (pid {holder.Pid}{(holder.Args.Count > 1 ? ", " + Shorten(string.Join(' ', holder.Args.Skip(1)), 60) : "")})") + ". Give one of them another port.");
+        }
         var freed = conflicts.Sum(c => c.Info.VramMiB ?? 0);
         long? free = overview.Gpu.Gpus.Count > 0 ? overview.Gpu.FreeMiB + freed : null;
         return new StartCheck(p, conflicts, busy, holders, free, notes);
     }
+
+    /// <summary>The port on this machine a profile's server listens on; null for one elsewhere, or without one.</summary>
+    private static int? LocalPort(WorkloadProfile p)
+    {
+        if (p.Kind is WorkloadProfile.Api or WorkloadProfile.Rpc || p.BaseUrl is not { } url || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        return uri.IsLoopback || uri.Host is "0.0.0.0" ? uri.Port : null;
+    }
+
+    private static string Shorten(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
+
+    private readonly Dictionary<string, string> _refused = [];
+
+    /// <summary>
+    /// The profile a refused swap was for, by the message it was refused with (what a chat shows as its error), so a
+    /// "Force the swap" there knows what to start.
+    /// </summary>
+    public string? RefusedSwap(string message) { lock (_refused) return _refused.GetValueOrDefault(message.Trim()); }
+
+    /// <summary>Starts a profile even though what it swaps out is answering a request (that request is cut off).</summary>
+    public Task<string> ForceSwapAsync(string profileId, CancellationToken ct = default) =>
+        StartAsync(profileId, new StartOptions { StopOthers = true, Force = true }, ct);
 
     /// <summary>
     /// Starts a profile: stops what is in its way (same port or group), takes the leases it needs, starts the RPC servers
@@ -429,15 +569,22 @@ public sealed class WorkloadService : IAsyncDisposable
         {
             var check = await CheckStartAsync(p.Id, ct);
             if (check.Notes.FirstOrDefault(n => n.EndsWith("already running.", StringComparison.Ordinal)) is { } running) return running;
-            if (check.Notes.FirstOrDefault(n => n.Contains(" is not there", StringComparison.Ordinal)) is { } missing) throw new InvalidOperationException(missing);
+            if (check.Notes.FirstOrDefault(n => n.Contains(" is not there", StringComparison.Ordinal) || n.StartsWith("Port ", StringComparison.Ordinal)) is { } missing) throw new InvalidOperationException(missing);
             if (check.Conflicts.Count > 0 && !options.StopOthers)
                 throw new InvalidOperationException($"In the way: {string.Join(", ", check.Conflicts.Select(c => c.Info.Name))}. Stop it first, or swap.");
             if (check.Busy.Count > 0 && !options.Force)
-                throw new InvalidOperationException($"{string.Join(", ", check.Busy.Select(c => c.Info.Name))} is answering a request right now. Wait, or force the swap.");
+            {
+                var refused = new WorkloadBusyException(p.Id, $"{string.Join(", ", check.Busy.Select(c => c.Info.Name))} is answering a request right now. Wait, or force the swap.");
+                lock (_refused) _refused[refused.Message] = p.Id;
+                throw refused;
+            }
 
             op = Begin(p.Id, WorkloadState.Starting, "Starting");
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, op.Cts.Token);
             var token = linked.Token;
+            // Others that use the card hold off while it loads (it then holds the card itself).
+            var starting = op;
+            await using var hold = p.Group.Length > 0 ? await HoldCardAsync($"avamux: starting {p.Name}", d => { starting.Detail = d; Changed?.Invoke(); }, token) : null;
             foreach (var c in check.Conflicts)
             {
                 op.Detail = $"Stopping {c.Info.Name}";
@@ -578,9 +725,35 @@ public sealed class WorkloadService : IAsyncDisposable
         lock (_gate) started = new(_state.Started);
         if (started.Count == 0) return [];
         var local = await Local.ListAsync(ct);
-        return local.Items.Where(i => i.ByAvamux && i.State is not (WorkloadState.Stopped or WorkloadState.Failed or WorkloadState.Done))
+        var list = local.Items.Where(i => i.ByAvamux && Live(i))
             .Select(i => new WorkloadEntry(Local.Id, Local.Name, Local.Machine, i)).ToList();
+        // What plugins' sources noted they started (NoteStarted), while it still runs.
+        var extra = Sources.Where(x => x != Local && x != Tasks && x != Containers).ToList();
+        foreach (var source in extra.Where(x => started.Keys.Any(k => k.StartsWith(x.Id + ":", StringComparison.Ordinal))))
+        {
+            WorkloadSnapshot snap;
+            try { snap = await source.ListAsync(ct).WaitAsync(SourceTimeout, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { continue; }
+            foreach (var key in started.Keys.Where(k => k.StartsWith(source.Id + ":", StringComparison.Ordinal)))
+            {
+                var info = snap.Items.FirstOrDefault(i => source.Id + ":" + i.Id == key);
+                if (info is not null && Live(info)) list.Add(new WorkloadEntry(source.Id, source.Name, source.Machine, info));
+                else Forget(key);
+            }
+        }
+        return list;
+
+        static bool Live(WorkloadInfo i) => i.State is not (WorkloadState.Stopped or WorkloadState.Failed or WorkloadState.Done or WorkloadState.Cancelled);
     }
+
+    /// <summary>
+    /// A plugin's source started something that outlives avamux (a front-end, a helper server): avamux then asks about
+    /// it with its own servers when it quits ("Close AI servers?"), and stops it with the source's Stop action.
+    /// </summary>
+    public void NoteStarted(string sourceId, string workloadId) { lock (_gate) { _state.Started[sourceId + ":" + workloadId] = DateTime.Now; Save(); } }
+
+    /// <summary>What <see cref="NoteStarted"/> noted has stopped (or is no longer avamux's to ask about).</summary>
+    public void NoteStopped(string sourceId, string workloadId) => Forget(sourceId + ":" + workloadId);
 
     /// <summary>Stops every server avamux started.</summary>
     public async Task StopAllStartedAsync(CancellationToken ct = default)
@@ -595,7 +768,8 @@ public sealed class WorkloadService : IAsyncDisposable
     // ---- what an AI provider needs ----
 
     /// <summary>A local model server a provider talks to, whether it answers, and the profiles that can serve that port (the last one used first).</summary>
-    public sealed record EndpointCheck(int Port, bool Answering, IReadOnlyList<WorkloadProfile> Profiles, string? Name);
+    /// <param name="Serving">With <see cref="LocalEndpoint.Alias"/>: the other model the port answers with, when it does.</param>
+    public sealed record EndpointCheck(int Port, bool Answering, IReadOnlyList<WorkloadProfile> Profiles, string? Name, string? Serving = null);
 
     /// <summary>
     /// For a provider (and model) that talks to a server on this computer, as a plugin's
@@ -611,7 +785,11 @@ public sealed class WorkloadService : IAsyncDisposable
         string? last;
         lock (_gate) last = _state.LastOnPort.GetValueOrDefault(port);
         var profiles = Profiles.Where(p => !p.Hidden && p.Port == port && p.Kind is WorkloadProfile.LlamaCpp or WorkloadProfile.ScriptKind or WorkloadProfile.CommandKind)
-            .OrderBy(p => p.Id != last).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            .OrderBy(p => endpoint.Alias is { } a && !LocalEndpoint.Serves(p.Alias.Length > 0 ? p.Alias : p.Model, a)) // the one wanted first
+            .ThenBy(p => p.Id != last).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        // Something answers, but with another model than the one wanted: what is wanted is not running.
+        if (status.Answering && endpoint.Alias is { } alias && status.Model is { } serving && !LocalEndpoint.Serves(serving, alias))
+            return new EndpointCheck(port, false, profiles, endpoint.Name, serving);
         return new EndpointCheck(port, status.Answering, profiles, endpoint.Name);
     }
 
@@ -723,4 +901,14 @@ public sealed record ServerStarted(WorkloadProfile Profile, string Url, long? Co
 /// <summary>A server on this computer that an AI provider talks to.</summary>
 /// <param name="Port">Its port.</param>
 /// <param name="Name">What the provider calls it, for messages; null for none.</param>
-public sealed record LocalEndpoint(int Port, string? Name = null);
+/// <param name="Alias">The model that must be loaded there (a server answering with another one counts as not running it).</param>
+public sealed record LocalEndpoint(int Port, string? Name = null, string? Alias = null)
+{
+    /// <summary>The constructor plugins built before <see cref="Alias"/> existed call (kept so they still load).</summary>
+    public LocalEndpoint(int Port, string? Name) : this(Port, Name, null) { }
+
+    /// <summary>Whether a server's model name (its alias, or its model file) is <paramref name="alias"/>.</summary>
+    public static bool Serves(string? serving, string alias) =>
+        serving is { Length: > 0 } && (string.Equals(serving, alias, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Path.GetFileNameWithoutExtension(serving), alias, StringComparison.OrdinalIgnoreCase));
+}

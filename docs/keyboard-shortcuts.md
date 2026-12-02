@@ -19,7 +19,8 @@ Every other key goes to the program running in the tab.
 
 | Keys | What they do |
 |---|---|
-| Ctrl+Shift+T | New terminal tab |
+| Ctrl+Shift+T | New terminal tab (the default profile) |
+| Ctrl+Shift+1…9 | New tab from that profile of the new-tab menu |
 | Ctrl+Shift+W | Close the current tab (in a split tab: the pane you are typing in) |
 | Ctrl+PageUp | Previous tab |
 | Ctrl+PageDown | Next tab |
@@ -59,6 +60,7 @@ While the page has the keyboard.
 | Ctrl+V, Shift+Insert | Paste; a picture or a copied file is saved next to the page and linked |
 | Ctrl+X / Ctrl+C / Ctrl+A | Cut / copy / select all |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
+| Down on the last line / Up on the first | To the end / the start of the page (with Shift: select to there) |
 | Right-click | Undo, redo, cut, copy, paste, delete, select all (editor menu) |
 | Alt+Left, mouse back button | Back through visited pages |
 | Alt+Right, mouse forward button | Forward through visited pages |

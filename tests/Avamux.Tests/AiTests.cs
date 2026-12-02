@@ -44,6 +44,24 @@ public class AiTests
     private static string Text(IEnumerable<AiEvent> events) => string.Concat(events.OfType<AiTextDelta>().Select(d => d.Text)).Trim();
 
     [Fact]
+    public async Task Claude_reports_its_usage_limits_and_a_chat_keeps_the_last_reading()
+    {
+        await using var b = new Box();
+        var chat = b.App.Ai.Chats.Create(new AiChatRequest { ProviderId = "claude", WorkingDirectory = b.Sandbox.Root });
+        var seen = new List<AiEvent>();
+        b.App.Ai.Chats.SessionEvent += (id, e) => { if (id == chat.Id) lock (seen) seen.Add(e); };
+        await b.App.Ai.Chats.SendAsync(chat.Id, "what is my usage").WaitAsync(TimeSpan.FromSeconds(30));
+        var limits = Assert.Single(seen.OfType<AiRateLimits>()).Windows;
+        Assert.Equal(["five_hour", "seven_day"], limits.Select(w => w.Window));
+        Assert.Equal(50, limits[0].UsedPercent);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1794384000), limits[1].ResetsAt);
+        Assert.Equal("allowed", limits[1].Status);
+        Assert.Same(limits, b.App.Ai.Chats.RateLimits["claude"].Limits.Windows);
+        Assert.Contains(seen, e => e is AiTurnFinished);
+        Assert.Null(ClaudeSession.RateLimits(new JsonObject()));
+    }
+
+    [Fact]
     public async Task Claude_streams_text_and_thinking_and_reports_context_and_its_session()
     {
         await using var b = new Box();
@@ -260,12 +278,12 @@ public class AiTests
     }
 
     [Fact]
-    public async Task Providers_are_kept_in_a_file_with_two_defaults()
+    public async Task Providers_are_kept_in_a_file_with_three_defaults()
     {
         using var box = new Sandbox();
         await using (var app = new AppServices(box.Paths))
         {
-            Assert.Equal(["claude-code", "pi"], app.Ai.Configs.Select(c => c.Id));
+            Assert.Equal(["claude-code", "pi", "avamux"], app.Ai.Configs.Select(c => c.Id));
             app.Ai.Put(new AiProviderConfig { Kind = CommandProvider.KindId, Name = "My Codex", Command = "codex", Options = { ["template"] = "exec {prompt}" } });
         }
         await using (var app = new AppServices(box.Paths))

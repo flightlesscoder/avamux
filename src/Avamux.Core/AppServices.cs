@@ -57,7 +57,10 @@ public sealed class AppServices : IAsyncDisposable
         Ai = new AiService(this);
         Speech = new SpeechService(this);
         Workloads = new Workloads.WorkloadService(this);
+        Media = new Media.MediaService(this);
         Workloads.Notice += (title, message) => Host.Notify(title, message);
+        // A chat on the avamux harness whose server is not answering gets the bar that starts it.
+        Workloads.EndpointResolvers.Add(Ai.Harness.EndpointOf);
         Commands = CommandRegistry.Build(this);
 
         // Theme sounds for the things worth hearing about.
@@ -110,6 +113,8 @@ public sealed class AppServices : IAsyncDisposable
     public SpeechService Speech { get; }
     /// <summary>AI Workloads: model servers, queue jobs, agents and tasks, profiles that start servers, models on disk.</summary>
     public Workloads.WorkloadService Workloads { get; }
+    /// <summary>Media work (pictures, video, speech, transcription, vision, receipts) on the workloads that serve it.</summary>
+    public Media.MediaService Media { get; }
     public DashboardService Dashboard { get; }
     public CommandRegistry Commands { get; }
     public DateTime Started { get; } = DateTime.Now;

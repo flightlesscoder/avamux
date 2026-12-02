@@ -21,24 +21,58 @@ namespace Avamux.Views;
 /// is; its messages; the questions and permission requests it waits on; and the message box (Enter sends, Shift+Enter
 /// is a new line; pictures and files can be pasted or dropped in).
 /// </summary>
-public sealed class ChatPage : UserControl, IPage
+public sealed partial class ChatPage : UserControl, IPage
 {
     private readonly ListBox _chats = new() { Background = Brushes.Transparent };
     private readonly TextBox _search = new() { PlaceholderText = "Search chats…", Margin = new Thickness(8, 4, 8, 6) };
     private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly ComboBox _provider = new() { MinWidth = 140 };
-    private readonly ComboBox _model = new() { MinWidth = 150, IsEditable = true };
-    private readonly ComboBox _effort = new() { MinWidth = 100 };
+    /// <summary>What the chat runs on (agent, model, effort; or media mode and preset): opens the picker.</summary>
+    private readonly Button _choice = new() { Padding = new Thickness(10, 4), MaxWidth = 420 };
+    private readonly Button _privacy = new() { Padding = new Thickness(8, 4), IsVisible = false };
+    private readonly HashSet<string> _picturesShown = [];
+
+    /// <summary>The pictures of the chat shown are hidden (blurred) until shown: a private chat's are, at first.</summary>
+    internal bool PicturesHidden => Current is { Private: true } c && !_picturesShown.Contains(c.Id);
+    /// <summary>Told when pictures are hidden or shown.</summary>
+    internal event Action? PicturesHiddenChanged;
+
+    internal void ShowPictures(bool show)
+    {
+        if (Current is not { Private: true } c) return;
+        if (show) _picturesShown.Add(c.Id); else _picturesShown.Remove(c.Id);
+        RefreshPrivacy();
+        PicturesHiddenChanged?.Invoke();
+    }
+
+    private void RefreshPrivacy()
+    {
+        var c = Current;
+        _privacy.IsVisible = c is { Private: true };
+        var hidden = PicturesHidden;
+        _privacy.Content = Ui.Row(5, new PathIcon { Data = hidden ? Icons.EyeOff : Icons.Eye, Width = 13, Height = 13 },
+            new TextBlock { Text = hidden ? "Pictures hidden" : "Pictures shown", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        ToolTip.SetTip(_privacy, "A private chat: not titled from what is in it, left out of `avamux ai chat` unless asked for, its prompt helper only on your own machines.\n" +
+            (hidden ? "Its pictures are hidden: show them." : "Its pictures are shown: hide them."));
+    }
+    private readonly PathIcon _choiceIcon = new() { Width = 14, Height = 14, Margin = new Thickness(0, 0, 7, 0) };
+    private readonly TextBlock _choiceText = new() { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    /// <summary>The provider, model and effort the header shows: the chat's, or those the next message starts a chat with.</summary>
+    private string? _shownProvider, _shownModel, _shownEffort;
+    /// <summary>Model names as providers list them, for the header (pi's and Claude Code's ids are not their names).</summary>
+    private readonly Dictionary<string, Dictionary<string, string>> _modelNames = [];
     // The model server a pi chat talks to, when it is not running: what to start (AI Workloads profiles on its port).
     private readonly Border _serverBar = new() { IsVisible = false, Padding = new Thickness(18, 8), BorderThickness = new Thickness(0, 1, 0, 0) };
     private readonly TextBlock _serverText = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly ComboBox _serverProfiles = new() { MinWidth = 220, FontSize = 12.5 };
     private readonly Button _serverStart = new() { Content = "Start", Padding = new Thickness(12, 4), FontSize = 12.5 };
     private readonly DispatcherTimer _serverTimer = new() { Interval = TimeSpan.FromSeconds(15) };
-    private bool _serverChecking, _serverStarting;
+    private bool _serverChecking, _serverStarting, _serverAgain, _fillingServer;
     private Action? _serverSoon;
     private readonly Button _folder;
     private readonly ContextRing _ring = new();
+    /// <summary>The chat's tools (shown while a tool host, the MCP plugin, is on and the provider runs tools avamux hands it).</summary>
+    private readonly Button _tools;
+    private readonly TextBlock _limits = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim, IsVisible = false };
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
     private readonly ItemsControl _messages = new();
     private readonly ObservableCollection<ChatRow> _rows = [];
@@ -53,7 +87,13 @@ public sealed class ChatPage : UserControl, IPage
         PlaceholderText = "Message… (Enter sends, Shift+Enter for a new line; paste or drop pictures and files)",
     };
     private readonly WrapPanel _chips = new() { Margin = new Thickness(0, 0, 0, 6) };
+    /// <summary>Prompt templates matching what is typed after "/" (avamux chats).</summary>
+    private readonly StackPanel _slash = new() { Spacing = 0, Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
+    /// <summary>Messages sent while the reply is being written, waiting to go.</summary>
+    private readonly StackPanel _queued = new() { Spacing = 2, Margin = new Thickness(0, 0, 0, 6), IsVisible = false };
     private readonly List<AiChatAttachment> _attachments = [];
+    /// <summary>The chat shown (null before its first message).</summary>
+    internal string? ChatId => _chatId;
     private readonly List<string> _pendingFiles = []; // attached before a chat exists
     private readonly Button _send, _stop;
     private readonly TextBlock _empty = new() { TextWrapping = TextWrapping.Wrap, Foreground = Ui.Dim, FontSize = 13.5, Margin = new Thickness(24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
@@ -69,8 +109,16 @@ public sealed class ChatPage : UserControl, IPage
     private static ChatService Chats => App.Services.Ai.Chats;
     private static AiService Ai => App.Services.Ai;
 
-    public ChatPage()
+    /// <summary>The one chat shown, when the page is a chat's own window (no list of chats, no provider to change).</summary>
+    private readonly string? _only;
+
+    public ChatPage() : this(null) { }
+
+    /// <param name="only">Shows only this chat, for a window of its own.</param>
+    /// <param name="overlay">With <paramref name="only"/>: no header and no lines of its own, to lie over a plugin's picture.</param>
+    public ChatPage(string? only, bool overlay = false)
     {
+        _only = only;
         _chats.ItemTemplate = new FuncDataTemplate<AiChat>((c, _) => c is null ? new Panel() : ChatItem(c));
         _chats.SelectionChanged += (_, _) => { if (_chats.SelectedItem is AiChat c && c.Id != _chatId) Open(c.Id); };
         // On the entry itself, not on what it shows: a right-click on its padding, or beside a short title, opens it too.
@@ -111,15 +159,24 @@ public sealed class ChatPage : UserControl, IPage
         };
 
         _folder = Ui.IconButton(Icons.FolderOpen, "The folder the agent works in", () => _ = ChooseFolderAsync(), "");
-        // The change is made after the dropdown has finished its own selection: the header is rebuilt by it.
-        _provider.SelectionChanged += (_, _) => { if (!_loadingHeader && _provider.SelectedItem is ComboBoxItem { Tag: string id }) Later(() => ConfigureAsync(provider: id)); };
-        _effort.SelectionChanged += (_, _) => { if (!_loadingHeader && _effort.SelectedItem is ComboBoxItem { Tag: string e }) Later(() => ConfigureAsync(effort: e)); };
-        _model.SelectionChanged += (_, _) => { if (!_loadingHeader && _model.SelectedItem is ComboBoxItem { Tag: string m }) Later(() => ConfigureAsync(model: m)); };
-        _model.LostFocus += (_, _) => CommitTypedModel();
-        _model.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; CommitTypedModel(); } };
-        ToolTip.SetTip(_provider, "Provider (Settings → AI Chat sets them up)");
-        ToolTip.SetTip(_model, "Model: pick one or type its name");
-        ToolTip.SetTip(_effort, "Effort / thinking");
+        _tools = Ui.IconButton(Icons.Wrench, "Tools this chat may use", () => { }, "Tools");
+        var toolsFlyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        toolsFlyout.Opening += (_, _) => toolsFlyout.Content = ToolsList();
+        _tools.Flyout = toolsFlyout;
+        _tools.IsVisible = false;
+        BuildMediaControls();
+        _choice.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { _choiceIcon, _choiceText, new PathIcon { Data = Icons.ChevronDown, Width = 10, Height = 10, Margin = new Thickness(7, 1, 0, 0), Foreground = Ui.Dim } },
+        };
+        _choice.Click += (_, _) => Later(ChooseAsync);
+        _privacy.Click += (_, _) => ShowPictures(PicturesHidden);
+        // Ctrl+M opens it from anywhere on the page (the message box too).
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.M && e.KeyModifiers == KeyModifiers.Control && _choice.IsEffectivelyVisible) { e.Handled = true; Later(ChooseAsync); }
+        }, Avalonia.Interactivity.RoutingStrategies.Bubble);
         var rename = Ui.IconButton(Icons.Pencil, "Rename this chat", () => _ = RenameAsync(_chatId));
         var header = new Border
         {
@@ -128,8 +185,9 @@ public sealed class ChatPage : UserControl, IPage
             {
                 Children =
                 {
-                    Ui.Row(6, _provider, _model, _effort, _folder, _ring).Dock(Dock.Right),
-                    Ui.Row(4, _title, rename),
+                    Ui.Row(6, _privacy, _choice, _mediaButton, _tools, _folder, _ring, _limits).Dock(Dock.Right),
+                    // A dock, not a row: the title gets the room the controls leave, and is cut short in it.
+                    new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 8, 0), Children = { rename.Dock(Dock.Right), _title.Dock(Dock.Left) } },
                 },
             },
         };
@@ -147,11 +205,11 @@ public sealed class ChatPage : UserControl, IPage
 
         _send = Ui.IconButton(Icons.Send, "Send (Enter)", () => _ = SendAsync(), "Send");
         _send.Classes.Add("accent");
-        _stop = Ui.IconButton(Icons.Stop, "Stop the reply (Esc)", () => { if (_chatId is { } id) _ = Chats.StopAsync(id); }, "Stop");
+        _stop = Ui.IconButton(Icons.Stop, "Stop the reply (Esc)", () => { if (_chatId is { } id) _ = StopAsync(id); }, "Stop");
         _stop.IsVisible = false;
         var attach = Ui.IconButton(Icons.Paperclip, "Attach pictures or files", () => _ = PickFilesAsync());
         _input.AddHandler(KeyDownEvent, OnInputKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _input.TextChanged += (_, _) => { if (_chatId is { } id && !_loadingHeader) Chats.SetDraft(id, _input.Text); };
+        _input.TextChanged += (_, _) => { if (_chatId is { } id && !_loadingHeader) Chats.SetDraft(id, _input.Text); ShowSlash(); };
         var composer = new Border
         {
             Padding = new Thickness(18, 8, 18, 12), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0),
@@ -159,6 +217,8 @@ public sealed class ChatPage : UserControl, IPage
             {
                 Children =
                 {
+                    _queued.Dock(Dock.Top),
+                    _slash.Dock(Dock.Top),
                     _chips.Dock(Dock.Top),
                     Ui.Apply(Ui.Row(4, attach, _stop, _send), r => { r.VerticalAlignment = VerticalAlignment.Bottom; r.Margin = new Thickness(8, 0, 0, 0); }).Dock(Dock.Right),
                     _input,
@@ -175,11 +235,23 @@ public sealed class ChatPage : UserControl, IPage
             Children =
             {
                 Ui.Row(6, _serverProfiles, _serverStart, Ui.Link("AI Workloads", () => App.Services.Host.Navigate("workloads:profiles"), "See and manage every model server")).Dock(Dock.Right),
-                Ui.Row(8, new PathIcon { Data = Icons.AlertCircle, Width = 14, Height = 14, Foreground = Ui.Tk("warn") }, _serverText),
+                // A dock, not a row: the text gets the room left beside the buttons, and wraps in it.
+                new DockPanel { Children = { new PathIcon { Data = Icons.AlertCircle, Width = 14, Height = 14, Foreground = Ui.Tk("warn"), Margin = new Thickness(0, 0, 8, 0) }.Dock(Dock.Left), _serverText } },
             },
         };
         _serverTimer.Tick += (_, _) => CheckServer();
+        // In an avamux chat the model is a profile: picking another one to start makes it the chat's model, so the two agree.
+        _serverProfiles.SelectionChanged += (_, _) =>
+        {
+            if (_fillingServer || _loadingHeader || _serverProfiles.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+            if (ServerChoice() is not ({ } config, var model) || !HarnessProvider.Runs(config.Kind) || model == "profile:" + id) return;
+            Later(async () => { await ConfigureAsync(model: "profile:" + id); RefreshHeader(); });
+        };
         AttachedToVisualTree += (_, _) => _serverTimer.Start();
+        // A picture the editor sends back to this chat goes in the message box.
+        Action<string, string> sent = (chat, path) => { if (chat == _chatId) AttachFile(path); };
+        AttachedToVisualTree += (_, _) => ImageEditor.SentToChat += sent;
+        DetachedFromVisualTree += (_, _) => ImageEditor.SentToChat -= sent;
         DetachedFromVisualTree += (_, _) => _serverTimer.Stop();
 
         var right = new DockPanel
@@ -193,7 +265,19 @@ public sealed class ChatPage : UserControl, IPage
                 new Panel { Children = { _scroll, _empty } },
             },
         };
-        Content = new Grid
+        if (only is not null)
+        {
+            Content = right;
+            _choice.IsVisible = _folder.IsVisible = false;
+            if (overlay)
+            {
+                header.IsVisible = false;
+                composer.BorderThickness = new Thickness(0);
+                composer.Padding = new Thickness(14, 6, 14, 12);
+                _messages.Margin = new Thickness(12, 10, 12, 10);
+            }
+        }
+        else Content = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("260,*"),
             Children =
@@ -208,13 +292,16 @@ public sealed class ChatPage : UserControl, IPage
         AddHandler(DragDrop.DropEvent, (_, e) => { var files = Dropped(e); if (files.Count == 0) return; e.Handled = true; foreach (var f in files) AttachFile(f); }, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.N && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; NewChat(); }
-            else if (e.Key == Key.Escape && _chatId is { } id && Chats.IsBusy(id)) { e.Handled = true; _ = Chats.StopAsync(id); }
+            if (e.Key == Key.N && e.KeyModifiers == KeyModifiers.Control && _only is null) { e.Handled = true; NewChat(); }
+            else if (e.Key == Key.Escape && _chatId is { } id && Chats.IsBusy(id)) { e.Handled = true; _ = StopAsync(id); }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         Chats.Changed += OnChatsChanged;
         Ai.Changed += () => Dispatcher.UIThread.Post(RefreshHeader);
+        // The MCP tools plugin switched on or off: the Tools button comes or goes.
+        App.Services.Plugins.ToolsChanged += () => Dispatcher.UIThread.Post(RefreshHeader);
         App.Services.Speech.Changed += () => Dispatcher.UIThread.Post(() => { foreach (var r in _rows) r.Notify(); });
+        if (only is not null) { Open(only); DetachedFromVisualTree += (_, _) => Chats.Changed -= OnChatsChanged; return; }
         RefreshList();
         var first = Chats.List().FirstOrDefault();
         if (first is not null) Open(first.Id); else ShowEmpty();
@@ -233,6 +320,8 @@ public sealed class ChatPage : UserControl, IPage
         var waiting = Chats.Requests(c.Id).Count > 0;
         var title = Ui.Row(5);
         if (c.Pinned) title.Children.Add(new PathIcon { Data = Icons.Pin, Width = 11, Height = 11, Foreground = Ui.Dim });
+        if (c.Private) title.Children.Add(new PathIcon { Data = Icons.Lock, Width = 11, Height = 11, Foreground = Ui.Dim });
+        if (c.ProviderId == HelpProvider.ProviderId) title.Children.Add(new PathIcon { Data = Icons.HelpCircle, Width = 11, Height = 11, Foreground = Ui.Dim });
         title.Children.Add(new TextBlock { Text = c.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200 });
         if (waiting) title.Children.Add(Ui.Dot("warn", 8));
         else if (busy) title.Children.Add(Ui.Dot("info", 8));
@@ -240,7 +329,7 @@ public sealed class ChatPage : UserControl, IPage
         return new StackPanel
         {
             Spacing = 1, Background = Brushes.Transparent,
-            Children = { title, new TextBlock { Text = $"{Ui.Ago(c.Updated)} · {provider}{(c.Model.Length > 0 ? " · " + c.Model : "")}", FontSize = 11, Foreground = Ui.Dim, TextTrimming = TextTrimming.CharacterEllipsis } },
+            Children = { title, new TextBlock { Text = $"{Ui.Ago(c.Updated)} · {provider}{(c.Model.Length > 0 ? " · " + Ai.ModelLabel(c.ProviderId, c.Model) : "")}", FontSize = 11, Foreground = Ui.Dim, TextTrimming = TextTrimming.CharacterEllipsis } },
         };
     }
 
@@ -249,6 +338,7 @@ public sealed class ChatPage : UserControl, IPage
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("Rename…", () => _ = RenameAsync(c.Id), icon: Icons.Pencil));
         menu.Items.Add(Ui.Item(c.Pinned ? "Unpin" : "Pin to the Top", () => Chats.Pin(c.Id, !c.Pinned), icon: Icons.Pin));
+        menu.Items.Add(Ui.Item(c.Private ? "Not Private" : "Make Private", () => { Chats.SetPrivate(c.Id, !c.Private); if (c.Id == _chatId) RefreshHeader(); }, icon: Icons.Lock));
         menu.Items.Add(Ui.Item("Show Its Folder", () => Avamux.Core.Shell.Open(Chats.FolderOf(c.Id))));
         menu.Items.Add(new Separator());
         menu.Items.Add(Ui.Item("Delete…", () => _ = DeleteAsync(c.Id), icon: Icons.Delete));
@@ -324,8 +414,23 @@ public sealed class ChatPage : UserControl, IPage
         _ring.Set(null, null, null);
     }
 
+    /// <summary>Whether the chat shown (or the one the next message starts) is a Help chat.</summary>
+    private bool HelpChat => !MediaChat && (Current?.ProviderId ?? _shownProvider) == HelpProvider.ProviderId;
+
+    /// <summary>A new Help chat (the command palette's "Ask about avamux…"), with a question already typed when given one.</summary>
+    public async Task NewHelpChatAsync(string? question = null)
+    {
+        NewChat();
+        await ConfigureAsync(provider: HelpProvider.ProviderId);
+        if (question is { Length: > 0 }) { _input.Text = question; _input.CaretIndex = question.Length; }
+        _input.Focus();
+    }
+
     public void NewChat()
     {
+        // Tools chosen for a chat that was never sent are dropped.
+        try { Ai.ToolHost?.ForgetChat(_draftTools); } catch { /* the plugin's problem */ }
+        _draftTools = NewDraftTools();
         ShowEmpty();
         _chats.SelectedItem = null;
         _input.Text = "";
@@ -369,14 +474,82 @@ public sealed class ChatPage : UserControl, IPage
     {
         var busy = _chatId is { } id && Chats.IsBusy(id);
         _stop.IsVisible = busy;
-        _send.IsEnabled = !busy;
+        // While a reply is being written, sending steers it (or waits for it): see SendAsync.
+        _send.IsEnabled = true;
+        _placeholder ??= _input.PlaceholderText;
+        ToolTip.SetTip(_send, busy ? "Send now: steers the reply (Enter); Alt+Enter waits until it is done" : "Send (Enter)");
+        _input.PlaceholderText = busy
+            ? (MediaChat ? "The job is running; Enter sends the next one after it, Esc stops it"
+                : "Enter steers the reply (it takes your message after the tools running now), Alt+Enter sends it after the reply, Esc stops")
+            : MediaPlaceholder ?? (HelpChat ? "Ask about avamux…" : _placeholder);
+        RefreshQueued();
+    }
+
+    private string? _placeholder;
+
+    /// <summary>What waits to be sent in this chat, above the message box, each with a button to drop it.</summary>
+    private void RefreshQueued()
+    {
+        _queued.Children.Clear();
+        var list = _chatId is { } id ? Chats.Queued(id) : [];
+        var steers = _chatId is { } cid && Chats.SteersNow(cid);
+        for (var i = 0; i < list.Count; i++)
+        {
+            var q = list[i];
+            var index = i;
+            var what = q.Steer && steers ? "Next" : "After the reply";
+            var text = q.Text.ReplaceLineEndings(" ");
+            var line = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            line.Inlines!.Add(new Avalonia.Controls.Documents.Run(what + ": ") { FontWeight = FontWeight.SemiBold, Foreground = Ui.Tk("accent") });
+            line.Inlines.Add(new Avalonia.Controls.Documents.Run(text + (q.Attachments.Count > 0 ? $"  (+{q.Attachments.Count} files)" : "")));
+            var drop = Ui.IconButton(Icons.Close, "Do not send this", () => { if (_chatId is { } c) Chats.Unqueue(c, index); RefreshQueued(); });
+            _queued.Children.Add(new DockPanel { Children = { drop.Dock(Dock.Right), line } });
+        }
+        _queued.IsVisible = list.Count > 0;
+    }
+
+    /// <summary>Stops the reply; what was waiting to be sent goes back into the message box.</summary>
+    private Task StopAsync(string id)
+    {
+        var waiting = Chats.TakeQueued(id);
+        if (waiting.Count > 0)
+        {
+            var text = string.Join("\n\n", waiting.Select(q => q.Text));
+            _input.Text = string.IsNullOrWhiteSpace(_input.Text) ? text : _input.Text + "\n\n" + text;
+            _input.CaretIndex = _input.Text.Length;
+            foreach (var a in waiting.SelectMany(q => q.Attachments)) { _attachments.Add(a); AddChip(a); }
+        }
+        RefreshQueued();
+        return Chats.StopAsync(id);
     }
 
     private void RefreshRing()
     {
         var c = Current;
         _ring.Set(c?.ContextTokens, c?.ContextWindow, c?.CostUsd);
+        _limits.Text = "";
+        _limits.IsVisible = false;
+        if (c is null || !Chats.RateLimits.TryGetValue(c.ProviderId, out var read)) return;
+        _limits.Text = LimitsText(read.Limits);
+        _limits.IsVisible = _limits.Text.Length > 0;
+        ToolTip.SetTip(_limits, LimitsTip(read.Limits, read.At));
     }
+
+    /// <summary>"5 h 50% · week 42%": the usage limits a provider last reported.</summary>
+    public static string LimitsText(AiRateLimits limits) => string.Join(" · ", limits.Windows.Where(w => w.UsedPercent is not null)
+        .Select(w => $"{WindowName(w.Window, short_: true)} {w.UsedPercent:0}%"));
+
+    public static string LimitsTip(AiRateLimits limits, DateTime at) =>
+        "Usage limits, as of " + at.ToString("HH:mm") + ":\n" + string.Join("\n", limits.Windows.Select(w =>
+            $"{WindowName(w.Window, short_: false)}: {(w.UsedPercent is { } p ? $"{p:0}% used" : w.Status ?? "")}" + (w.ResetsAt is { } r ? $", resets {r.ToLocalTime():ddd HH:mm}" : "")));
+
+    private static string WindowName(string window, bool short_) => window switch
+    {
+        "five_hour" => short_ ? "5 h" : "Five hours",
+        "seven_day" => short_ ? "week" : "Seven days",
+        "seven_day_opus" => short_ ? "week (Opus)" : "Seven days (Opus)",
+        _ => window.Replace('_', ' '),
+    };
 
     private void RefreshHeader()
     {
@@ -386,26 +559,225 @@ public sealed class ChatPage : UserControl, IPage
         {
             var chat = Current;
             var providerId = chat?.ProviderId ?? (App.Services.Config.Settings.Ai.ChatProvider is { Length: > 0 } p && Ai.Config(p) is not null ? p : Ai.Providers.FirstOrDefault()?.Id);
-            SetItems(_provider, Ai.Providers.Select(i => (i.Name, i.Id, (string?)null)).ToList(), providerId);
+            var media = providerId == Avamux.Core.Media.MediaProvider.ProviderId;
             var config = providerId is null ? null : Ai.Config(providerId);
             var kind = config is null ? null : Ai.Kind(config.Kind);
-            var effort = chat?.Effort ?? _pendingEffort ?? config?.Effort ?? "";
-            SetItems(_effort, [("Default effort", "", null), .. (kind?.Capabilities.EffortLevels ?? []).Select(l => (l, l, (string?)null))], effort);
-            if (_effort.SelectedItem is null) _effort.SelectedIndex = 0;
-            _effort.IsVisible = kind?.Capabilities.EffortLevels.Count > 0;
-            var model = chat?.Model ?? _pendingModel ?? config?.Model ?? "";
-            // Until the provider's models are known, the one in use stands alone in the list.
-            if (_model.Items.OfType<ComboBoxItem>().All(i => (string)i.Tag! != model) || _modelsOf != providerId)
-                SetItems(_model, [(model.Length > 0 ? model : "Default model", model, null)], model);
-            else _model.SelectedItem = _model.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag! == model);
-            if (config is not null && kind is not null) _ = LoadModelsAsync(config, model);
+            _shownProvider = providerId;
+            // A media chat's effort is its preset's option (Fast, Balanced, High quality, Auto).
+            _shownEffort = media ? chat?.Effort ?? _pendingEffort ?? "" : kind?.Capabilities.EffortLevels.Count > 0 ? chat?.Effort ?? _pendingEffort ?? config?.Effort ?? "" : null;
+            _tools.IsVisible = _only is null && kind is HarnessProvider && Ai.ToolHost is not null;
+            _shownModel = chat?.Model ?? _pendingModel ?? (providerId == HelpProvider.ProviderId ? App.Services.Config.Settings.Ai.HelpModel : config?.Model) ?? "";
+            if (config is not null && kind is not null && !media && !_modelNames.ContainsKey(config.Id)) _ = LoadModelsAsync(config);
             var folder = chat?.Folder ?? _pendingFolder ?? Ai.DefaultFolder;
             ((TextBlock)((StackPanel)_folder.Content!).Children.OfType<TextBlock>().FirstOrDefault()!)?.SetValue(TextBlock.TextProperty, System.IO.Path.GetFileName(folder.TrimEnd('/')));
             ToolTip.SetTip(_folder, "Works in " + folder + " (click to change)");
+            RefreshMediaControls(chat, media, _shownModel);
+            // A Help chat answers about avamux: it works in no folder.
+            if (HelpChat) _folder.IsVisible = false;
+            RefreshChoice();
+            RefreshPrivacy();
+            PicturesHiddenChanged?.Invoke();
             if (chat is null) UpdateEmpty();
-            (_serverSoon ??= Ui.Debounced(CheckServer, 300))();
+            ServerSoon();
         }
         finally { _loadingHeader = was; }
+    }
+
+    /// <summary>A model as the header shows it: its listed name, a preset's or a profile's name, else its id.</summary>
+    private string ModelName(string? providerId, string? model)
+    {
+        if (string.IsNullOrEmpty(model)) return "";
+        if (providerId is not null && _modelNames.TryGetValue(providerId, out var names) && names.TryGetValue(model, out var name)) return name;
+        return Ai.ModelLabel(providerId, model);
+    }
+
+    /// <summary>The header's choice button: "pi · Qwen3.6 35B · high", or "Media · Chroma Fine".</summary>
+    private void RefreshChoice()
+    {
+        string text, tip;
+        if (MediaChat)
+        {
+            var preset = CurrentPreset;
+            var mode = preset is null ? null : Avamux.Core.Media.MediaModes.Find(preset.Mode);
+            _choiceIcon.Data = ModelPicker.ModeIcon(mode);
+            text = preset is null ? "Media" : preset.Name == mode?.Name ? $"Media · {mode.Name}" : $"{mode?.Name} · {preset.Name}";
+            if (preset is { Options.Count: > 0 })
+            {
+                var id = _shownEffort is { Length: > 0 } e ? e : preset.Options.FirstOrDefault(o => o.Id == Avamux.Core.Media.MediaOptionLevels.Default)?.Id ?? preset.Options[0].Id;
+                text += " · " + (preset.Options.FirstOrDefault(o => o.Id.Equals(id, StringComparison.OrdinalIgnoreCase))?.Name ?? Avamux.Core.Media.MediaOptionLevels.Label(id));
+            }
+            tip = "A media chat: its mode, preset and option. Click to see them all, with what each runs on, the memory it needs and how to write for it (Ctrl+M).";
+        }
+        else if (HelpChat)
+        {
+            _choiceIcon.Data = Icons.HelpCircle;
+            var model = ModelName(HelpProvider.ProviderId, _shownModel);
+            text = model.Length > 0 ? "Help · " + model : "Help";
+            if (_shownEffort is { Length: > 0 } e) text += " · " + e;
+            tip = "A Help chat: ask about avamux. It answers from avamux's documentation and your setup, on a chat model of yours.\nClick to choose the model (Ctrl+M).";
+        }
+        else if (_shownProvider is { } id && Ai.Config(id) is { } config)
+        {
+            _choiceIcon.Data = config.Kind switch { HarnessProvider.KindId => Icons.Sparkles, "claude-code" => Icons.Robot, "pi" => Icons.Console, _ => Icons.Forum };
+            var parts = new List<string> { config.Name };
+            var model = ModelName(id, _shownModel);
+            if (model.Length > 0) parts.Add(model);
+            if (_shownEffort is { Length: > 0 } e) parts.Add(e);
+            text = string.Join(" · ", parts);
+            tip = $"{text}\nClick to choose the agent, its model and effort — with what each model can do, its context, how much of the card it takes and whether it runs (Ctrl+M).";
+        }
+        else
+        {
+            _choiceIcon.Data = Icons.Forum;
+            text = "Choose an agent";
+            tip = "No AI provider is set up yet: Settings → AI Chat.";
+        }
+        _choiceText.Text = text;
+        ToolTip.SetTip(_choice, tip);
+    }
+
+    /// <summary>Opens the picker, and applies what was chosen in it.</summary>
+    private async Task ChooseAsync()
+    {
+        var media = MediaChat;
+        var preset = CurrentPreset;
+        var current = media
+            ? new ModelPicker.Choice(true, preset?.Mode ?? Avamux.Core.Media.MediaModes.Image, preset?.Id ?? Avamux.Core.Media.MediaModes.Image, _shownEffort)
+            : new ModelPicker.Choice(false, _shownProvider ?? "", _shownModel ?? "", _shownEffort);
+        var choice = await ModelPicker.ShowAsync(this, current, kindFixed: _chatId is not null);
+        if (choice is null) return;
+        // The model Help chats start with is the one last chosen for one.
+        if (!choice.Media && choice.Source == HelpProvider.ProviderId && choice.Model.Length > 0 && choice.Model != App.Services.Config.Settings.Ai.HelpModel)
+            App.Services.Config.Set("ai.helpModel", System.Text.Json.Nodes.JsonValue.Create(choice.Model));
+        if (choice.Media)
+        {
+            // The preset's option rides in the chat's effort.
+            var option = choice.Effort ?? "";
+            if (!media) await ConfigureAsync(provider: Avamux.Core.Media.MediaProvider.ProviderId, model: choice.Model, effort: option);
+            else if (choice.Model != preset?.Id || option != (_shownEffort ?? "")) await ConfigureAsync(model: choice.Model, effort: option);
+        }
+        else
+        {
+            var provider = media || choice.Source != _shownProvider ? choice.Source : null;
+            var model = provider is not null || choice.Model != (_shownModel ?? "") ? choice.Model : null;
+            var effort = provider is not null || (choice.Effort ?? "") != (_shownEffort ?? "") ? choice.Effort ?? "" : null;
+            if (provider is null && model is null && effort is null) return;
+            await ConfigureAsync(provider: provider, model: model, effort: effort);
+        }
+        RefreshHeader();
+    }
+
+    // ---- the tools a chat may use ----
+
+    /// <summary>
+    /// Where a new chat's tool choices are kept until its first message creates it (then they move to the chat).
+    /// </summary>
+    private string _draftTools = NewDraftTools();
+    private static string NewDraftTools() => "draft-" + Guid.NewGuid().ToString("N")[..10];
+
+    /// <summary>The id tool choices are kept under: the chat, or the draft of the chat not sent yet.</summary>
+    private string ToolsChatId => _chatId ?? _draftTools;
+
+    /// <summary>
+    /// The chat's tools: a profile (a named set) or none, then every category, pack and tool with a check box. A change
+    /// applies to this chat only, and is written only where it differs from what the chat would get anyway.
+    /// </summary>
+    private Control ToolsList()
+    {
+        if (Ai.ToolHost is not { } host) return new TextBlock { Text = "Install the MCP tools plugin (Settings → Plugins) for tools." };
+        var providerId = Current?.ProviderId ?? _shownProvider ?? "";
+        var chatId = ToolsChatId;
+        var scope = new AiToolScope(providerId, chatId, Current?.Folder ?? _pendingFolder ?? Ai.DefaultFolder);
+        void Redraw() => ((Flyout)_tools.Flyout!).Content = ToolsList();
+
+        // The profile: the chat's own, or what its provider (else avamux) uses.
+        var choice = host.ChatProfile(chatId);
+        var inherited = host.ProfileFor(scope with { ChatId = null });
+        var profiles = new ComboBox { MinWidth = 260 };
+        profiles.Items.Add(new ComboBoxItem { Content = $"As the provider and avamux say ({inherited?.Name ?? "no profile"})", Tag = (string?)null });
+        profiles.Items.Add(new ComboBoxItem { Content = "No profile: the switches decide", Tag = "" });
+        foreach (var p in host.Profiles) profiles.Items.Add(new ComboBoxItem { Content = p.Name, Tag = p.Id, [ToolTip.TipProperty] = p.Description });
+        profiles.SelectedItem = profiles.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string?)i.Tag == choice) ?? profiles.Items[0];
+        profiles.SelectionChanged += (_, _) =>
+        {
+            if (profiles.SelectedItem is not ComboBoxItem item || (string?)item.Tag == host.ChatProfile(chatId)) return;
+            host.SetChatProfile(chatId, (string?)item.Tag);
+            // Single-tool changes were made against the old set: they go with it.
+            foreach (var sw in host.Switches(scope).Where(x => x.ChatOverride)) host.SetForChat(chatId, sw.Key, null);
+            Dispatcher.UIThread.Post(Redraw);
+        };
+
+        var switches = host.Switches(scope);
+        // All of them at once: each category set for this chat (what was set for single tools goes).
+        var everything = switches.Where(x => x.Level == 0).Select(x => x.Mode).Distinct().ToList();
+        var all = ModePicker(everything.Count == 1 && switches.Where(x => x.Level == 0).All(x => !x.Mixed) ? everything[0] : null, false, mode =>
+        {
+            foreach (var sw in switches.Where(x => x.Level == 0)) host.SetForChat(chatId, sw.Key, mode);
+            Redraw();
+        });
+        var buttons = Ui.Row(4,
+            new TextBlock { Text = "All", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) }, all,
+            Ui.TextButton("Reset", () =>
+            {
+                foreach (var sw in switches.Where(x => x.ChatOverride)) host.SetForChat(chatId, sw.Key, null);
+                host.SetChatProfile(chatId, null);
+                Redraw();
+            }, "Back to what the provider and avamux say"),
+            Ui.TextButton("Save as profile…", () => _ = SaveToolsAsProfileAsync(host, scope)));
+
+        var panel = new StackPanel { Spacing = 1, MinWidth = 420 };
+        panel.Children.Add(new TextBlock { Text = _chatId is null ? "Tools for the new chat" : "Tools for this chat", FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(new TextBlock { Text = "On: used freely. Ask: you are asked each time. Off: not offered.", FontSize = 11.5, Foreground = Ui.Dim, Margin = new Thickness(0, 2, 0, 0) });
+        panel.Children.Add(new TextBlock { Text = "Profile", FontSize = 11.5, Foreground = Ui.Dim, Margin = new Thickness(0, 6, 0, 2) });
+        panel.Children.Add(profiles);
+        panel.Children.Add(new Border { Child = buttons, Margin = new Thickness(0, 6, 0, 2) });
+        for (var i = 0; i < switches.Count; i++)
+        {
+            var sw = switches[i];
+            // A category's only pack, named as the category ("Files", "Files"), is not shown twice.
+            if (sw.Level == 1 && i > 0 && switches[i - 1].Level == 0 && switches[i - 1].Name == sw.Name
+                && !switches.Skip(i + 1).TakeWhile(x => x.Level > 0).Any(x => x.Level == 1)) continue;
+            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(sw.Level * 18, sw.Level == 0 ? 6 : 0, 8, 0) };
+            label.Children.Add(new TextBlock { Text = sw.Name, FontSize = sw.Level == 0 ? 13 : 12, FontWeight = sw.Level < 2 ? FontWeight.SemiBold : FontWeight.Normal, VerticalAlignment = VerticalAlignment.Center });
+            if (sw.Risk is AiToolRisk.Destructive) label.Children.Add(new TextBlock { Text = "cannot be undone", FontSize = 11, Foreground = Ui.Tk("danger"), VerticalAlignment = VerticalAlignment.Center });
+            if (sw.Mixed) label.Children.Add(new TextBlock { Text = "mixed", FontSize = 11, Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center });
+            if (sw.ChatOverride) label.Children.Add(new TextBlock { Text = "changed here", FontSize = 11, Foreground = Ui.Tk("accent"), VerticalAlignment = VerticalAlignment.Center });
+            ToolTip.SetTip(label, sw.Description);
+            var key = sw.Key;
+            var picker = ModePicker(sw.Mixed ? null : sw.Mode, sw.ChatOverride, mode =>
+            {
+                host.SetForChat(chatId, key, mode);
+                Dispatcher.UIThread.Post(Redraw);
+            });
+            panel.Children.Add(new DockPanel { Margin = new Thickness(0, 1), Children = { picker.Dock(Dock.Right), label } });
+        }
+        return new ScrollViewer { Content = panel, MaxHeight = 560 };
+    }
+
+    /// <summary>Off / Ask / On; clicking the chosen one again on a row set here goes back to what it would be otherwise.</summary>
+    internal static StackPanel ModePicker(AiToolMode? current, bool setHere, Action<AiToolMode?> changed)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var (mode, text, tip) in new[] { (AiToolMode.Off, "Off", "Not offered"), (AiToolMode.Ask, "Ask", "Asks you before each use"), (AiToolMode.On, "On", "Used freely") })
+        {
+            var b = new Avalonia.Controls.Primitives.ToggleButton { Content = text, IsChecked = current == mode, Padding = new Thickness(9, 2), MinWidth = 42, FontSize = 12, HorizontalContentAlignment = HorizontalAlignment.Center };
+            ToolTip.SetTip(b, current == mode && setHere ? tip + " (click again to follow the provider and avamux)" : tip);
+            b.Click += (_, _) => changed(current == mode && setHere ? null : mode);
+            panel.Children.Add(b);
+        }
+        return panel;
+    }
+
+    /// <summary>Saves the tools this chat has on now as a profile, and gives the chat that profile.</summary>
+    private async Task SaveToolsAsProfileAsync(IAiToolHost host, AiToolScope scope)
+    {
+        var name = await Ui.PromptAsync(Ui.Owner(this), "Save tools as a profile", "Name (\"Read only research\", \"Networking\"…)", "");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var tools = host.ToolsFor(scope).ToDictionary(t => "tool:" + t.Tool.Name, t => (AiToolMode?)(t.Ask ? AiToolMode.Ask : AiToolMode.On));
+        var saved = host.SaveProfile(new AiToolProfile("", name.Trim(), "", tools));
+        foreach (var sw in host.Switches(scope).Where(x => x.ChatOverride)) host.SetForChat(scope.ChatId!, sw.Key, null);
+        host.SetChatProfile(scope.ChatId!, saved.Id);
+        Ui.Toast(this, "Profile saved", $"{saved.Name}: {tools.Count} tools. Settings → Plugins → MCP tools edits it.");
     }
 
     // ---- the model server a pi chat needs ----
@@ -413,27 +785,50 @@ public sealed class ChatPage : UserControl, IPage
     /// <summary>Whether the local server the chosen pi provider and model talk to answers; when not, a bar offers to start one.</summary>
     private void CheckServer()
     {
-        if (_serverChecking || _serverStarting || !IsEffectivelyVisible) return;
-        var providerId = _provider.SelectedItem is ComboBoxItem { Tag: string p } ? p : null;
-        var config = providerId is null ? null : Ai.Config(providerId);
-        var model = _model.SelectedItem is ComboBoxItem { Tag: string m } ? m : config?.Model;
+        // A check still running is for what was chosen before: this one runs when it is done.
+        if (_serverChecking) { _serverAgain = true; return; }
+        if (_serverStarting || !IsEffectivelyVisible) return;
+        var (config, model) = ServerChoice();
         if (config is null) { _serverBar.IsVisible = false; return; }
         _serverChecking = true;
+        _serverAgain = false;
         Task.Run(() => App.Services.Workloads.CheckEndpointAsync(config, model)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             _serverChecking = false;
+            // The provider or model changed while it ran: what it found is about something no longer shown.
+            if (_serverAgain || ServerChoice() is var (nowConfig, nowModel) && (nowConfig?.Id != config.Id || nowModel != model)) { CheckServer(); return; }
             var check = t.IsCompletedSuccessfully ? t.Result : null;
             if (check is null || check.Answering) { _serverBar.IsVisible = false; return; }
-            var whose = check.Name is { Length: > 0 } name ? $"{config.Name}'s provider {name}" : config.Name;
-            _serverText.Text = check.Profiles.Count > 0
+            var harness = HarnessProvider.Runs(config.Kind);
+            var whose = check.Name is { Length: > 0 } name ? harness ? name : $"{config.Name}'s provider {name}" : config.Name;
+            _serverText.Text = check.Serving is { } other
+                ? $"Port {check.Port} is serving {other}, not {check.Name ?? "this chat's model"}. Start it there (that stops {other}):"
+                : check.Profiles.Count > 0
                 ? $"Nothing answers on port {check.Port} ({whose}). Start a model server there:"
                 : $"Nothing answers on port {check.Port} ({whose}), and no profile in AI Workloads serves that port.";
-            var keep = _serverProfiles.SelectedItem is ComboBoxItem { Tag: string sel } && check.Profiles.Any(p => p.Id == sel) ? sel : check.Profiles.FirstOrDefault()?.Id;
-            _serverProfiles.ItemsSource = check.Profiles.Select(p => new ComboBoxItem { Content = p.Name + (p.Context > 0 ? $" · {p.Context / 1024}K" : ""), Tag = p.Id }).ToList();
-            _serverProfiles.SelectedItem = _serverProfiles.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag! == keep);
+            // An avamux chat's model is a profile: that is the one to start. Otherwise keep what was picked, if it is still offered.
+            var wanted = harness && model is { } m && m.StartsWith("profile:", StringComparison.Ordinal) ? m["profile:".Length..] : null;
+            var keep = wanted is not null && check.Profiles.Any(p => p.Id == wanted) ? wanted
+                : check.Serving is null && _serverProfiles.SelectedItem is ComboBoxItem { Tag: string sel } && check.Profiles.Any(p => p.Id == sel) ? sel : check.Profiles.FirstOrDefault()?.Id;
+            _fillingServer = true;
+            try
+            {
+                _serverProfiles.ItemsSource = check.Profiles.Select(p => new ComboBoxItem { Content = p.Name + (p.Context > 0 ? $" · {p.Context / 1024}K" : ""), Tag = p.Id }).ToList();
+                _serverProfiles.SelectedItem = _serverProfiles.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag! == keep);
+            }
+            finally { _fillingServer = false; }
             _serverProfiles.IsVisible = _serverStart.IsVisible = check.Profiles.Count > 0;
             _serverBar.IsVisible = true;
         }));
+    }
+
+    private void ServerSoon() => (_serverSoon ??= Ui.Debounced(CheckServer, 300))();
+
+    /// <summary>The provider and model the header shows now.</summary>
+    private (AiProviderConfig? Config, string? Model) ServerChoice()
+    {
+        var config = _shownProvider is { } p ? Ai.Config(p) : null;
+        return (config, _shownModel is { Length: > 0 } m ? m : config?.Model);
     }
 
     private async Task StartServerAsync()
@@ -455,34 +850,27 @@ public sealed class ChatPage : UserControl, IPage
     private void UpdateEmpty()
     {
         if (_chatId is not null) return;
-        if (_provider.SelectedItem is not ComboBoxItem { Content: string provider })
+        if (MediaChat)
+        {
+            _empty.Text = MediaEmptyText();
+            return;
+        }
+        if (HelpChat)
+        {
+            var on = ModelName(HelpProvider.ProviderId, _shownModel) is { Length: > 0 } m ? m : "the first chat model that runs";
+            _empty.Text = "Ask anything about avamux: what a page or setting does, which of your models and settings suit a job, " +
+                "a prompt for a picture, how to edit or combine pictures, where logs are kept, why something failed.\n" +
+                $"It answers from avamux's documentation and your setup, on {on} (choose another above). It cannot see your screen or act: paste what it needs to see.";
+            return;
+        }
+        if (_shownProvider is not { } id || Ai.Config(id) is not { } config)
         {
             _empty.Text = "No AI provider is set up. Add one under Settings → AI Chat (Claude Code and pi are there to start with).";
             return;
         }
-        var model = _model.SelectedItem is ComboBoxItem { Tag: string { Length: > 0 }, Content: string name } ? $" ({name})" : "";
+        var provider = config.Name;
+        var model = ModelName(id, _shownModel) is { Length: > 0 } name ? $" ({name})" : "";
         _empty.Text = $"Type a message below to start a conversation with {provider}{model}.\nIt works in {_pendingFolder ?? Ai.DefaultFolder}.";
-    }
-
-    /// <summary>The provider whose models the model dropdown lists.</summary>
-    private string? _modelsOf;
-
-    /// <summary>
-    /// Fills a header dropdown and selects an item. The items are replaced only when they differ, and never while the
-    /// dropdown is handling a selection (callers run after it, see <see cref="Later"/>): Avalonia throws inside a
-    /// dropdown whose items are cleared then, and leaves it empty.
-    /// </summary>
-    private static void SetItems(ComboBox combo, IReadOnlyList<(string Label, string Tag, string? Tip)> items, string? selected)
-    {
-        var now = combo.Items.OfType<ComboBoxItem>().Select(i => (i.Content as string, i.Tag as string));
-        if (!now.SequenceEqual(items.Select(i => ((string?)i.Label, (string?)i.Tag))))
-        {
-            combo.SelectedItem = null;
-            combo.Items.Clear();
-            foreach (var (label, tag, tip) in items)
-                combo.Items.Add(Ui.Apply(new ComboBoxItem { Content = label, Tag = tag }, i => { if (tip is not null) ToolTip.SetTip(i, tip); }));
-        }
-        combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag! == selected);
     }
 
     /// <summary>Runs a header change once the event that asked for it is over, and says when it fails.</summary>
@@ -492,30 +880,16 @@ public sealed class ChatPage : UserControl, IPage
         catch (Exception ex) { Ui.Toast(this, "AI Chat", ex.GetBaseException().Message); }
     });
 
-    private async Task LoadModelsAsync(AiProviderConfig config, string current)
+    /// <summary>Learns a provider's model names (for the header), and shows them when they come.</summary>
+    private async Task LoadModelsAsync(AiProviderConfig config)
     {
-        var models = await Ai.ModelsAsync(config.Id);
-        if ((Current?.ProviderId ?? (_provider.SelectedItem as ComboBoxItem)?.Tag as string) is { } shown && shown != config.Id) return;
-        var was = _loadingHeader;
-        _loadingHeader = true;
-        try
-        {
-            var items = models.Select(m => (m.Name, m.Id, m.Note)).ToList();
-            if (current.Length > 0 && models.All(m => m.Id != current)) items.Add((current, current, null));
-            if (items.Count == 0) return;
-            SetItems(_model, items, current);
-            if (_model.SelectedItem is null) _model.SelectedIndex = 0;
-            _modelsOf = config.Id;
-            UpdateEmpty();
-        }
-        finally { _loadingHeader = was; }
-    }
-
-    private void CommitTypedModel()
-    {
-        var typed = (_model.Text ?? "").Trim();
-        if (typed.Length == 0 || _model.Items.OfType<ComboBoxItem>().Any(i => i.Content as string == typed)) return;
-        Later(() => ConfigureAsync(model: typed));
+        _modelNames[config.Id] = [];
+        IReadOnlyList<AiModel> models;
+        try { models = await Ai.ModelsAsync(config.Id); }
+        catch { _modelNames.Remove(config.Id); return; }
+        _modelNames[config.Id] = models.Where(m => m.Id.Length > 0).GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First().Name);
+        RefreshChoice();
+        UpdateEmpty();
     }
 
     internal async Task ConfigureAsync(string? provider = null, string? model = null, string? effort = null, string? folder = null)
@@ -533,7 +907,9 @@ public sealed class ChatPage : UserControl, IPage
             _pendingEffort = effort ?? _pendingEffort;
             _pendingFolder = folder ?? _pendingFolder;
             if (provider is not null || folder is not null) RefreshHeader();
-            else UpdateEmpty();
+            else { UpdateEmpty(); RefreshBusy(); }
+            // Another model may need another server: the bar that offers to start one follows.
+            if (model is not null) ServerSoon();
             return;
         }
         await RunAsync(() => Chats.ConfigureAsync(id, provider, model, effort, folder));
@@ -560,18 +936,25 @@ public sealed class ChatPage : UserControl, IPage
         finally { RefreshBusy(); }
     }
 
-    private async Task SendAsync()
+    private async Task SendAsync(bool steer = true)
     {
         var text = (_input.Text ?? "").Trim();
         if (text.Length == 0 && _attachments.Count == 0 && _pendingFiles.Count == 0) return;
         if (_chatId is null)
         {
-            if (Ai.Providers.Count == 0) { Ui.Toast(this, "No AI provider is set up", "Add one under Settings → AI Chat."); return; }
+            if (Ai.Providers.Count == 0 && !MediaChat) { Ui.Toast(this, "No AI provider is set up", "Add one under Settings → AI Chat."); return; }
             var chat = Chats.Create(new AiChatRequest
             {
-                ProviderId = _provider.SelectedItem is ComboBoxItem { Tag: string p } ? p : null, Model = _pendingModel, Effort = _pendingEffort, WorkingDirectory = _pendingFolder,
+                ProviderId = MediaChat ? Avamux.Core.Media.MediaProvider.ProviderId : _shownProvider,
+                Model = _pendingModel ?? (MediaChat ? Avamux.Core.Media.MediaModes.Image : null), Effort = _pendingEffort, WorkingDirectory = _pendingFolder,
             });
             _pendingModel = _pendingEffort = _pendingFolder = null;
+            // Settings chosen before the first message become the chat's.
+            foreach (var (k, v) in _pendingMedia) Chats.SetMediaSetting(chat.Id, k, v);
+            _pendingMedia.Clear();
+            // Tools chosen before the first message become the chat's.
+            try { Ai.ToolHost?.MoveChat(_draftTools, chat.Id); } catch (Exception ex) { Avamux.Core.Logging.Log.Warn("ai", "Could not keep the chat's tools: " + ex.Message); }
+            _draftTools = NewDraftTools();
             Open(chat.Id);
             foreach (var f in _pendingFiles) AttachFile(f);
             _pendingFiles.Clear();
@@ -582,23 +965,89 @@ public sealed class ChatPage : UserControl, IPage
         _chips.Children.Clear();
         _input.Text = "";
         _stick = true;
-        var send = Chats.SendAsync(id, text, attachments);
+        if (Chats.IsBusy(id))
+        {
+            // The reply is still being written: this steers it, or waits for it.
+            await Chats.QueueAsync(id, text, attachments, steer);
+            RefreshQueued();
+            return;
+        }
+        var send = Chats.SendTypedAsync(id, text, attachments); // the chat's owner (a plugin) may add to it
         RefreshBusy();
         await RunAsync(() => send);
     }
 
     private void OnInputKey(object? sender, KeyEventArgs e)
     {
+        // Tab takes the first prompt template offered.
+        if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && _slash.IsVisible && _slashFirst is { } first)
+        {
+            e.Handled = true;
+            UseSlash(first);
+            return;
+        }
         if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
         {
             e.Handled = true;
-            if (_send.IsEnabled) _ = SendAsync();
+            // Alt+Enter: while a reply is being written, send this after it rather than steering it.
+            if (_send.IsEnabled) _ = SendAsync(steer: !e.KeyModifiers.HasFlag(KeyModifiers.Alt));
             return;
         }
         var paste = e.Key == Key.V && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) || e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift;
         if (!paste) return;
         e.Handled = true;
         _ = PasteAsync();
+    }
+
+    // ---- prompt templates ----
+
+    private (string Folder, DateTime At, List<HarnessTemplates.Template> List)? _templates;
+    private string? _slashFirst;
+
+    private List<HarnessTemplates.Template> Templates(string folder)
+    {
+        if (_templates is { } t && t.Folder == folder && DateTime.UtcNow - t.At < TimeSpan.FromSeconds(10)) return t.List;
+        var list = HarnessTemplates.Load(folder, Ai.Dir);
+        _templates = (folder, DateTime.UtcNow, list);
+        return list;
+    }
+
+    /// <summary>While "/name" is being typed in an avamux chat: the prompt templates (and /compact) it could be, to click or Tab to.</summary>
+    private void ShowSlash()
+    {
+        var text = _input.Text ?? "";
+        var providerId = Current?.ProviderId ?? _shownProvider;
+        var harness = providerId is not null && Ai.Config(providerId) is { } cfg && Ai.Kind(cfg.Kind) is HarnessProvider;
+        _slashFirst = null;
+        if (!harness || !text.StartsWith('/') || text.Any(char.IsWhiteSpace)) { _slash.IsVisible = false; return; }
+        var typed = text[1..];
+        var offers = new List<(string Name, string? Hint, string Description)> { ("compact", "[what to focus on]", "Summarize the conversation so far, and go on from the summary") };
+        offers.AddRange(Templates(Current?.Folder ?? _pendingFolder ?? Ai.DefaultFolder).Select(t => (t.Name, t.Hint, t.Description)));
+        var matches = offers.Where(o => o.Name.StartsWith(typed, StringComparison.OrdinalIgnoreCase)).Take(8).ToList();
+        _slash.Children.Clear();
+        if (matches.Count == 0 || matches.Count == 1 && matches[0].Name == typed) { _slash.IsVisible = false; return; }
+        _slashFirst = matches[0].Name;
+        foreach (var (name, hint, description) in matches)
+        {
+            var line = new TextBlock { FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
+            line.Inlines!.Add(new Avalonia.Controls.Documents.Run("/" + name) { FontWeight = FontWeight.SemiBold });
+            if (hint is { Length: > 0 }) line.Inlines.Add(new Avalonia.Controls.Documents.Run("  " + hint) { Foreground = Ui.Dim });
+            if (description.Length > 0) line.Inlines.Add(new Avalonia.Controls.Documents.Run("  —  " + description) { Foreground = Ui.Dim });
+            var button = new Button { Content = line, Classes = { "flat" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 3) };
+            var n = name;
+            button.Click += (_, _) => UseSlash(n);
+            _slash.Children.Add(button);
+        }
+        ToolTip.SetTip(_slash, "Tab takes the first");
+        _slash.IsVisible = true;
+    }
+
+    private void UseSlash(string name)
+    {
+        _input.Text = "/" + name + " ";
+        _input.CaretIndex = _input.Text.Length;
+        _slash.IsVisible = false;
+        _input.Focus();
     }
 
     /// <summary>Paste: copied files and pictures become attachments; text goes into the box.</summary>
@@ -789,6 +1238,7 @@ public sealed class ChatPage : UserControl, IPage
     private void AutoSpeak()
     {
         if (!App.Services.Config.Settings.Ai.Tts.AutoSpeak || !App.Services.Speech.Enabled) return;
+        if (Current?.Owner is not null) return; // its plugin reads it aloud, in its own voice
         var last = _rows.LastOrDefault()?.Message;
         if (last is null || last.Role != "assistant") return;
         if (_autoSpokenId != last.Id)
@@ -863,4 +1313,13 @@ public sealed class AppChatHost(MainWindow window) : IAiChatHost
         window.Navigate("chat");
         window.Page<ChatPage>("chat")?.Open(chatId);
     }).GetTask();
+
+    public Task<IPluginWindow> ShowChatWindowAsync(string chatId, string title, PluginWindowOptions options) => Dispatcher.UIThread.InvokeAsync(() =>
+    {
+        var w = new PluginWindow(title, new ChatPage(only: chatId), options);
+        w.ShowPlaced();
+        return (IPluginWindow)w;
+    }).GetTask();
+
+    public object CreateChatView(string chatId, bool overlay) => new ChatPage(only: chatId, overlay: overlay);
 }

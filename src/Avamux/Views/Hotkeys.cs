@@ -41,7 +41,8 @@ public static class Hotkeys
             ]),
             new("Terminals", "Every other key goes to the program running in the tab.",
             [
-                E("New terminal tab", "Ctrl+Shift+T"),
+                E("New terminal tab (the default profile)", "Ctrl+Shift+T"),
+                E("New tab from profile 1 to 9 of the new-tab menu", "Ctrl+Shift+1…9"),
                 E("Close the current tab (in a split tab: the pane you are typing in)", "Ctrl+Shift+W"),
                 E("Previous tab", "Ctrl+PageUp"),
                 E("Next tab", "Ctrl+PageDown"),

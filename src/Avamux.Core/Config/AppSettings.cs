@@ -64,6 +64,12 @@ public sealed class TerminalSettings
     /// <summary>An agent that has printed nothing for this long is taken to be waiting for input.</summary>
     public double AgentIdleSeconds { get; set; } = 3;
     public bool NotifyAgentWaiting { get; set; } = true;
+    /// <summary>Ways to start a tab (a shell, ssh to a host, a container), offered by the new-tab button's menu. None: your shell.</summary>
+    public List<Terminal.TerminalProfile> Profiles { get; set; } = [];
+    /// <summary>Name of the profile Ctrl+Shift+T and the new-tab button start. Empty: the first.</summary>
+    public string DefaultProfile { get; set; } = "";
+    /// <summary>Also offer the shells installed here and the distrobox and toolbox containers.</summary>
+    public bool DetectProfiles { get; set; } = true;
 }
 
 public sealed class WatchingSettings
@@ -203,8 +209,12 @@ public sealed class AiSettings
     public string WorkloadScripts { get; set; } = "";
     /// <summary>Folders AI Workloads searches for model files, besides the usual places (comma separated).</summary>
     public string WorkloadModels { get; set; } = "";
+    /// <summary>Where media work runs when another machine can run it too: local-first, remote-first, local-only or remote-only.</summary>
+    public string Placement { get; set; } = "local-first";
     /// <summary>The provider new chats start with (an id from Settings → AI Chat). Empty: the first one.</summary>
     public string ChatProvider { get; set; } = "";
+    /// <summary>The chat model Help chats (questions about avamux) start with, as the model picker's Help tab names it. Empty: a running one.</summary>
+    public string HelpModel { get; set; } = "";
     /// <summary>The agent's working folder for chats and actions. Empty: the wiki folder.</summary>
     public string ChatFolder { get; set; } = "";
     /// <summary>Show the model's thinking (when the provider shows it) open rather than folded away.</summary>

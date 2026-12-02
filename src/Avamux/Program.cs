@@ -41,6 +41,13 @@ internal static class Program
                 setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
                 setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", 0);
             }
+            // Once JavaScriptCore starts in this process (any JS result read back from a page), it takes over SIGSEGV for
+            // WebAssembly bounds checks and VM traps and hands .NET only what it does not want. .NET turns SIGSEGV into
+            // NullReferenceException, and through JSC's handler that ends in a runaway signal recursion: one null reference,
+            // even a caught one, killed avamux with a stack overflow (2026-11-26, switching a plugin off). With both off, JSC
+            // leaves SIGSEGV, SIGBUS, SIGILL and SIGFPE to .NET; only its GC's SIGUSR1 remains (which .NET does not use).
+            setenv("JSC_useWasmFaultSignalHandler", "0", 0);
+            setenv("JSC_usePollingTraps", "1", 0);
         }
 
         try

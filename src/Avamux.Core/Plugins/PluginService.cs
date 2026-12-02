@@ -21,6 +21,10 @@ public sealed class PluginEntry
     /// <summary>The DLL (or for a folder plugin, the folder) it comes from; empty for built-in plugins.</summary>
     public string Location { get; set; } = "";
     public bool Enabled { get; set; } = true;
+    /// <summary>Starts switched off until switched on (<c>"enabledByDefault": false</c> in its plugin.json).</summary>
+    public bool StartsOff { get; init; }
+    /// <summary>Whether its code has been loaded. A plugin whose plugin.json names it is loaded only once it is switched on.</summary>
+    public bool Loaded => Factory is not null || WatchOnly.Count > 0 || Source == PluginSource.Page;
     /// <summary>Why it could not be loaded or switched on, if it could not.</summary>
     public string? Error { get; set; }
     /// <summary>What it adds, in words: "menu items", "watch kinds: http-status", "a page in the navigation" …</summary>
@@ -33,6 +37,8 @@ public sealed class PluginEntry
     public IReadOnlyList<Func<object>> SettingsViews => Context?.SettingsViews ?? [];
 
     internal Func<IAvamuxPlugin>? Factory { get; set; }
+    /// <summary>The DLL to load when it is switched on, for a plugin listed from its plugin.json and not loaded yet.</summary>
+    internal string? Dll { get; set; }
     internal IAvamuxPlugin? Instance { get; set; }
     internal PluginContext? Context { get; set; }
     internal List<IWatchProvider> WatchOnly { get; } = [];
@@ -50,7 +56,10 @@ public interface IPluginUi
     Task<string?> PromptAsync(string title, string label, string initial);
     Task<bool> ConfirmAsync(string title, string message, string action);
     IPluginWindow ShowWindow(string title, object content, double width, double height);
+    IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options);
     Task SpeakAsync(string text);
+    /// <summary>A web page as a control (see <see cref="IPluginContext.CreateWebView"/>).</summary>
+    object CreateWebView(string url, string? title);
 }
 
 public sealed class NullPluginUi : IPluginUi
@@ -62,7 +71,9 @@ public sealed class NullPluginUi : IPluginUi
     public Task<string?> PromptAsync(string title, string label, string initial) => Task.FromResult<string?>(null);
     public Task<bool> ConfirmAsync(string title, string message, string action) => Task.FromResult(false);
     public IPluginWindow ShowWindow(string title, object content, double width, double height) => throw new NotSupportedException("There is no window to show it in.");
+    public IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options) => throw new NotSupportedException("There is no window to show it in.");
     public Task SpeakAsync(string text) => Task.CompletedTask;
+    public object CreateWebView(string url, string? title) => throw new NotSupportedException("There is no window to show it in.");
 }
 
 /// <summary>
@@ -133,7 +144,7 @@ public sealed class PluginService
         lock (_gate)
         {
             if (_entries.Any(e => e.Id == entry.Id)) { Log.Warn("plugin", $"Two plugins have the id '{entry.Id}'; only the first is used ({entry.Location})."); return; }
-            entry.Enabled = !_state.Disabled.Contains(entry.Id);
+            entry.Enabled = entry.StartsOff ? _state.Enabled.Contains(entry.Id) : !_state.Disabled.Contains(entry.Id);
             _entries.Add(entry);
         }
     }
@@ -147,7 +158,74 @@ public sealed class PluginService
         var dir = _app.Paths.PluginsDir;
         foreach (var dll in Directory.EnumerateFiles(dir, "*.dll")) LoadDll(dll, dll);
         foreach (var sub in Directory.EnumerateDirectories(dir).Where(d => !Path.GetFileName(d).StartsWith('.')))
-            foreach (var dll in Candidates(sub)) LoadDll(dll, sub);
+            LoadFolder(sub);
+    }
+
+    /// <summary>
+    /// A plugin folder's entries. One whose plugin.json gives its id and name (and its DLL as "assembly") is listed from
+    /// that alone, and its DLL is loaded only when it is switched on: a plugin that is off costs nothing. Otherwise its
+    /// DLLs are loaded to find the plugins in them.
+    /// </summary>
+    private List<PluginEntry> LoadFolder(string folder, bool quiet = true)
+    {
+        if (Manifest(folder) is { } m)
+        {
+            var dll = Path.Combine(folder, m.Assembly);
+            if (!File.Exists(dll))
+            {
+                if (!quiet) throw new FileNotFoundException($"{folder}/plugin.json names {m.Assembly}, which is not there.");
+                Log.Warn("plugin", $"{folder}/plugin.json names {m.Assembly}, which is not there.");
+                return [];
+            }
+            string version;
+            try { version = AssemblyName.GetAssemblyName(dll).Version?.ToString(3) ?? ""; } // reads the file's metadata, loads nothing
+            catch { version = ""; }
+            var entry = new PluginEntry { Id = m.Id, Name = m.Name, Description = m.Description, Version = version, Source = PluginSource.Folder, Location = folder, StartsOff = m.StartsOff, Dll = dll };
+            Add(entry);
+            Log.Info("plugin", $"Found {m.Id} in {folder} (plugin.json)");
+            return [entry];
+        }
+        var added = new List<PluginEntry>();
+        foreach (var dll in Candidates(folder)) added.AddRange(LoadDll(dll, folder, quiet));
+        return added;
+    }
+
+    private sealed record PluginManifest(string Id, string Name, string Description, string Assembly, bool StartsOff);
+
+    /// <summary>A plugin folder's plugin.json, when it says enough to list the plugin without loading it.</summary>
+    private static PluginManifest? Manifest(string folder)
+    {
+        var file = Path.Combine(folder, "plugin.json");
+        if (!File.Exists(file)) return null;
+        try
+        {
+            if (JsonUtil.Parse(File.ReadAllText(file)) is not JsonObject o) return null;
+            string? Str(string key) => o[key] is JsonValue v && v.TryGetValue<string>(out var x) && x.Length > 0 ? x : null;
+            if (Str("id") is not { } id || Str("name") is not { } name || Str("assembly") is not { } assembly) return null;
+            var off = o["enabledByDefault"] is JsonValue d && d.TryGetValue<bool>(out var on) && !on;
+            return new PluginManifest(id, name, Str("description") ?? "", assembly, off);
+        }
+        catch (Exception ex) { Log.Warn("plugin", $"{file}: {ex.Message}"); return null; }
+    }
+
+    /// <summary>Loads the DLL of a plugin listed from its plugin.json, the first time it is switched on.</summary>
+    private void LoadCode(PluginEntry e)
+    {
+        var types = PluginLoader.Types(PluginLoader.Load(e.Dll!));
+        var plugins = PluginLoader.Implementing<IAvamuxPlugin>(types);
+        foreach (var t in plugins)
+        {
+            var probe = (IAvamuxPlugin)Activator.CreateInstance(t)!;
+            if (probe.Id != e.Id) continue;
+            e.Factory = () => (IAvamuxPlugin)Activator.CreateInstance(t)!;
+            e.Instance = probe;
+            e.Version = VersionOf(t.Assembly);
+            e.Dll = null;
+            return;
+        }
+        throw new InvalidOperationException(plugins.Count == 0
+            ? $"{Path.GetFileName(e.Dll)} has no class that implements Avamux.Plugins.IAvamuxPlugin."
+            : $"{Path.GetFileName(e.Dll)} has no plugin with the id '{e.Id}' that its plugin.json gives.");
     }
 
     /// <summary>
@@ -265,6 +343,7 @@ public sealed class PluginService
         }
         try
         {
+            if (e.Factory is null && e.Dll is not null) LoadCode(e);
             e.Instance ??= e.Factory!();
             e.Context = new PluginContext(_app, this, e);
             e.Instance.Activate(e.Context);
@@ -277,6 +356,7 @@ public sealed class PluginService
             var problem = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
             e.Error = problem.Message;
             Log.Error("plugin", $"{e.Name} could not be switched on", problem);
+            e.Context?.StopProcesses();
             e.Context?.RemoveAll();
             e.Context = null;
         }
@@ -292,6 +372,8 @@ public sealed class PluginService
         if (e.Instance is null || e.Context is null) return;
         try { e.Instance.Deactivate(); }
         catch (Exception ex) { Log.Warn("plugin", $"{e.Name} failed while switching off: {ex.Message}"); }
+        try { e.Context.StopProcesses(); }
+        catch (Exception ex) { Log.Warn("plugin", $"{e.Name}'s programs could not all be ended: {ex.Message}"); }
         e.Context.RemoveAll();
         e.Context = null;
         e.Instance = null; // a new instance next time it is switched on
@@ -307,7 +389,9 @@ public sealed class PluginService
         lock (_gate)
         {
             _state.Disabled.Remove(e.Id);
+            _state.Enabled.Remove(e.Id);
             if (!enabled) _state.Disabled.Add(e.Id);
+            else if (e.StartsOff) _state.Enabled.Add(e.Id);
             Save();
         }
         if (enabled) Activate(e); else Deactivate(e);
@@ -323,8 +407,8 @@ public sealed class PluginService
         var siblings = Entries.Where(x => x.Location == e.Location).ToList();
         foreach (var s in siblings) Deactivate(s);
         lock (_gate) _entries.RemoveAll(x => x.Location == e.Location);
-        var dlls = File.Exists(e.Location) ? [e.Location] : Candidates(e.Location).ToList();
-        foreach (var dll in dlls) foreach (var added in LoadDll(dll, e.Location, quiet: false)) if (added.Enabled) Activate(added);
+        var found = File.Exists(e.Location) ? LoadDll(e.Location, e.Location, quiet: false) : LoadFolder(e.Location, quiet: false);
+        foreach (var added in found) if (added.Enabled) Activate(added);
         Changed?.Invoke();
     }
 
@@ -332,8 +416,36 @@ public sealed class PluginService
     /// Copies a plugin (its DLL and what it needs, or a whole folder) into the plugins folder and switches it on.
     /// Returns the plugins it holds.
     /// </summary>
+    /// <summary>A plugin that ships with avamux but is not installed until asked for (in plugins-available beside avamux).</summary>
+    public sealed record AvailablePlugin(string Id, string Name, string Description, string Folder);
+
+    /// <summary>Where the plugins that ship with avamux, ready to install, are. Tests point it elsewhere.</summary>
+    public string AvailableDir { get; set; } = Path.Combine(AppContext.BaseDirectory, "plugins-available");
+
+    /// <summary>The plugins that ship with avamux and are not installed (a plugin.json with id, name and description in each folder).</summary>
+    public List<AvailablePlugin> Available()
+    {
+        if (!Directory.Exists(AvailableDir)) return [];
+        var list = new List<AvailablePlugin>();
+        foreach (var dir in Directory.EnumerateDirectories(AvailableDir))
+        {
+            try
+            {
+                if (JsonUtil.Parse(File.ReadAllText(Path.Combine(dir, "plugin.json"))) is not JsonObject o || o["id"]?.GetValue<string>() is not { Length: > 0 } id) continue;
+                if (Find(id) is not null) continue;
+                list.Add(new AvailablePlugin(id, o["name"]?.GetValue<string>() ?? id, o["description"]?.GetValue<string>() ?? "", dir));
+            }
+            catch { /* not a plugin folder */ }
+        }
+        return list.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Installs a plugin from a DLL or folder, or one that ships with avamux by its id (see <see cref="Available"/>).</summary>
     public List<PluginEntry> Install(string path)
     {
+        if (!path.Contains('/') && !path.Contains('\\') && !File.Exists(path) && !Directory.Exists(path)
+            && Available().FirstOrDefault(p => string.Equals(p.Id, path, StringComparison.OrdinalIgnoreCase) || string.Equals(p.Name, path, StringComparison.OrdinalIgnoreCase)) is { } shipped)
+            path = shipped.Folder;
         var full = Path.GetFullPath(CustomPagesPath(path));
         string dll;
         string sourceDir;
@@ -345,15 +457,24 @@ public sealed class PluginService
         else if (File.Exists(full) && full.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) { dll = full; sourceDir = Path.GetDirectoryName(full)!; }
         else throw new FileNotFoundException($"No plugin DLL or folder at {full}.");
 
-        // Look inside before copying anything: a DLL without plugins is refused.
-        var types = PluginLoader.Types(PluginLoader.Load(dll));
-        var plugins = PluginLoader.Implementing<IAvamuxPlugin>(types);
-        if (plugins.Count == 0 && PluginLoader.Implementing<IWatchProvider>(types).Count == 0)
-            throw new InvalidOperationException($"{Path.GetFileName(dll)} has no class that implements Avamux.Plugins.IAvamuxPlugin or IWatchProvider. (Page plugins are added under Settings → Custom pages.)");
-        var id = plugins.Count > 0 ? ((IAvamuxPlugin)Activator.CreateInstance(plugins[0])!).Id : Path.GetFileNameWithoutExtension(dll);
+        // Look inside before copying anything: a DLL without plugins is refused. A folder whose plugin.json names the
+        // plugin is taken at its word, so a plugin that starts off is not loaded by installing it either.
+        string id;
+        var described = Directory.Exists(full) ? Manifest(full) : null;
+        var hasPlugin = described is not null;
+        if (described is not null) id = described.Id;
+        else
+        {
+            var types = PluginLoader.Types(PluginLoader.Load(dll));
+            var plugins = PluginLoader.Implementing<IAvamuxPlugin>(types);
+            if (plugins.Count == 0 && PluginLoader.Implementing<IWatchProvider>(types).Count == 0)
+                throw new InvalidOperationException($"{Path.GetFileName(dll)} has no class that implements Avamux.Plugins.IAvamuxPlugin or IWatchProvider. (Page plugins are added under Settings → Custom pages.)");
+            hasPlugin = plugins.Count > 0;
+            id = hasPlugin ? ((IAvamuxPlugin)Activator.CreateInstance(plugins[0])!).Id : Path.GetFileNameWithoutExtension(dll);
+        }
         var folderName = string.Concat(id.Split(Path.GetInvalidFileNameChars())).Replace(':', '-');
         var target = Path.Combine(_app.Paths.PluginsDir, folderName);
-        if (Entries.Any(e => e.Source == PluginSource.Folder && (e.Location == target || plugins.Count > 0 && e.Id == id)))
+        if (Entries.Any(e => e.Source == PluginSource.Folder && (e.Location == target || hasPlugin && e.Id == id)))
             throw new InvalidOperationException($"A plugin '{id}' is installed already. Uninstall it first, or reload it after copying the new build over it.");
         Directory.CreateDirectory(target);
         if (Directory.Exists(full)) CopyFolder(full, target);
@@ -370,8 +491,7 @@ public sealed class PluginService
             }
             File.WriteAllText(Path.Combine(target, "plugin.json"), new JsonObject { ["assembly"] = Path.GetFileName(dll) }.ToJsonString());
         }
-        var added = new List<PluginEntry>();
-        foreach (var candidate in Candidates(target)) added.AddRange(LoadDll(candidate, target, quiet: false));
+        var added = LoadFolder(target, quiet: false);
         foreach (var e in added) if (e.Enabled) Activate(e);
         Changed?.Invoke();
         return added;
@@ -414,7 +534,7 @@ public sealed class PluginService
         lock (_gate)
         {
             _entries.RemoveAll(x => x.Location == e.Location);
-            foreach (var s in siblings) _state.Disabled.Remove(s.Id);
+            foreach (var s in siblings) { _state.Disabled.Remove(s.Id); _state.Enabled.Remove(s.Id); }
             Save();
         }
         Log.Info("plugin", $"Uninstalled {e.Name} ({full})");
@@ -452,11 +572,36 @@ public sealed class PluginService
     /// <summary>AI provider kinds added by switched-on plugins.</summary>
     public List<IAiProvider> AiProviders() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.AiProviders).ToList();
 
+    /// <summary>Tool packs added by switched-on plugins.</summary>
+    public List<AiToolPack> ToolPacks() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Packs).ToList();
+
+    /// <summary>What hands tools to models (the MCP plugin), when a switched-on plugin is one.</summary>
+    public IAiToolHost? ToolHost() => Entries.Where(e => e.Context is not null).Select(e => e.Context!.Host).FirstOrDefault(h => h is not null);
+
+    /// <summary>Raised when tool packs or the tool host came or went.</summary>
+    public event Action? ToolsChanged;
+    internal void RaiseToolsChanged() { try { ToolsChanged?.Invoke(); } catch (Exception ex) { Log.Warn("plugin", "A tools handler failed: " + ex.Message); } }
+
     /// <summary>Workload sources added by switched-on plugins.</summary>
     public List<IWorkloadSource> WorkloadSources() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.WorkloadSources).ToList();
 
     /// <summary>Lease providers added by switched-on plugins.</summary>
     public List<IWorkloadLeaseProvider> LeaseProviders() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.LeaseProviders).ToList();
+
+    /// <summary>The pages switched-on plugins add to the navigation, in the order the plugins were found.</summary>
+    public List<(PluginEntry Plugin, PluginPage Page)> Pages() =>
+        Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Pages.Select(p => (e, p))).ToList();
+
+    /// <summary>The key the window knows a plugin page by.</summary>
+    public const string PageKeyPrefix = "plugin:";
+
+    /// <summary>A plugin page by its key, id or name (case ignored).</summary>
+    public PluginPage? FindPage(string keyIdOrName)
+    {
+        var id = keyIdOrName.StartsWith(PageKeyPrefix, StringComparison.Ordinal) ? keyIdOrName[PageKeyPrefix.Length..] : keyIdOrName;
+        var pages = Pages();
+        return pages.FirstOrDefault(p => p.Page.Id == id).Page ?? pages.FirstOrDefault(p => string.Equals(p.Page.Name, keyIdOrName, StringComparison.OrdinalIgnoreCase)).Page;
+    }
 
     internal void ContributionsChanged() => Changed?.Invoke();
 
@@ -469,6 +614,8 @@ public sealed class PluginService
     private sealed class PluginState
     {
         public List<string> Disabled { get; set; } = [];
+        /// <summary>Plugins that start off (see <see cref="PluginEntry.StartsOff"/>) and were switched on.</summary>
+        public List<string> Enabled { get; set; } = [];
     }
 }
 
@@ -497,21 +644,37 @@ internal sealed class PluginContext : IPluginContext
     public List<IWorkloadLeaseProvider> LeaseProviders { get; } = [];
     public List<IWatchProvider> WatchProviders { get; } = [];
     public List<Func<object>> SettingsViews { get; } = [];
+    public List<PluginPage> Pages { get; } = [];
+    public List<PluginCommand> Commands { get; } = [];
+    public List<AiToolPack> Packs { get; } = [];
+    public IAiToolHost? Host { get; private set; }
 
     public IEnumerable<string> Describe()
     {
+        if (Pages.Count > 0) yield return (Pages.Count == 1 ? "a page: " : "pages: ") + string.Join(", ", Pages.Select(p => p.Name));
+        if (Commands.Count > 0) yield return "commands: " + string.Join(", ", Commands.Select(c => c.Name.Split(' ')[0]).Distinct().Select(g => "avamux " + g));
         if (MenuContributors.Count > 0) yield return "menu items";
         if (WatchProviders.Count > 0) yield return "watch kinds: " + string.Join(", ", WatchProviders.Select(w => w.Kind));
         if (AiProviders.Count > 0) yield return "AI providers: " + string.Join(", ", AiProviders.Select(p => p.DisplayName));
+        if (AiSetups.Count > 0) yield return "AI set-ups of its own: " + string.Join(", ", AiSetups);
         if (WorkloadSources.Count > 0) yield return "workload sources: " + string.Join(", ", WorkloadSources.Select(w => w.Name));
         if (LeaseProviders.Count > 0) yield return "leases: " + string.Join(", ", LeaseProviders.Select(w => w.Name));
+        if (Packs.Count > 0) yield return "tools: " + string.Join(", ", Packs.Select(p => p.Name));
+        if (Host is not null) yield return "hands tools to models";
         if (SettingsViews.Count > 0) yield return "settings";
     }
 
     public void RemoveAll()
     {
         foreach (var w in WatchProviders) _app.Watches.RemoveProvider(w);
+        foreach (var c in Commands) _app.Commands.RemovePlugin(c.Name);
+        Commands.Clear(); Pages.Clear();
         MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear();
+        if (AiSetups.Count > 0) { _app.Ai.Unprovide("plugin:" + _entry.Id); AiSetups.Clear(); }
+        var tools = Packs.Count > 0 || Host is not null;
+        Packs.Clear(); Host = null;
+        _owner.ToolsChanged -= RaisePacks;
+        if (tools) _owner.RaiseToolsChanged();
         _app.Config.Changed -= _settingsChanged;
         _owner.Ui.ThemeChanged -= _themeChanged;
         SettingsChanged = null; ThemeChanged = null;
@@ -524,13 +687,66 @@ internal sealed class PluginContext : IPluginContext
     public string WikiDirectory => _app.Wiki.Root;
     public object Services => _app;
     public IAiService Ai => _app.Ai;
+    private PluginProcesses? _processes;
+    public IPluginProcesses Processes { get { lock (this) return _processes ??= new PluginProcesses(_entry.Id, DataDirectory); } }
+    /// <summary>Ends the programs the plugin started (after its Deactivate, which may stop them more gently first).</summary>
+    public void StopProcesses() { PluginProcesses? p; lock (this) { p = _processes; _processes = null; } p?.StopAll(); }
 
     public void AddMenuItems(IMenuContributor contributor) { MenuContributors.Add(contributor); _owner.ContributionsChanged(); }
     public void AddWatchProvider(IWatchProvider provider) { WatchProviders.Add(provider); _app.Watches.AddProvider(provider); }
     public void AddAiProvider(IAiProvider provider) { AiProviders.Add(provider); _owner.ContributionsChanged(); }
+    public List<string> AiSetups { get; } = [];
+    public void AddAiProviderSetup(AiProviderConfig config) { _app.Ai.Provide("plugin:" + _entry.Id, config); AiSetups.Add(config.Name.Length > 0 ? config.Name : config.Id); }
     public void AddWorkloadSource(IWorkloadSource source) { WorkloadSources.Add(source); _owner.ContributionsChanged(); }
     public void AddLeaseProvider(IWorkloadLeaseProvider provider) { LeaseProviders.Add(provider); _owner.ContributionsChanged(); }
     public void AddSettingsView(Func<object> createView) => SettingsViews.Add(createView);
+
+    public void AddToolPack(AiToolPack pack)
+    {
+        ArgumentNullException.ThrowIfNull(pack);
+        if (_owner.ToolPacks().Any(p => p.Id == pack.Id)) throw new InvalidOperationException($"There is already a tool pack '{pack.Id}'.");
+        Packs.Add(pack);
+        _owner.RaiseToolsChanged();
+    }
+
+    public void SetToolHost(IAiToolHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (_owner.ToolHost() is { } other && !ReferenceEquals(other, Host)) throw new InvalidOperationException("Another plugin already hands tools to models.");
+        Host = host;
+        _owner.RaiseToolsChanged();
+    }
+
+    public IReadOnlyList<AiToolPack> ToolPacks => _owner.ToolPacks();
+    private event Action? PacksChanged;
+    private void RaisePacks() => PacksChanged?.Invoke();
+    private bool _watchingPacks;
+    public event Action? ToolPacksChanged
+    {
+        add { PacksChanged += value; if (!_watchingPacks) { _watchingPacks = true; _owner.ToolsChanged += RaisePacks; } }
+        remove { PacksChanged -= value; }
+    }
+
+    public void AddPage(PluginPage page)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        var id = page.Id.Trim().ToLowerInvariant();
+        if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))) throw new ArgumentException($"A page id is lower case letters, digits and dashes, not '{page.Id}'.");
+        if (_owner.Pages().Any(p => p.Page.Id == id)) throw new InvalidOperationException($"Another plugin already has a page '{id}'.");
+        Pages.Add(new PluginPage { Id = id, Name = page.Name, Icon = page.Icon, Tip = page.Tip, CreateView = page.CreateView });
+        _owner.ContributionsChanged();
+    }
+
+    public void AddCommand(PluginCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var run = command.Run;
+        var def = new CommandDef(command.Name, command.Help,
+            command.Params.Select(p => new CommandParam(p.Name, p.Help, p.Required, p.Positional, p.Rest, p.Flag, p.Multi)).ToArray(),
+            a => Task.Run(() => run(new PluginArgs(a.Raw))));
+        _app.Commands.AddPlugin(def);
+        Commands.Add(command);
+    }
 
     public async Task<JsonNode?> CommandAsync(string name, JsonObject? args = null)
     {
@@ -572,5 +788,12 @@ internal sealed class PluginContext : IPluginContext
     public Task<string?> PromptAsync(string title, string label, string initial = "") => _owner.Ui.PromptAsync(title, label, initial);
     public Task<bool> ConfirmAsync(string title, string message, string action = "OK") => _owner.Ui.ConfirmAsync(title, message, action);
     public IPluginWindow ShowWindow(string title, object content, double width = 760, double height = 560) => _owner.Ui.ShowWindow(title, content, width, height);
+    public IPluginWindow ShowWindow(string title, object content, PluginWindowOptions options) => _owner.Ui.ShowWindow(title, content, options);
     public Task SpeakAsync(string text) => _owner.Ui.SpeakAsync(text);
+
+    public object CreateWebView(string url, string? title = null)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) throw new ArgumentException($"'{url}' is not a web address (http or https).");
+        return _owner.Ui.CreateWebView(u.ToString(), title);
+    }
 }

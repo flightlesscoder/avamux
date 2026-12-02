@@ -272,8 +272,22 @@ public static class CommandPalette
         foreach (var (key, label, icon) in main.Destinations())
             list.Add(new PaletteCommand(label, "Go to", icon, () => { main.Activate(); main.Navigate(key); }));
         list.Add(new PaletteCommand("New Terminal", "Terminal", Icons.Console, () => { main.Activate(); main.Navigate("terminals"); main.Terminals.NewTerminal(); }));
+        foreach (var profile in App.Services.Terminals.Profiles().Where(p => p != Core.Terminal.TerminalProfiles.Fallback))
+            list.Add(new PaletteCommand("New Terminal: " + profile.Name, "Terminal", Icons.Console, () => { main.Activate(); main.Navigate("terminals"); main.Terminals.NewTerminal(profile); }));
         if (App.Services.Config.Settings.Ai.Chat)
             list.Add(new PaletteCommand("New AI Chat", "AI Chat", Icons.Forum, () => { main.Activate(); main.Navigate("chat"); main.Page<ChatPage>("chat")?.NewChat(); }));
+        if (App.Services.Config.Settings.Ai.Chat)
+            list.Add(new PaletteCommand("Ask about avamux…", "Help", Icons.HelpCircle, async () =>
+            {
+                main.Activate();
+                main.Navigate("chat");
+                if (main.Page<ChatPage>("chat") is { } page) await page.NewHelpChatAsync();
+            }));
+        list.Add(new PaletteCommand("Edit a Picture…", "Media", Icons.Pencil, async () =>
+        {
+            var files = await main.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions { Title = "Edit a picture", FileTypeFilter = [Avalonia.Platform.Storage.FilePickerFileTypes.ImageAll] });
+            if (files.Count > 0 && Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(files[0]) is { } p) ImageEditor.Open(p, owner: main);
+        }));
         list.Add(new PaletteCommand("Open Today's Note", "Wiki", Icons.CalendarToday, () => { main.Activate(); main.OpenToday(); }));
         list.Add(new PaletteCommand("Boss Screen", "Window", Icons.Monitor, () => main.ToggleBoss(null)));
         list.Add(new PaletteCommand("Change the Command Palette Key", "Settings", Icons.Cog, () =>

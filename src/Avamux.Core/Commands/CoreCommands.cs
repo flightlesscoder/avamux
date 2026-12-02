@@ -136,13 +136,16 @@ public sealed partial class CommandRegistry
         {
             // A custom page (see `avamux page list`) is found by its exact name or key; built-in pages by a prefix.
             if (s.Nav.Find(a.Require("page")) is { Enabled: true } custom) { s.Host.Navigate(custom.Key); return custom.Name; }
+            // A page a plugin adds, by its id or name.
+            if (s.Plugins.FindPage(a.Require("page")) is { } pluginPage) { s.Host.Navigate(Plugins.PluginService.PageKeyPrefix + pluginPage.Id); return pluginPage.Name; }
             // "page:part" opens a part of a page that has them (workloads:models, workloads:running:<workload id>).
             var parts = a.Require("page").Split(':', 2);
             var page = Pages.FirstOrDefault(p => p.StartsWith(parts[0], StringComparison.OrdinalIgnoreCase))
-                ?? throw new ArgumentException($"Unknown page '{a.Str("page")}'. Pages: {string.Join(", ", Pages.Concat(s.Nav.Pages.Where(p => p.Enabled).Select(p => p.Name)))}.");
+                ?? throw new ArgumentException($"Unknown page '{a.Str("page")}'. Pages: {string.Join(", ", Pages.Concat(s.Plugins.Pages().Select(p => p.Page.Id)).Concat(s.Nav.Pages.Where(p => p.Enabled).Select(p => p.Name)))}.");
             s.Host.Navigate(parts.Length > 1 ? page + ":" + parts[1] : page);
             return page;
         });
+        Add("app commands", "Every command the running app has, its plugins' included, with their parameters (what the command line uses to know plugin commands).", [], _ => s.Commands.Describe());
         Add("app boss", "Show the boss screen (or hide it again).", [F("off", "Hide it."), F("on", "Show it.")], a =>
         {
             s.Host.BossScreen(a.Flag("off") ? false : a.Flag("on") ? true : null);
@@ -223,26 +226,47 @@ public sealed partial class CommandRegistry
     private void AddTerminalCommands(AppServices s)
     {
         Add("terminal list", "List terminal tabs.", [], _ => J(s.Terminals.Sessions.Select(t => t.Info())));
-        Add("terminal new", "Open a terminal tab. With no command it starts your shell.",
+        Add("terminal new", "Open a terminal tab: with no command, from the default profile (your shell, unless terminal.profiles says otherwise).",
             [O("name", "Tab name (otherwise the tab shows what is running)."), O("cwd", "Working directory."),
-             F("background", "Do not switch to the new tab."), Rest("command", "Command and arguments to run instead of the shell.")], a =>
+             O("profile", "Profile to start from, by name or number (see terminal profiles)."),
+             F("background", "Do not switch to the new tab."), Rest("command", "Command and arguments to run instead of the shell.")], async a =>
         {
             var cmd = a.List("command");
-            var session = s.Terminals.Create(new TerminalStartOptions(cmd.Count > 0 ? cmd[0] : null, cmd.Skip(1).ToList(), a.Str("cwd"), a.Str("name")));
+            if (cmd.Count > 0 && a.Str("profile") is not null) throw new ArgumentException("Give a profile or a command, not both.");
+            var session = cmd.Count > 0
+                ? s.Terminals.Create(new TerminalStartOptions(cmd[0], cmd.Skip(1).ToList(), a.Str("cwd"), a.Str("name")))
+                : await s.Terminals.CreateFromProfileAsync(a.Str("profile"), a.Str("cwd"), a.Str("name"));
             if (!a.Flag("background")) s.Host.SelectTerminal(session.Id);
             return J(session.Info());
         });
         Add("terminal split", "Split a terminal's tab: start a terminal beside it (or below it, with --down) in the same tab, in its folder.",
             [P("id", "Terminal to split (default: the one this runs in, else the pane with the keyboard in the selected tab)."), F("down", "Below it rather than to its right."),
-             O("name", "Tab name for the new pane."), O("cwd", "Working directory (default: the split terminal's)."), Rest("command", "Command and arguments to run instead of the shell.")], a =>
+             O("name", "Tab name for the new pane."), O("cwd", "Working directory (default: the split terminal's)."),
+             O("profile", "Profile to start the new pane from (default: your shell)."), Rest("command", "Command and arguments to run instead of the shell.")], async a =>
         {
             var pane = a.Str("id") is { Length: > 0 } id ? s.Terminals.Get(id)
                 : (a.Str("callerTerminal") ?? s.Host.SelectedPane) is { } caller && s.Terminals.Find(caller) is { } t ? t
                 : throw new InvalidOperationException("Which terminal? Pass its id.");
             var cmd = a.List("command");
-            var session = s.Terminals.Create(new TerminalStartOptions(cmd.Count > 0 ? cmd[0] : null, cmd.Skip(1).ToList(), a.Str("cwd") ?? pane.Cwd, a.Str("name")));
+            if (cmd.Count > 0 && a.Str("profile") is not null) throw new ArgumentException("Give a profile or a command, not both.");
+            var session = a.Str("profile") is { } profile
+                ? await s.Terminals.CreateFromProfileAsync(profile, a.Str("cwd") ?? pane.Cwd, a.Str("name"))
+                : s.Terminals.Create(new TerminalStartOptions(cmd.Count > 0 ? cmd[0] : null, cmd.Skip(1).ToList(), a.Str("cwd") ?? pane.Cwd, a.Str("name")));
             s.Host.SplitTerminal(pane.Id, session.Id, a.Flag("down"));
             return J(session.Info());
+        });
+        Add("terminal profiles", "List the profiles new tabs can start from: those in terminal.profiles (or the shell, when there are none), then the shells and containers found here.",
+            [F("refresh", "Look for shells and containers again now.")], async a =>
+        {
+            var settings = s.Config.Settings.Terminal;
+            var detected = settings.DetectProfiles ? await TerminalProfiles.DetectAsync(a.Flag("refresh")) : [];
+            var all = TerminalProfiles.All(settings, detected);
+            var chosen = TerminalProfiles.Default(settings, detected);
+            return J(all.Select((p, i) => new
+            {
+                number = i + 1, name = p.Name, runs = p.Summary, cwd = p.Cwd, isDefault = p == chosen, detected = p.Detected,
+                fallback = p == TerminalProfiles.Fallback,
+            }));
         });
         Add("terminal rename", "Rename a tab. An empty name goes back to showing what is running.",
             [P("id", "Terminal id or name.", true), Rest("name", "New name.")], a =>

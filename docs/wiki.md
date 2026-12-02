@@ -6,7 +6,8 @@ prints where that is.
 
 ## Pages
 
-- **Editor**: coloured to match the theme, with undo and redo. With the editor and the preview side by side,
+- **Editor**: coloured to match the theme, with undo and redo. Down on the last line goes to the end of the page,
+  and Up on the first line to its start (Shift selects to there). With the editor and the preview side by side,
   scrolling one scrolls the other to the same place (`wiki.syncScroll`).
 - **Saving**: edits are saved automatically after `wiki.autoSaveSeconds` (2) without a change (`wiki.autoSave`), and
   Ctrl+S saves at once.
@@ -15,6 +16,10 @@ prints where that is.
 - **Own windows**: any entry can be opened in a window of its own.
 - **Back and Forward**: the buttons, Alt+Left and Alt+Right, and the mouse's side buttons walk through the last 50
   pages and files viewed.
+- **Folders**: the tree remembers which folders you opened and closed, between runs too, and keeps that when a
+  folder is renamed or moved. The Tags view remembers whether it includes nested tags and how it sorts.
+  Right-click an entry for its menu, or the empty space below the entries for a new page or folder at the top of
+  the wiki.
 - **Scroll positions**: the last position in each of the `wiki.rememberedPositions` (500) most recent files is
   remembered, in `ui-state.json` in the data folder.
 
@@ -74,7 +79,7 @@ The **Today** page (and `avamux wiki today`) opens today's note, creating it if 
 
 ## Big wikis
 
-Folders of more than 300 entries start closed and list their entries 500 at a time ("Show more"), so wikis of tens of
+Folders of more than 300 entries start closed (until you open them once) and list their entries 500 at a time ("Show more"), so wikis of tens of
 thousands of files stay quick. The load tests check startup over a 20,000-file wiki (see
 [Development](development.md#load-tests)).
 

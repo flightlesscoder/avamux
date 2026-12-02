@@ -37,13 +37,20 @@ to use the CLI as `avamux`. The load tests, the startup suite and the other opt-
 | [System](docs/system.md) | CPU, memory, GPUs, network and volumes, and a treemap of what takes the space on any disk. |
 | [Caffeine](docs/caffeine.md) | Keeps the computer awake: until you stop it, for a while, or while terminals are busy. |
 | [C# Interactive](docs/csharp-interactive.md) | A C# prompt inside the running app, beside a screen of live controls built from your code and XAML. |
-| [AI Chat](docs/ai-chat.md) | Conversations with coding agents (Claude Code, pi and others): thinking, tool calls, permission requests, pictures, and replies read aloud. |
+| [AI Chat](docs/ai-chat.md) | Conversations with coding agents (Claude Code, pi and others): thinking, tool calls, permission requests, pictures, and replies read aloud. Help chats answer questions about avamux itself, on a model of yours. |
+| [AI recipes](docs/ai-recipes.md) | How to get things done with the AI features: pictures from a description, edits, removing things, making pictures larger, reference pictures, transcripts, voices, music, choosing a chat model. |
+| [Media](docs/media.md) | Media chats in AI Chat: pictures, video, speech, transcription, vision and receipts on your own models (sd-server, whisper, speech servers, vision models), with players for what they make. |
 | [AI Workloads](docs/ai-workloads.md) | Every model server, coding agent and AI job on the machine: start, stop and swap model servers and see why one failed. |
 | [AI Actions](docs/ai-actions.md) | Right-click actions in the wiki and terminals: add tags, summarise, rewrite, ask about a page or folder. |
+| [Startup](docs/startup.md) | What runs when you log in, on Linux (autostart entries, systemd services, Plasma scripts, cron) and macOS (launch agents, login items): switch entries on and off, add your own, start avamux at login, and take snapshots to see later what was added or changed. |
+| [Dock](docs/dock.md) | What is pinned to the dock or taskbar (KDE Plasma, GNOME, macOS), with its icons: reorder, edit, replace, where it sits, its size and hiding, with a backup before every change; launchers for any command. |
+| [Ports](docs/ports.md) | What is listening on which port: the program, who started it, its service or container, and whether the network can reach it. Look it up, kill it or its whole tree, stop its service, or ask AI about it. |
+| [MCP tools](docs/mcp.md) | Tools for models in AI Chat's avamux harness: files and a shell (as pi has them), the web, AI workloads, avamux's terminals, wiki and browser, questions to you, and tools from other plugins; each on, ask or off, avamux-wide, per provider, per chat or by profile. A plugin to install when you want it. |
+| [Data](docs/data.md) | Database connections (SQLite, PostgreSQL, SQL Server, MySQL, MongoDB, Redis), a query editor beside the schema, C# snippets against a connection, results to sort, copy and export. A plugin to install when you want it. |
 | [Custom pages](docs/custom-pages.md) | Your own entries in the navigation: a terminal running one command, a web page, or a .NET plugin. |
 | [Themes](docs/themes.md) | Built-in themes, theme files in YAML or JSON, a live theme editor, a neon glow and sounds. |
 
-Also: the [window itself](docs/window.md) (navigation, the command palette, the boss screen) and every
+When something goes wrong: [Troubleshooting](docs/troubleshooting.md). Also: the [window itself](docs/window.md) (navigation, the command palette, the boss screen) and every
 [keyboard shortcut](docs/keyboard-shortcuts.md).
 
 ## The CLI

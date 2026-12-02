@@ -19,8 +19,10 @@ public sealed partial class CommandRegistry
         Add("plugin enable", "Switch a plugin on.", [id], a => { s.Plugins.SetEnabled(a.Require("plugin"), true); return Json(s.Plugins.Get(a.Require("plugin"))); });
         Add("plugin disable", "Switch a plugin off: what it adds goes at once.", [id], a => { s.Plugins.SetEnabled(a.Require("plugin"), false); return Json(s.Plugins.Get(a.Require("plugin"))); });
         Add("plugin reload", "Load a plugin's DLL again from disk (after rebuilding it) and switch it on again.", [id], a => { s.Plugins.Reload(a.Require("plugin")); return "reloaded"; });
-        Add("plugin install", "Copy a plugin (a DLL with what it needs, or a folder) into the plugins folder and switch it on.",
-            [P("path", "The plugin's DLL or folder.", true)], a => new JsonArray(s.Plugins.Install(a.Require("path")).Select(e => (JsonNode)Json(e)).ToArray()));
+        Add("plugin available", "Plugins that come with avamux but are only installed when asked for (plugin install <id>).", [], _ =>
+            new JsonArray(s.Plugins.Available().Select(p => (JsonNode)new JsonObject { ["id"] = p.Id, ["name"] = p.Name, ["description"] = p.Description }).ToArray()));
+        Add("plugin install", "Copy a plugin (a DLL with what it needs, or a folder) into the plugins folder and switch it on; or install one that comes with avamux, by its id (see plugin available).",
+            [P("path", "The plugin's DLL or folder, or the id of one from plugin available.", true)], a => new JsonArray(s.Plugins.Install(a.Require("path")).Select(e => (JsonNode)Json(e)).ToArray()));
         Add("plugin uninstall", "Switch a plugin off and delete it from the plugins folder (a page plugin: remove the page). Its code stays loaded until avamux restarts.",
             [id], a => { s.Plugins.Uninstall(a.Require("plugin")); return "uninstalled"; });
     }

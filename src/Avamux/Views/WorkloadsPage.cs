@@ -420,7 +420,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
                 var result = await Task.Run(() => Workloads.ActAsync(e.Id, a.Id));
                 if (result.Length > 0) Ui.Toast(_page, e.Info.Name, result);
             }
-            catch (Exception ex) { Ui.Toast(_page, $"Could not {a.Label.ToLowerInvariant()} {e.Info.Name}", ex.GetBaseException().Message); }
+            catch (Exception ex) { Ui.StartFailed(_page, $"Could not {a.Label.ToLowerInvariant()} {e.Info.Name}", ex); }
             finally
             {
                 _busy = false;
@@ -487,7 +487,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
             return true;
         }
         catch (OperationCanceledException) { Ui.Toast(from, profile.Name, "The start was cancelled."); }
-        catch (Exception ex) { Ui.Toast(from, "Could not start " + profile.Name, ex.GetBaseException().Message); }
+        catch (Exception ex) { Ui.StartFailed(from, "Could not start " + profile.Name, ex); }
         return false;
     }
 
@@ -664,7 +664,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
         _scanning = true;
         _modelSummary.Text = "Scanning…";
         var folders = Workloads.ModelFolders;
-        Task.Run(() => Workloads.Models.Scan(folders)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
+        Task.Run(() => { var list = Workloads.Models.Scan(folders); Workloads.Models.FindDuplicates(list); return list; }).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             _scanning = false;
             if (!t.IsCompletedSuccessfully) { _modelSummary.Text = "The scan failed: " + t.Exception?.GetBaseException().Message; return; }
@@ -678,8 +678,12 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
         if (_modelList is null) return;
         var filter = _modelFilter.Text?.Trim() ?? "";
         var usedBy = Workloads.ModelUse();
-        var shown = _modelList.Where(m => filter.Length == 0 || $"{m.Name} {m.Title} {m.Architecture} {m.Quant} {m.Size} {m.Path} {m.Format}".Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
-        _modelSummary.Text = $"{shown.Count:N0} of {_modelList.Count:N0} files · {shown.Sum(m => m.Bytes) / 1073741824.0:N0} GB";
+        var shown = _modelList.Where(m => filter.Length == 0 || $"{m.Name} {m.Title} {m.Architecture} {m.Quant} {m.Size} {m.Path} {m.Format} {m.Kind} {m.Family}".Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || filter.Equals("duplicates", StringComparison.OrdinalIgnoreCase) && m.SameAs.Count > 0).ToList();
+        // What copies take: each set of the same file, all but one of them.
+        var copies = _modelList.Where(m => m.SameAs.Count > 0).GroupBy(m => m.PartialHash).Sum(g => g.First().Bytes * (g.Count() - 1));
+        _modelSummary.Text = $"{shown.Count:N0} of {_modelList.Count:N0} files · {shown.Sum(m => m.Bytes) / 1073741824.0:N0} GB"
+            + (copies > 0 ? $" · {copies / 1073741824.0:N0} GB in copies of the same files (filter: duplicates)" : "");
         _models.Children.Clear();
         foreach (var m in shown.Take(300)) _models.Children.Add(ModelRow(m, usedBy.TryGetValue(m.Path, out var u) ? u : null));
         if (shown.Count > 300) _models.Children.Add(Ui.Text($"…and {shown.Count - 300:N0} more. Filter to find them.", "dim", 12));
@@ -688,6 +692,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
     private Control ModelRow(ModelFile m, List<string>? usedBy)
     {
         var facts = new List<string> { $"{m.Bytes / 1073741824.0:0.0} GB" };
+        if (m.Kind is { } kind && !(kind == ModelKinds.Chat && m.Format == "gguf")) facts.Add(m.Family is { } fam && fam != m.Architecture ? $"{kind} · {fam}" : kind);
         if (m.Shards > 1) facts.Add($"{m.Shards} parts");
         if (m.Architecture is { } a) facts.Add(a);
         if (m.Size is { } s) facts.Add(s);
@@ -695,13 +700,15 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
         if (m.ContextLength is { } c) facts.Add($"{c:N0} context");
         if (m.Layers is { } l) facts.Add($"{l} layers");
         if (m.Experts is { } e) facts.Add($"{e} experts");
-        if (m.Projector) facts.Add("projector (mmproj)");
+        if (m.Projector) facts.Add($"projector (mmproj, {m.Projects ?? "vision"})");
         if (m.Format is not "gguf") facts.Add(m.Format);
         var lines = Ui.Column(2,
             Ui.Row(8, Ui.Apply(Ui.Text(m.Name), t => { t.FontWeight = FontWeight.SemiBold; t.FontSize = 13; }), Ui.Text(m.Title is { } title && title != m.Name ? title : "", "dim", 12)),
             Ui.Text(string.Join(" · ", facts), "dim", 12),
             Ui.Apply(new SelectableTextBlock { Text = m.Path, FontSize = 11.5, TextWrapping = TextWrapping.Wrap }, t => t.Foreground = Ui.Tk("faint")));
         if (usedBy is not null) lines.Children.Add(Ui.Text("Used by: " + string.Join(", ", usedBy), size: 12));
+        if (m.PairedWith.Count > 0) lines.Children.Add(Ui.Text((m.Projector ? "Goes with: " : "Projector: ") + string.Join(", ", m.PairedWith.Select(Path.GetFileName)), size: 12));
+        if (m.SameAs.Count > 0) lines.Children.Add(Ui.Apply(Ui.Text("The same file is also at: " + string.Join(", ", m.SameAs), size: 12), t => t.Foreground = Ui.Tk("warn")));
         if (m.Error is { } err) lines.Children.Add(Ui.Apply(Ui.Text("Could not read its header: " + err, size: 12), t => t.Foreground = Ui.Tk("warn")));
         var buttons = Ui.Row(4,
             Ui.IconButton(Icons.FolderOpen, "Show it in the file manager", () => Avamux.Core.Shell.ShowInFolder(m.Path)),
@@ -710,7 +717,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
             buttons.Children.Add(Ui.IconButton(Icons.Plus, "A llama.cpp profile that serves this model", () => _ = EditProfileAsync(new WorkloadProfile
             {
                 Kind = WorkloadProfile.LlamaCpp, Name = m.Title ?? m.Name, Model = m.Path, Binary = LastBinary(), Port = 8080,
-                Args = ["--jinja", "--flash-attn", "on", "--fit", "on"],
+                Args = [.. m.PairedWith.Take(1).SelectMany(p => new[] { "--mmproj", p }), "--jinja", "--flash-attn", "on", "--fit", "on"],
             })));
         return Ui.Card(new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { lines.At(0, 0), Ui.Apply(buttons, b => b.VerticalAlignment = VerticalAlignment.Top).At(0, 1) } });
     }

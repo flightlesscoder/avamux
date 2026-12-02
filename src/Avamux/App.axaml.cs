@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using System.Runtime.InteropServices;
 using Avalonia.Threading;
 using Avamux.Core;
 using Avamux.Core.Diagnostics;
@@ -13,6 +14,7 @@ public partial class App : Application
 {
     public static AppServices Services { get; private set; } = null!;
     private IpcServer? _ipc;
+    private PosixSignalRegistration? _sigterm;
 
     public override void Initialize()
     {
@@ -39,6 +41,9 @@ public partial class App : Application
             };
             Services.Plugins.Ui = new Views.AppPluginUi();
             Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.AiActions.AiActionsPlugin());
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Startup.StartupPlugin());
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Dock.DockPlugin());
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Ports.PortsPlugin());
             // The web server must be listening before any web view navigates to it.
             Services.StartAsync().GetAwaiter().GetResult();
             Timeline.Note("services started");
@@ -54,7 +59,11 @@ public partial class App : Application
             };
             Services.Host = new AppHost(window, desktop);
             Services.Ai.ChatHost = new Views.AppChatHost(window);
+            Services.Media.EditorHost = path => Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { Views.ImageEditor.Open(path, owner: window); }).GetTask();
             desktop.MainWindow = window;
+            // Closing the main window quits avamux, even with a plugin's or a detached tab's window still open: left
+            // running without it, the next launch hands over to a process that cannot show it again.
+            desktop.ShutdownMode = Avalonia.Controls.ShutdownMode.OnMainWindowClose;
             Avamux.Browser.BrowserHost.Instance.Start();
             Avamux.Core.Terminal.TerminalManager.TabOf = Views.TerminalLayout.TabOf;
             _ipc = new IpcServer(Services.Paths.SocketPath, Services.Commands);
@@ -62,8 +71,32 @@ public partial class App : Application
             Timeline.Note("commands ready");
             desktop.ShutdownRequested += (_, _) => Shutdown();
             desktop.Exit += (_, _) => Shutdown();
+            QuitOnSigterm(desktop);
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// SIGTERM (kill, logging out, systemd) quits as closing the window does, without asking about AI servers. Asked
+    /// for explicitly: once the window's web views have switched .NET's own signal handling on, a SIGTERM nobody
+    /// registered for is taken and dropped, and avamux would keep running.
+    /// </summary>
+    private void QuitOnSigterm(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        _sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+        {
+            context.Cancel = true;
+            if (Volatile.Read(ref _down) == 1) return;
+            Log.Info("app", "SIGTERM: quitting");
+            Dispatcher.UIThread.Post(() => desktop.Shutdown());
+            // Should the UI thread be too stuck to get to it, end anyway.
+            _ = Task.Delay(TimeSpan.FromSeconds(10)).ContinueWith(_ =>
+            {
+                Log.Warn("app", "SIGTERM: still running after 10 s, exiting");
+                Environment.Exit(143);
+            }, TaskScheduler.Default);
+        });
     }
 
     private int _down;
@@ -73,6 +106,7 @@ public partial class App : Application
         Timeline.Note("shutdown started");
         Log.Info("app", "avamux shutting down");
         _ipc?.Dispose();
+        _sigterm?.Dispose();
         try
         {
             // Closed on the thread pool: this runs on the UI thread, which waits here, and continuations of the web

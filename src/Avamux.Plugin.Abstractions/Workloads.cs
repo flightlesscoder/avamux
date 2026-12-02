@@ -91,6 +91,11 @@ public sealed class WorkloadInfo
     public string? Folder { get; init; }
     /// <summary>The profile it was started from, when it was.</summary>
     public string? ProfileId { get; init; }
+    /// <summary>
+    /// The container it is (a podman or docker container's name), when a source describes one: the list of containers
+    /// then leaves that container out, so it is shown once, as this source has it.
+    /// </summary>
+    public string? Container { get; init; }
     public IReadOnlyList<WorkloadAction> Actions { get; init; } = [];
     /// <summary>Anything else worth showing, label → value.</summary>
     public IReadOnlyDictionary<string, string> Facts { get; init; } = new Dictionary<string, string>();

@@ -132,8 +132,8 @@ public sealed partial class CommandRegistry
 {
     private readonly Dictionary<string, CommandDef> _commands = new(StringComparer.OrdinalIgnoreCase);
 
-    public IReadOnlyList<CommandDef> All => _commands.Values.ToList();
-    public IEnumerable<string> Groups => _commands.Values.Select(c => c.Group).Distinct();
+    public IReadOnlyList<CommandDef> All { get { lock (_commands) return _commands.Values.ToList(); } }
+    public IEnumerable<string> Groups => All.Select(c => c.Group).Distinct();
 
     public void Add(string name, string help, CommandParam[] parameters, Func<Args, Task<JsonNode?>> handler) =>
         _commands[name] = new CommandDef(name, help, parameters, handler);
@@ -141,7 +141,53 @@ public sealed partial class CommandRegistry
     public void Add(string name, string help, CommandParam[] parameters, Func<Args, JsonNode?> handler) =>
         Add(name, help, parameters, a => Task.FromResult(handler(a)));
 
-    public CommandDef? Find(string name) => _commands.GetValueOrDefault(name.Trim().Replace('.', ' '));
+    public CommandDef? Find(string name) { lock (_commands) return _commands.GetValueOrDefault(name.Trim().Replace('.', ' ')); }
+
+    private HashSet<string>? _ownGroups;
+
+    /// <summary>The groups of avamux's own commands, which plugins cannot add to.</summary>
+    public IReadOnlySet<string> OwnGroups => _ownGroups ??= new HashSet<string>(_commands.Values.Select(c => c.Group), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Adds a plugin's command; it must not be in one of avamux's own groups nor have a name already taken.</summary>
+    public void AddPlugin(CommandDef def)
+    {
+        _ = OwnGroups;
+        var name = string.Join(' ', def.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+        if (name.Length == 0) throw new ArgumentException("A command needs a name.");
+        var group = name.Split(' ')[0];
+        if (OwnGroups.Contains(group)) throw new InvalidOperationException($"'{group}' is one of avamux's own command groups; a plugin command needs a group of its own.");
+        lock (_commands)
+        {
+            if (_commands.ContainsKey(name)) throw new InvalidOperationException($"There is already a command '{name}'.");
+            _commands[name] = def with { Name = name };
+        }
+    }
+
+    /// <summary>Takes a plugin's command away again.</summary>
+    public void RemovePlugin(string name)
+    {
+        var key = string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+        if (OwnGroups.Contains(key.Split(' ')[0])) return;
+        lock (_commands) _commands.Remove(key);
+    }
+
+    /// <summary>
+    /// Adds commands as another registry describes them (<see cref="Describe"/>), without handlers: what the command
+    /// line knows of the running app's plugin commands, to parse and explain them. Commands it has already are kept.
+    /// </summary>
+    public void AddDescribed(JsonArray described)
+    {
+        foreach (var c in described.OfType<JsonObject>())
+        {
+            var name = c["command"]?.GetValue<string>();
+            if (string.IsNullOrEmpty(name) || _commands.ContainsKey(name)) continue;
+            var ps = (c["params"] as JsonArray ?? []).OfType<JsonObject>().Select(p => new CommandParam(
+                p["name"]?.GetValue<string>() ?? "", p["help"]?.GetValue<string>() ?? "", p["required"]?.GetValue<bool>() ?? false,
+                p["positional"]?.GetValue<bool>() ?? false, p["rest"]?.GetValue<bool>() ?? false, p["flag"]?.GetValue<bool>() ?? false,
+                p["multi"]?.GetValue<bool>() ?? false)).ToArray();
+            _commands[name] = new CommandDef(name, c["help"]?.GetValue<string>() ?? "", ps, _ => throw new InvalidOperationException("Run by the app."));
+        }
+    }
 
     /// <summary>Runs a command and wraps the outcome as {"ok":true,"result":…} or {"ok":false,"error":"…"}.</summary>
     public async Task<JsonObject> ExecuteAsync(string name, JsonObject args)
@@ -165,13 +211,13 @@ public sealed partial class CommandRegistry
         }
     }
 
-    public JsonArray Describe() => new(_commands.Values.OrderBy(c => c.Name).Select(c => (JsonNode)new JsonObject
+    public JsonArray Describe() => new(All.OrderBy(c => c.Name).Select(c => (JsonNode)new JsonObject
     {
         ["command"] = c.Name,
         ["help"] = c.Help,
         ["params"] = new JsonArray(c.Params.Select(p => (JsonNode)new JsonObject
         {
-            ["name"] = p.Name, ["help"] = p.Help, ["required"] = p.Required, ["positional"] = p.Positional, ["flag"] = p.Flag, ["multi"] = p.Multi,
+            ["name"] = p.Name, ["help"] = p.Help, ["required"] = p.Required, ["positional"] = p.Positional, ["rest"] = p.Rest, ["flag"] = p.Flag, ["multi"] = p.Multi,
         }).ToArray()),
     }).ToArray());
 
@@ -202,6 +248,7 @@ public sealed partial class CommandRegistry
         r.AddPluginCommands(s!);
         r.AddAiCommands(s!);
         r.AddWorkloadCommands(s!);
+        r.AddMediaCommands(s!);
         return r;
     }
 }

@@ -16,7 +16,36 @@ internal static class Cli
             Console.WriteLine("avamux " + typeof(AppServices).Assembly.GetName().Version?.ToString(3));
             return 0;
         }
+        // An MCP server on stdin/stdout for another agent; it talks to the running avamux for each request.
+        if (args is ["mcp", "serve", .. var serveArgs])
+        {
+            string? chat = null;
+            for (var i = 0; i < serveArgs.Length; i++)
+                if (serveArgs[i] is "--chat" && i + 1 < serveArgs.Length) chat = serveArgs[++i];
+                else if (serveArgs[i] is "-h" or "--help" or "/?")
+                {
+                    Console.WriteLine("avamux mcp serve [--chat <id>]\n\nAn MCP server on stdin and stdout, for another agent to start: it offers the tools the running avamux lets\nother agents have (avamux mcp clients on) and runs them there. Add it to an agent as a stdio server:\n  claude mcp add avamux -- avamux mcp serve");
+                    return 0;
+                }
+            await McpServe.RunConsoleAsync(new AppPaths().SocketPath, chat, typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "0");
+            return 0;
+        }
         var parsed = CliParser.Parse(registry, args);
+        // A command or group avamux does not have may be a plugin's, which only the running app knows: ask it, then
+        // parse again. Help over everything asks too, so it lists plugin commands.
+        if (parsed.Error is not null || parsed.Help && parsed.Command is null && (parsed.HelpTopic is null || !registry.Groups.Contains(parsed.HelpTopic, StringComparer.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                if (await IpcClient.SendAsync(new AppPaths().SocketPath, "app commands", new JsonObject(), TimeSpan.FromSeconds(3)) is { } known
+                    && known["ok"]?.GetValue<bool>() == true && known["result"] is JsonArray described)
+                {
+                    registry.AddDescribed(described);
+                    parsed = CliParser.Parse(registry, args);
+                }
+            }
+            catch { /* not running: say what the local commands say */ }
+        }
         if (parsed.Error is not null)
         {
             Console.Error.WriteLine(parsed.Error);
@@ -35,6 +64,8 @@ internal static class Cli
         // Paths are relative to where the CLI was run, not to the app's working folder.
         foreach (var key in new[] { "cwd", "file", "out", "dir" })
             if (a[key] is JsonValue v && v.TryGetValue<string>(out var p)) a[key] = Path.GetFullPath(p);
+        if (cmd.Name is "media run" && a["file"] is JsonArray mediaFiles)
+            a["file"] = new JsonArray(mediaFiles.Select(f => f!.GetValue<string>()).Where(f => f.Length > 0).Select(f => (JsonNode)Path.GetFullPath(f)).ToArray());
         if (cmd.Name is "browser upload" && a["files"] is JsonArray files)
             a["files"] = new JsonArray(files.Select(f => (JsonNode)Path.GetFullPath(f!.GetValue<string>())).ToArray());
         // The terminal tab this runs in, so browser commands act on the pane beside it.
@@ -49,7 +80,9 @@ internal static class Cli
 
         var paths = new AppPaths();
         JsonObject? response;
-        try { response = await IpcClient.SendAsync(paths.SocketPath, cmd.Name, a); }
+        // Media jobs, starts and agent runs can take far longer than the usual five minutes.
+        var wait = cmd.Name is "media run" or "ai workloads start" or "ai workloads swap" or "mcp call" or "ai run" or "ai chat send" ? TimeSpan.FromHours(6) : (TimeSpan?)null;
+        try { response = await IpcClient.SendAsync(paths.SocketPath, cmd.Name, a, wait); }
         catch (Exception ex)
         {
             Console.Error.WriteLine("Could not talk to avamux: " + ex.Message);

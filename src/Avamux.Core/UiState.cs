@@ -29,8 +29,26 @@ public sealed class UiStateData
     public bool MergeSyncScroll { get; set; } = true;
     /// <summary>What the wiki's left pane shows: "explorer" (the folder tree) or "tags".</summary>
     public string WikiPane { get; set; } = "explorer";
+    /// <summary>Wiki folders the user closed in the tree (folders start open).</summary>
+    public List<string> WikiCollapsed { get; set; } = [];
+    /// <summary>Big wiki folders the user opened in the tree (they start closed).</summary>
+    public List<string> WikiOpened { get; set; } = [];
+    /// <summary>Whether the Tags view lists the pages of nested tags too.</summary>
+    public bool WikiTagsNested { get; set; } = true;
+    /// <summary>Whether the Tags view sorts a tag's pages newest first rather than by name.</summary>
+    public bool WikiTagsByModified { get; set; }
     /// <summary>Most recently used last.</summary>
     public List<WikiPosition> WikiPositions { get; set; } = [];
+    /// <summary>Windows that keep their place (a plugin's, by the name it gives): position in pixels, size in window units.</summary>
+    public Dictionary<string, WindowPlace> Windows { get; set; } = [];
+}
+
+public sealed class WindowPlace
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
 }
 
 /// <summary>
@@ -52,6 +70,10 @@ public sealed class UiStateStore
     }
 
     public UiStateData Data { get; }
+
+    public WindowPlace? Window(string key) { lock (_gate) return Data.Windows.TryGetValue(key, out var p) ? p : null; }
+
+    public void RememberWindow(string key, WindowPlace place) { lock (_gate) Data.Windows[key] = place; SaveSoon(); }
 
     public WikiPosition? WikiPosition(string path)
     {
@@ -78,18 +100,43 @@ public sealed class UiStateStore
 
     public void ForgetWiki(string path)
     {
-        lock (_gate) Data.WikiPositions.RemoveAll(p => p.Path == path || p.Path.StartsWith(path + "/", StringComparison.Ordinal));
+        static bool Under(string p, string path) => p == path || p.StartsWith(path + "/", StringComparison.Ordinal);
+        lock (_gate)
+        {
+            Data.WikiPositions.RemoveAll(p => Under(p.Path, path));
+            Data.WikiCollapsed.RemoveAll(p => Under(p, path));
+            Data.WikiOpened.RemoveAll(p => Under(p, path));
+        }
+        SaveSoon();
+    }
+
+    /// <summary>Whether the user closed this wiki folder in the tree (<paramref name="big"/>: whether they opened this big folder).</summary>
+    public bool WikiFolderMarked(string path, bool big)
+    {
+        lock (_gate) return (big ? Data.WikiOpened : Data.WikiCollapsed).Contains(path);
+    }
+
+    /// <summary>Remembers a folder the user opened or closed in the wiki tree.</summary>
+    public void WikiFolderOpen(string path, bool open)
+    {
+        lock (_gate)
+        {
+            Data.WikiCollapsed.Remove(path);
+            Data.WikiOpened.Remove(path);
+            (open ? Data.WikiOpened : Data.WikiCollapsed).Add(path);
+        }
         SaveSoon();
     }
 
     public void RenameWiki(string from, string to)
     {
+        string Moved(string p) => p == from ? to : p.StartsWith(from + "/", StringComparison.Ordinal) ? to + p[from.Length..] : p;
         lock (_gate)
-            foreach (var p in Data.WikiPositions)
-            {
-                if (p.Path == from) p.Path = to;
-                else if (p.Path.StartsWith(from + "/", StringComparison.Ordinal)) p.Path = to + p.Path[from.Length..];
-            }
+        {
+            foreach (var p in Data.WikiPositions) p.Path = Moved(p.Path);
+            foreach (var list in new[] { Data.WikiCollapsed, Data.WikiOpened })
+                for (var i = 0; i < list.Count; i++) list[i] = Moved(list[i]);
+        }
         SaveSoon();
     }
 

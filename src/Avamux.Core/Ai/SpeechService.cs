@@ -9,6 +9,9 @@ namespace Avamux.Core.Ai;
 
 public enum SpeechState { Off, Starting, Ready, Speaking }
 
+/// <summary>A voice to speak with other than the settings' (a plugin's character, say): each part left null is the setting's.</summary>
+public sealed record SpeechVoice(string? Voice = null, double? Speed = null, double? Volume = null);
+
 /// <summary>
 /// Speaks text aloud with Kokoro: a Python helper keeps the model loaded and makes
 /// a WAV file per sentence while the one before plays, so speech starts after one sentence's work. It is off until
@@ -19,8 +22,9 @@ public sealed partial class SpeechService : IAsyncDisposable
 {
     private readonly AppServices _app;
     private readonly object _gate = new();
-    private readonly Queue<(long Id, string Wav)> _ready = new();
-    private readonly HashSet<long> _expected = [];
+    private readonly Queue<(long Id, string Wav, double Volume)> _ready = new();
+    private readonly Dictionary<long, double> _expected = []; // sentence id → the volume to play it at
+    private readonly Dictionary<long, TaskCompletionSource<string>> _files = []; // sentence id → its wav, for SynthesizeAsync
     private JsonLinesProcess? _helper;
     private TaskCompletionSource<string?>? _starting;
     private Process? _player;
@@ -142,15 +146,17 @@ public sealed partial class SpeechService : IAsyncDisposable
             LastError = error;
             Log.Warn("speech", "Kokoro: " + error);
             if (_starting is { Task.IsCompleted: false } s) s.TrySetResult(error);
-            if (o["id"] is JsonValue idv && idv.TryGetValue<long>(out var failed)) lock (_gate) _expected.Remove(failed);
+            if (o["id"] is JsonValue idv && idv.TryGetValue<long>(out var failed))
+                lock (_gate) { _expected.Remove(failed); if (_files.Remove(failed, out var f)) f.TrySetException(new InvalidOperationException("Kokoro: " + error)); }
             return;
         }
         if (o["wav"]?.GetValue<string>() is { } wav && o["id"] is JsonValue v && v.TryGetValue<long>(out var id))
         {
             lock (_gate)
             {
-                if (!_expected.Remove(id)) { TryDelete(wav); return; } // stopped since
-                _ready.Enqueue((id, wav));
+                if (_files.Remove(id, out var file)) { file.TrySetResult(wav); return; }
+                if (!_expected.Remove(id, out var volume)) { TryDelete(wav); return; } // stopped since
+                _ready.Enqueue((id, wav, volume));
                 _playing ??= Task.Run(PlayLoopAsync);
             }
         }
@@ -172,7 +178,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     {
         while (true)
         {
-            (long Id, string Wav) next;
+            (long Id, string Wav, double Volume) next;
             long generation;
             lock (_gate)
             {
@@ -188,16 +194,16 @@ public sealed partial class SpeechService : IAsyncDisposable
                 generation = Interlocked.Read(ref _generation);
             }
             BeforePlay?.Invoke();
-            await PlayAsync(next.Wav, generation);
+            await PlayAsync(next.Wav, next.Volume, generation);
             TryDelete(next.Wav);
         }
     }
 
     /// <summary>Plays a file with the first player that works. Stopped meanwhile (<paramref name="generation"/> moved on): no other player is tried.</summary>
-    private async Task PlayAsync(string wav, long generation)
+    private async Task PlayAsync(string wav, double volume, long generation)
     {
         bool Stopped() => Interlocked.Read(ref _generation) != generation;
-        var volume = Math.Clamp(Settings.Volume, 0, 1);
+        volume = Math.Clamp(volume, 0, 1);
         var v = volume.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         foreach (var exe in Players)
         {
@@ -229,16 +235,43 @@ public sealed partial class SpeechService : IAsyncDisposable
     private void ResetIdle()
     {
         var minutes = Settings.IdleMinutes;
-        if (minutes <= 0) { _idle?.Dispose(); _idle = null; return; }
-        (_idle ??= new Timer(_ => { if (State == SpeechState.Ready) { Log.Info("speech", "Kokoro idle: unloading the model."); _ = ShutdownAsync(); } }))
+        if (minutes <= 0 || Volatile.Read(ref _holds) > 0) { _idle?.Dispose(); _idle = null; return; }
+        (_idle ??= new Timer(_ => { if (State == SpeechState.Ready && Volatile.Read(ref _holds) == 0) { Log.Info("speech", "Kokoro idle: unloading the model."); _ = ShutdownAsync(); } }))
             .Change(TimeSpan.FromMinutes(minutes), Timeout.InfiniteTimeSpan);
     }
 
+    private int _holds;
+
+    /// <summary>
+    /// Keeps the model loaded, not unloaded when idle, until the result is disposed: for something that will speak
+    /// again soon and should not wait for the model to load (a voice companion while a game runs). It does not start
+    /// Kokoro; <see cref="StartAsync"/> does.
+    /// </summary>
+    public IDisposable KeepLoaded()
+    {
+        Interlocked.Increment(ref _holds);
+        _idle?.Dispose(); _idle = null;
+        return new Hold(this);
+    }
+
+    private sealed class Hold(SpeechService owner) : IDisposable
+    {
+        private int _done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 1) return;
+            if (Interlocked.Decrement(ref owner._holds) == 0 && owner.State is SpeechState.Ready) owner.ResetIdle();
+        }
+    }
+
+    /// <summary>Whether something holds the model loaded (<see cref="KeepLoaded"/>).</summary>
+    public bool HeldLoaded => Volatile.Read(ref _holds) > 0;
+
     /// <summary>Speaks text (stopping whatever is being spoken). Needs Kokoro switched on; returns an error, or null.</summary>
-    public async Task<string?> SpeakAsync(string text, string? tag = null)
+    public async Task<string?> SpeakAsync(string text, string? tag = null, SpeechVoice? voice = null)
     {
         Stop();
-        var stream = Stream(tag);
+        var stream = Stream(tag, voice);
         var error = await StartAsync();
         if (error is not null) return error;
         stream.Feed(text);
@@ -246,20 +279,72 @@ public sealed partial class SpeechService : IAsyncDisposable
         return null;
     }
 
-    /// <summary>Speaks text as it arrives (a reply being written): sentence by sentence, up to a "---" line.</summary>
-    public Spoken Stream(string? tag = null) => new(this, Interlocked.Read(ref _generation), tag);
+    /// <summary>
+    /// Speaks text as it arrives (a reply being written): sentence by sentence, up to a "---" line. Kokoro is started
+    /// if it is switched on but not running (unloaded when idle, say): the sentences wait for the model to load.
+    /// </summary>
+    public Spoken Stream(string? tag = null, SpeechVoice? voice = null)
+    {
+        var spoken = new Spoken(this, Interlocked.Read(ref _generation), tag, voice);
+        if (Settings.Enabled && _helper is not { HasExited: false }) _ = StartAsync();
+        return spoken;
+    }
 
-    internal void Say(long generation, string sentence, string? tag)
+    internal void Say(long generation, string sentence, string? tag, SpeechVoice? voice = null)
     {
         if (generation != Interlocked.Read(ref _generation)) return;
         var helper = _helper;
         if (helper is null || helper.HasExited) return;
         var id = Interlocked.Increment(ref _next);
-        lock (_gate) _expected.Add(id);
+        var s = Settings;
+        lock (_gate) _expected[id] = voice?.Volume ?? s.Volume;
         if (State != SpeechState.Speaking) SetState(SpeechState.Speaking, tag);
         _idle?.Change(Timeout.Infinite, Timeout.Infinite);
+        var name = voice?.Voice is { Length: > 0 } v ? v : s.Voice;
+        _ = helper.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = name, ["speed"] = voice?.Speed ?? s.Speed });
+    }
+
+    /// <summary>
+    /// Speaks text into a WAV file rather than aloud (a sentence at a time, joined), starting Kokoro if it is not
+    /// running. What is being said aloud meanwhile is not disturbed.
+    /// </summary>
+    public async Task SynthesizeAsync(string text, string outFile, SpeechVoice? voice = null, CancellationToken ct = default)
+    {
+        if (_helper is not { HasExited: false } && await StartAsync() is { } problem) throw new InvalidOperationException(problem);
+        var helper = _helper ?? throw new InvalidOperationException("Kokoro is not running.");
         var s = Settings;
-        _ = helper.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = s.Voice, ["speed"] = s.Speed });
+        var parts = new List<string>();
+        foreach (var sentence in Sentences(Speakable(text)))
+        {
+            var id = Interlocked.Increment(ref _next);
+            var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate) _files[id] = done;
+            await helper.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = voice?.Voice is { Length: > 0 } v ? v : s.Voice, ["speed"] = voice?.Speed ?? s.Speed });
+            try { parts.Add(await done.Task.WaitAsync(TimeSpan.FromMinutes(2), ct)); }
+            finally { lock (_gate) _files.Remove(id); }
+        }
+        if (parts.Count == 0) throw new ArgumentException("There is nothing to say.");
+        Wav.Join(parts, outFile);
+        foreach (var p in parts) TryDelete(p);
+    }
+
+    /// <summary>Text cut into sentences (a long one is cut at commas), as Kokoro says them best.</summary>
+    internal static IEnumerable<string> Sentences(string text)
+    {
+        foreach (var raw in System.Text.RegularExpressions.Regex.Split(text, @"(?<=[.!?…])\s+|\n+"))
+        {
+            var sentence = raw.Trim();
+            if (sentence.Length == 0) continue;
+            if (sentence.Length <= 400) { yield return sentence; continue; }
+            var current = new System.Text.StringBuilder();
+            foreach (var piece in sentence.Split(", "))
+            {
+                if (current.Length + piece.Length > 380 && current.Length > 0) { yield return current.ToString(); current.Clear(); }
+                if (current.Length > 0) current.Append(", ");
+                current.Append(piece);
+            }
+            if (current.Length > 0) yield return current.ToString();
+        }
     }
 
     /// <summary>Stops speaking: what is playing, and what was waiting to be.</summary>
@@ -331,7 +416,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     }
 
     /// <summary>Text spoken as it streams in, a sentence at a time.</summary>
-    public sealed class Spoken(SpeechService owner, long generation, string? tag)
+    public sealed class Spoken(SpeechService owner, long generation, string? tag, SpeechVoice? voice = null)
     {
         private readonly StringBuilder _buffer = new();
         private int _fed;
@@ -366,7 +451,7 @@ public sealed partial class SpeechService : IAsyncDisposable
             var piece = speakable[_fed..end];
             _fed = end;
             foreach (var sentence in SentenceEnd().Split(piece).Select(x => x.Trim()).Where(x => x.Any(char.IsLetterOrDigit)))
-                owner.Say(generation, sentence, tag);
+                owner.Say(generation, sentence, tag, voice);
         }
     }
 }
