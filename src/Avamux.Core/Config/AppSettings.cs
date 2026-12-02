@@ -153,6 +153,8 @@ public sealed class WikiSettings
     public double CommitWarningMegabytes { get; set; } = 5;
     /// <summary>A markdown file opened from a link (in the wiki, a chat, an event): ask, avamux (its wiki editor and preview) or app (the system's default app).</summary>
     public string OpenMarkdownLinks { get; set; } = "ask";
+    /// <summary>An HTML file opened from a link: ask, avamux (the wiki's editor with the page rendered beside it) or app (the system's default app, usually the browser).</summary>
+    public string OpenHtmlLinks { get; set; } = "ask";
     /// <summary>Show the formatting bar (bold, italic, lists, tasks …) above the editor of a markdown page.</summary>
     public bool FormattingBar { get; set; } = true;
 }

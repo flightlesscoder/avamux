@@ -21,7 +21,7 @@ public sealed class WikiGitWindow : AppWindow
     private WikiGitWindow()
     {
         Icon = AppIcon.Window;
-        Title = "Wiki in git — avamux";
+        Title = PageTitle.Compose(null, "Wiki in git");
         Width = 1240; Height = 780; MinWidth = 720; MinHeight = 420;
         Page = new RepositoriesPage(App.Services.Wiki.Repo);
         Body = Page;
@@ -198,7 +198,7 @@ internal sealed class WikiFileHistory : AppWindow
     {
         _path = path;
         Icon = AppIcon.Window;
-        Title = $"History of {path} — avamux wiki";
+        Title = PageTitle.Compose($"History of {path}", "Wiki");
         Width = 1040; Height = 680; MinWidth = 560; MinHeight = 320;
         _text.TextArea.TextView.LineTransformers.Add(new MarkdownColorizer());
         _restore = Ui.IconButton(Icons.Undo, "Put the page back the way this commit left it. It becomes a change to commit, so nothing is lost.", () => _ = Ui.TryAsync(this, RestoreAsync, "Could not restore the page"), "Restore This Version");

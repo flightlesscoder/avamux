@@ -144,7 +144,7 @@ public sealed class BrowserWindow : AppWindow
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) BrowserHost.Instance.Sync(); };
     }
 
-    private void UpdateTitle() => Title = $"{_surface.Label} — avamux browser";
+    private void UpdateTitle() => Title = Avamux.Views.PageTitle.Compose(_surface.Label, "Browser");
 
     /// <summary>Takes the pane out of the window (its page goes to the parking layer first).</summary>
     public void Detach()

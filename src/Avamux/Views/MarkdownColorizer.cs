@@ -28,9 +28,12 @@ public sealed class MarkdownColorizer : DocumentColorizingTransformer
     /// <summary>Forget the tokens; the next paint tokenizes again.</summary>
     public void Invalidate() => _lines = null;
 
+    /// <summary>Off while the editor holds code, which another colorizer colours.</summary>
+    public bool Enabled { get; set; } = true;
+
     protected override void ColorizeLine(DocumentLine line)
     {
-        if (line.Length == 0) return;
+        if (!Enabled || line.Length == 0) return;
         _lines ??= Syntax.Highlight(CurrentContext.Document.Text, "markdown");
         var index = line.LineNumber - 1;
         if (index >= _lines.Count) return;

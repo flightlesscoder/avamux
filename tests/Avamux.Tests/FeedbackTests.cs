@@ -269,3 +269,40 @@ public class TaskPreviewTests
         }
     }
 }
+
+public class HtmlPageTests
+{
+    [Fact]
+    public void Html_files_are_known_by_their_names()
+    {
+        Assert.True(WikiService.IsHtml("a/page.html"));
+        Assert.True(WikiService.IsHtml("PAGE.HTM"));
+        Assert.True(WikiService.IsHtml("x.xhtml"));
+        Assert.False(WikiService.IsHtml("notes.md"));
+        Assert.False(WikiService.IsHtml("html"));
+    }
+
+    [Fact]
+    public void An_html_file_is_edited_as_text_and_previewed_as_the_page_it_makes_in_a_sandbox()
+    {
+        using var box = new Sandbox();
+        var wiki = new WikiService(box.Paths);
+        File.WriteAllText(Path.Combine(wiki.Root, "site.html"), "<h1 class=\"t\">Saved</h1><script>alert(1)</script>");
+        Assert.True(wiki.IsEditable("site.html"));
+
+        var html = wiki.RenderFile("site.html");
+        Assert.Contains("<iframe class=\"page\" sandbox=\"allow-scripts allow-forms allow-modals\"", html);
+        // Its scripts run, but never in the preview's own origin.
+        Assert.DoesNotContain("allow-same-origin", html);
+        Assert.Contains("srcdoc=\"&lt;h1 class=&quot;t&quot;&gt;Saved&lt;/h1&gt;&lt;script&gt;", html);
+        // Unsaved text from the editor is what shows.
+        Assert.Contains("Unsaved", wiki.RenderFile("site.html", "<p>Unsaved</p>"));
+
+        // One outside the wiki too, opened from a link.
+        var outside = Path.Combine(box.Root, "work", "report.htm");
+        File.WriteAllText(outside, "<p>Report</p>");
+        var path = wiki.External(outside);
+        Assert.True(wiki.IsEditable(path));
+        Assert.Contains("iframe class=\"page\"", wiki.RenderFile(path));
+    }
+}

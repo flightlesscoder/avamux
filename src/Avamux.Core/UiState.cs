@@ -29,6 +29,12 @@ public sealed class UiStateData
     public bool MergeSyncScroll { get; set; } = true;
     /// <summary>What the wiki's left pane shows: "explorer" (the folder tree) or "tags".</summary>
     public string WikiPane { get; set; } = "explorer";
+    /// <summary>The wiki's Edit, Split or Preview choice for files that can be edited: "edit", "split" or "preview".</summary>
+    public string WikiMode { get; set; } = "split";
+    /// <summary>Width of the wiki's left pane (the folder tree and tags), in pixels.</summary>
+    public double WikiSidebarWidth { get; set; } = 250;
+    /// <summary>Whether the wiki's left pane is folded away.</summary>
+    public bool WikiSidebarHidden { get; set; }
     /// <summary>Wiki folders the user closed in the tree (folders start open).</summary>
     public List<string> WikiCollapsed { get; set; } = [];
     /// <summary>Big wiki folders the user opened in the tree (they start closed).</summary>

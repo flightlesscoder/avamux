@@ -63,6 +63,7 @@ public sealed class SettingsPage : UserControl, IPage
         ["wiki.editorPictureHeight"] = ("Picture height in the editor", "Tallest a picture is drawn in the editor, in pixels (40 to 2000). Smaller pictures keep their own size."),
         ["wiki.formattingBar"] = ("Formatting bar", "Show the bar of formatting buttons (bold, italic, headings, lists, checkboxes …) above the editor of a markdown page. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+K work either way."),
         ["wiki.openMarkdownLinks"] = ("Open markdown links in", "A markdown file opened from a link (in the wiki, a chat, an event's files): ask each time, avamux (the wiki's editor and preview, in a window of its own) or app (the system's default app for it)."),
+        ["wiki.openHtmlLinks"] = ("Open HTML links in", "An HTML file opened from a link (in the wiki, a chat, an event's files): ask each time, avamux (the wiki's editor with the page rendered beside it, in a window of its own) or app (the system's default app for it, usually the browser)."),
         ["wiki.rememberedPositions"] = ("Remembered scroll positions", "How many wiki files have their last scroll position remembered."),
         ["ui.navStyle"] = ("Navigation bar", "Standard shows icons with labels; mini is a slim bar of smaller icons with tooltips."),
         ["theme.name"] = ("Theme", "Colours, shapes and sounds of the whole window."),
@@ -148,6 +149,7 @@ public sealed class SettingsPage : UserControl, IPage
         ["terminal.cursorPulseShape"] = ["block", "outline", "bar"],
         ["terminal.crtGlow"] = ["fast", "colour", "off"],
         ["wiki.openMarkdownLinks"] = ["ask", "avamux", "app"],
+        ["wiki.openHtmlLinks"] = ["ask", "avamux", "app"],
     };
 
     private static bool IsColor(string key) => key is "theme.accent" or "theme.glowColor" or "terminal.background" or "terminal.foreground" or "terminal.cursorPulseColor" || key.StartsWith("events.", StringComparison.Ordinal) && key.EndsWith("Color", StringComparison.Ordinal);

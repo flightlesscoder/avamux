@@ -105,6 +105,9 @@ public sealed partial class WikiService
 
     public static bool IsMarkdown(string path) => path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>A web page: edited as text, previewed as the page it makes.</summary>
+    public static bool IsHtml(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() is ".html" or ".htm" or ".xhtml";
+
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".txt", ".text", ".log", ".csv", ".tsv", ".rst", ".org", ".adoc", ".tex", ".bib", ".srt", ".vtt", ".gitignore", ".gitattributes", ".dockerignore",
@@ -592,6 +595,7 @@ public sealed partial class WikiService
                 {
                     if (text is null && new FileInfo(Resolve(path)).Length > MaxEditableBytes) return bar + "<p class=\"dim\">This file is too large to preview here.</p>";
                     var ext = System.IO.Path.GetExtension(name).ToLowerInvariant();
+                    if (IsHtml(name)) return bar + HtmlPage(text ?? File.ReadAllText(Resolve(path)), name);
                     if (ext is ".csv" or ".tsv") return bar + CsvTable(text ?? File.ReadAllText(Resolve(path)), ext == ".tsv" ? '\t' : ',');
                     var sb = new StringBuilder(bar).Append("<pre class=\"file\"><code>");
                     foreach (var line in Syntax.Highlight(text ?? File.ReadAllText(Resolve(path)), Syntax.LanguageOf(name)))
@@ -611,6 +615,14 @@ public sealed partial class WikiService
             default: return bar + "<p class=\"dim\">There is no built-in preview for this kind of file. Use “Open in default app”.</p>";
         }
     }
+
+    /// <summary>
+    /// A web page shown as it renders, from its text (so unsaved edits show too). It runs in a sandboxed frame: its
+    /// scripts run, but in an origin of its own, so they cannot reach the preview, the app or its token. Its
+    /// pictures and style sheets load from beside it, as the frame's address is the page's folder.
+    /// </summary>
+    public static string HtmlPage(string html, string name) =>
+        $"<iframe class=\"page\" sandbox=\"allow-scripts allow-forms allow-modals\" title=\"{WebUtility.HtmlEncode(name)}\" srcdoc=\"{WebUtility.HtmlEncode(html)}\"></iframe>";
 
     public IResult ServeRaw(string path)
     {

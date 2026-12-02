@@ -332,7 +332,7 @@ public sealed class CommandPaletteWindow : Window
         _owner = owner;
         _from = from;
         _focusBefore = TopLevel.GetTopLevel(owner)?.FocusManager?.GetFocusedElement();
-        Title = "Command palette — avamux";
+        Title = PageTitle.Compose(null, "Command palette");
         Icon = AppIcon.Window;
         Width = 640;
         SizeToContent = SizeToContent.Height;

@@ -90,6 +90,7 @@ public sealed class MainWindow : AppWindow
         Terminals = new TerminalsPage();
         _pages["terminals"] = Terminals;
         _pageHost.Children.Add(Terminals);
+        FollowTitle(Terminals);
         BuildNav();
         App.Services.Config.Changed += () => Dispatcher.UIThread.Post(BuildNav);
         Custom.Changed += () => Dispatcher.UIThread.Post(SyncCustomPages);
@@ -146,6 +147,8 @@ public sealed class MainWindow : AppWindow
             _main.IsVisible = true;
             Avamux.Browser.BrowserHost.Instance.Sync();
             Title = _realTitle ?? "avamux";
+            _realTitle = null;
+            UpdateTitle();
             App.Services.Sounds.Quiet = false;
             foreach (var w in _hiddenForBoss) w.WindowState = WindowState.Normal;
             _hiddenForBoss.Clear();
@@ -357,8 +360,28 @@ public sealed class MainWindow : AppWindow
         page.IsVisible = false;
         _pages[key] = page;
         _pageHost.Children.Add(page);
+        FollowTitle(page);
         return page;
     }
+
+    /// <summary>The window's title follows what the page in view is showing.</summary>
+    private void FollowTitle(Control page) => page.PropertyChanged += (sender, e) =>
+    {
+        if (e.Property == PageTitle.DetailProperty && ReferenceEquals(sender, _pages.GetValueOrDefault(CurrentPage))) UpdateTitle();
+    };
+
+    /// <summary>The window's title: "avamux", the page's name, then what the page in view shows.</summary>
+    private void UpdateTitle()
+    {
+        var page = _pages.GetValueOrDefault(CurrentPage);
+        var title = PageTitle.Compose(page is null ? null : PageTitle.GetDetail(page), PageName(CurrentPage));
+        // Under the boss screen the title stays disguised; the real one comes back with the page.
+        if (_boss.IsVisible) _realTitle = title; else Title = title;
+    }
+
+    private string? PageName(string key) =>
+        Destinations().FirstOrDefault(d => d.Key == key).Label
+        ?? NavItems.FirstOrDefault(i => i.Key == key)?.Tip.Split(':')[0];
 
     public void Navigate(string key)
     {
@@ -397,6 +420,7 @@ public sealed class MainWindow : AppWindow
         // Before the hidden pages' web views are taken off screen: browser panes kept alive move to the parking layer.
         Avamux.Browser.BrowserHost.Instance.Sync();
         CurrentPage = key;
+        UpdateTitle();
         leaving?.OnHidden();
         (page as IPage)?.OnShown();
         try { leavingPlugin?.OnHidden(); if (IsPlugin(key)) (page as Avamux.Plugins.IPageVisibility)?.OnShown(); }

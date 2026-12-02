@@ -1124,8 +1124,23 @@ public sealed class RepositoriesPage : UserControl, IPage
         _fileModeButton.Opacity = _fileMode ? 1 : 0.55;
     }
 
+    /// <summary>For the window's title: the repository of what is selected (or the one the list is narrowed to), and the tab.</summary>
+    private void UpdatePageTitle()
+    {
+        var repoId = _view?.Repo.Id ?? _tab switch
+        {
+            Tab.Changes => _file?.RepoId ?? _change?.Change.RepoId,
+            Tab.History => _commit?.RepoId,
+            Tab.Branches => _branch?.RepoId,
+            _ => _pr?.RepoId,
+        } ?? _repoId;
+        var tab = _tab switch { Tab.PullRequests => "Pull Requests", var t => t.ToString() };
+        PageTitle.SetDetail(this, repoId is not null && Repos.Find(repoId) is { } repo ? $"{repo.Name} · {tab}" : tab);
+    }
+
     private void SetTitle(string title, string? sub = null)
     {
+        UpdatePageTitle();
         _diffTitle.Text = title;
         _diffSub.Text = sub ?? "";
         _diffSub.IsVisible = !string.IsNullOrEmpty(sub);

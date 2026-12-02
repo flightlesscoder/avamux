@@ -76,7 +76,7 @@ public sealed class ThemeEditorWindow : AppWindow
     private ThemeEditorWindow()
     {
         Icon = AppIcon.Window;
-        Title = "Theme Editor — avamux";
+        Title = PageTitle.Compose(null, "Theme Editor");
         Width = 1280; Height = 820; MinWidth = 900; MinHeight = 560;
 
         _source = new TextEditor
@@ -687,7 +687,7 @@ public sealed class ThemeEditorWindow : AppWindow
         _dirty.IsVisible = IsDirty || _sourceBroken;
         _dirty.Text = _sourceBroken ? "● the theme file has problems" : "● unsaved changes";
         _dirty.Foreground = Ui.Tk(_sourceBroken ? "error" : "warn");
-        Title = (IsDirty ? "• " : "") + $"{_draft.Name} — Theme Editor — avamux";
+        Title = PageTitle.Compose((IsDirty ? "• " : "") + _draft.Name, "Theme Editor");
         UpdateWhere();
     }
 

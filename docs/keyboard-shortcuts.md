@@ -62,6 +62,7 @@ While the page has the keyboard.
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+B / Ctrl+I / Ctrl+U | Bold / italic / underline the selection or the word at the caret (again: take it off) |
 | Ctrl+K | Make the selection a link |
+| Ctrl+Shift+E | Fold the sidebar (folders and tags) away, or bring it back |
 | Down on the last line / Up on the first | To the end / the start of the page (with Shift: select to there) |
 | Right-click | Undo, redo, cut, copy, paste, delete, select all (editor menu) |
 | Alt+Left, mouse back button | Back through visited pages |

@@ -5,9 +5,10 @@ using Avamux.Core.Wiki;
 namespace Avamux.Views;
 
 /// <summary>
-/// Opening a file from a link: a markdown file can go to avamux's own editor and preview (the wiki's, in a window
-/// of its own for a file outside the wiki) or to the system's default app, as Settings → Wiki → "Open markdown links
-/// in" says; "ask" asks, with a box to remember the answer. Anything else goes to the default app.
+/// Opening a file from a link: a markdown or HTML file can go to avamux's own editor and preview (the wiki's, in a
+/// window of its own for a file outside the wiki) or to the system's default app, as Settings → Wiki → "Open
+/// markdown links in" and "Open HTML links in" say; "ask" asks, with a box to remember the answer. Anything else
+/// goes to the default app.
 /// </summary>
 public static class MarkdownFiles
 {
@@ -22,29 +23,36 @@ public static class MarkdownFiles
         return null;
     }
 
-    /// <summary>Opens a file that a link pointed at: a markdown one as the setting says, anything else in its default app.</summary>
+    /// <summary>Whether avamux can open this file itself: a markdown or HTML file.</summary>
+    public static bool Handles(string path) => WikiService.IsMarkdown(path) || WikiService.IsHtml(path);
+
+    /// <summary>Opens a file that a link pointed at: a markdown or HTML one as its setting says, anything else in its default app.</summary>
     public static async Task OpenAsync(Control from, string fullPath)
     {
         if (!File.Exists(fullPath) && !Directory.Exists(fullPath)) { Ui.Toast(from, "File not found", fullPath); return; }
-        if (!File.Exists(fullPath) || !WikiService.IsMarkdown(fullPath)) { Shell.Open(fullPath); return; }
-        var choice = App.Services.Config.Settings.Wiki.OpenMarkdownLinks.Trim().ToLowerInvariant();
+        if (!File.Exists(fullPath) || !Handles(fullPath)) { Shell.Open(fullPath); return; }
+        var html = WikiService.IsHtml(fullPath);
+        var wiki = App.Services.Config.Settings.Wiki;
+        var choice = (html ? wiki.OpenHtmlLinks : wiki.OpenMarkdownLinks).Trim().ToLowerInvariant();
         if (choice is not ("avamux" or "app"))
         {
-            var remember = new CheckBox { Content = "Always do this (Settings → Wiki can change it)" };
-            var picked = await Ui.ChoiceAsync(Ui.Owner(from), "Open a markdown file",
-                $"Open {Path.GetFileName(fullPath)} in avamux's markdown editor and preview, or in the system's default app?\n{fullPath}",
+            var remember = new CheckBox { Content = $"Always do this for {(html ? "HTML" : "markdown")} files (Settings → Wiki can change it)" };
+            var picked = await Ui.ChoiceAsync(Ui.Owner(from), html ? "Open an HTML file" : "Open a markdown file",
+                html
+                    ? $"Open {Path.GetFileName(fullPath)} in avamux (its source beside the page it makes), or in the system's default app?\n{fullPath}"
+                    : $"Open {Path.GetFileName(fullPath)} in avamux's markdown editor and preview, or in the system's default app?\n{fullPath}",
                 remember, ("Cancel", false), ("Default App", false), ("avamux", true));
             if (picked is not (1 or 2)) return;
             choice = picked == 2 ? "avamux" : "app";
             if (remember.IsChecked == true)
-                Ui.Try(from, () => App.Services.Config.Set("wiki.openMarkdownLinks", System.Text.Json.Nodes.JsonValue.Create(choice)), "Could not save the choice");
+                Ui.Try(from, () => App.Services.Config.Set(html ? "wiki.openHtmlLinks" : "wiki.openMarkdownLinks", System.Text.Json.Nodes.JsonValue.Create(choice)), "Could not save the choice");
         }
         if (choice == "app") Shell.Open(fullPath);
         else OpenInAvamux(fullPath, from);
     }
 
     /// <summary>
-    /// A markdown file in avamux: a page of the wiki opens on the Wiki page; a file elsewhere in a window of its own,
+    /// A markdown or HTML file in avamux: a page of the wiki opens on the Wiki page; a file elsewhere in a window of its own,
     /// with the same editor and preview (saving writes the file where it is).
     /// </summary>
     public static void OpenInAvamux(string fullPath, Control? near = null)
