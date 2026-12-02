@@ -59,6 +59,9 @@ public partial class App : Application
             Services.Ai.ChatHost = new Views.AppChatHost(window);
             Services.Media.EditorHost = path => Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { Views.ImageEditor.Open(path, owner: window); }).GetTask();
             desktop.MainWindow = window;
+            // Closing the main window quits avamux, even with a plugin's or a detached tab's window still open: left
+            // running without it, the next launch hands over to a process that cannot show it again.
+            desktop.ShutdownMode = Avalonia.Controls.ShutdownMode.OnMainWindowClose;
             Avamux.Browser.BrowserHost.Instance.Start();
             Avamux.Core.Terminal.TerminalManager.TabOf = Views.TerminalLayout.TabOf;
             _ipc = new IpcServer(Services.Paths.SocketPath, Services.Commands);
