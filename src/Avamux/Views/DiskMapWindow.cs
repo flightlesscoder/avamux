@@ -435,7 +435,7 @@ public sealed class DiskMapWindow : AppWindow
     private void Activate(DiskNode node)
     {
         if (node.IsFolder) Go(node);
-        else if (node.Kind == DiskNodeKind.File) Shell.Open(node.FullPath);
+        else if (node.Kind == DiskNodeKind.File) _ = MarkdownFiles.OpenAsync(this, node.FullPath);
     }
 
     private void ShowStatus(DiskNode? n)
@@ -542,7 +542,7 @@ public sealed class DiskMapWindow : AppWindow
         var path = n.FullPath;
         var menu = new ContextMenu();
         if (n.IsFolder) menu.Items.Add(Ui.Item("Go Into This Folder", () => Go(n), icon: Icons.Treemap));
-        if (n.Kind == DiskNodeKind.File) menu.Items.Add(Ui.Item("Open", () => Shell.Open(path), icon: Icons.OpenInNew));
+        if (n.Kind == DiskNodeKind.File) menu.Items.Add(Ui.Item("Open", () => MarkdownFiles.OpenAsync(this, path), icon: Icons.OpenInNew));
         if (n.IsFolder && n.Kind != DiskNodeKind.Group) menu.Items.Add(Ui.Item("Open in File Manager", () => Shell.Open(path), icon: Icons.FolderOpen));
         if (n.Kind != DiskNodeKind.Group) menu.Items.Add(Ui.Item("Show in File Manager", () => Shell.ShowInFolder(path), icon: Icons.FolderOpen));
         if (n.Kind != DiskNodeKind.Group)

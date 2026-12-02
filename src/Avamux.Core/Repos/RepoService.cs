@@ -417,12 +417,62 @@ public sealed class RepoService
         finally { try { File.Delete(file); } catch { } }
     }
 
-    public async Task CommitAsync(RepoEntry repo, string message)
+    /// <summary>
+    /// Commits what is staged. With no message, one is made up from the staged files (<see cref="DefaultCommitMessage"/>),
+    /// or the commit is left with an empty message when <paramref name="blank"/> says so (by default
+    /// <c>repositories.blankCommitMessage</c>).
+    /// </summary>
+    public async Task CommitAsync(RepoEntry repo, string? message, bool? blank = null)
     {
-        if (string.IsNullOrWhiteSpace(message)) throw new ArgumentException("A commit needs a message.");
-        var r = await GitAsync(repo.Path, 60, "commit", "-m", message);
+        if (string.IsNullOrWhiteSpace(message) && (blank ?? _config.Settings.Repositories.BlankCommitMessage))
+        {
+            var empty = await GitAsync(repo.Path, 60, "commit", "--allow-empty-message", "-m", "");
+            if (empty.ExitCode != 0) throw new InvalidOperationException((empty.Stderr.Trim().Length > 0 ? empty.Stderr : empty.Stdout).Trim());
+            Changed?.Invoke();
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            var staged = await GitAsync(repo.Path, "diff", "--cached", "--name-status", "-z");
+            if (staged.ExitCode != 0) throw new InvalidOperationException(staged.Stderr.Trim());
+            message = DefaultCommitMessage(ParseNameStatus(staged.Stdout));
+        }
+        var r = await GitAsync(repo.Path, 60, "commit", "-m", message.Trim());
         if (r.ExitCode != 0) throw new InvalidOperationException((r.Stderr.Trim().Length > 0 ? r.Stderr : r.Stdout).Trim());
         Changed?.Invoke();
+    }
+
+    /// <summary>The (status letter, path) pairs of <c>git diff --name-status -z</c>; a rename or copy gives its new path.</summary>
+    internal static List<(char Status, string Path)> ParseNameStatus(string z)
+    {
+        var parts = z.Split('\0');
+        var list = new List<(char, string)>();
+        for (var i = 0; i + 1 < parts.Length; i++)
+        {
+            if (parts[i].Length == 0) continue;
+            var status = parts[i][0];
+            if (status is 'R' or 'C' && i + 2 < parts.Length) { list.Add((status, parts[i + 2])); i += 2; }
+            else { list.Add((status, parts[i + 1])); i++; }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// A message for a commit made without one: what happened to the files, named when there are few
+    /// ("Update Home.md", "Add Notes.md and Ideas.md", "Update 5 files").
+    /// </summary>
+    public static string DefaultCommitMessage(IReadOnlyList<(char Status, string Path)> files)
+    {
+        if (files.Count == 0) return "Update";
+        var verb = files.All(f => f.Status == 'A') ? "Add" : files.All(f => f.Status == 'D') ? "Delete" : files.All(f => f.Status == 'R') ? "Rename" : "Update";
+        var names = files.Select(f => System.IO.Path.GetFileName(f.Path.TrimEnd('/'))).Distinct().ToList();
+        return names.Count switch
+        {
+            1 => $"{verb} {names[0]}",
+            2 => $"{verb} {names[0]} and {names[1]}",
+            3 => $"{verb} {names[0]}, {names[1]} and {names[2]}",
+            _ => $"{verb} {files.Count} files",
+        };
     }
 
     /// <summary>Text of a file for the plain (non-diff) view: from the working tree, or from HEAD when it was deleted.</summary>

@@ -104,6 +104,7 @@ public sealed class MergeView : UserControl
 
     public MergeView()
     {
+        EditorCursor.Attach(_editor);
         _panes = new[] { Pane.Ours, Pane.Result, Pane.Theirs }.Select(MakePane).ToArray();
         _status.Child = _statusText;
 

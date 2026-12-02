@@ -88,6 +88,7 @@ public sealed class ThemeEditorWindow : AppWindow
         _source.Options.EnableEmailHyperlinks = false;
         _source.Options.ConvertTabsToSpaces = true;
         _source.Options.IndentationSize = 2;
+        EditorCursor.Attach(_source);
         _source.TextArea.TextView.LineTransformers.Add(_sourceColors);
         _source.TextChanged += (_, _) =>
         {

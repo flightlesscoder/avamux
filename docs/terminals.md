@@ -115,7 +115,8 @@ Terminals follow the theme unless `terminal.background` / `terminal.foreground` 
 **Pulsing cursor.** `terminal.cursorPulse` replaces the blinking cursor with one that beats like a pulse and glows:
 `terminal.cursorPulseShape` (`block`, `outline` or `bar`), `terminal.cursorPulseRate` (beats per minute, 30),
 `terminal.cursorPulseDouble` (beat twice, like a heart), `terminal.cursorPulseGlow` (0 to 100) and
-`terminal.cursorPulseColor` (empty follows the accent).
+`terminal.cursorPulseColor` (empty follows the accent). `terminal.cursorPulseEditors` gives avamux's text editors
+(the wiki, the merge tool, C# Interactive, the theme editor) the same cursor, whether or not the terminal uses it.
 
 ## Settings
 

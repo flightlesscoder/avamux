@@ -429,9 +429,10 @@ public sealed partial class CommandRegistry
             if (a.Flag("create")) await s.Repos.CreateBranchAsync(repo, a.Require("branch")); else await s.Repos.SwitchAsync(repo, a.Require("branch"));
             return await s.Repos.CurrentBranchAsync(repo);
         });
-        Add("repo commit", "Commit what is staged.", [P("id", "Repository id, name or path.", true), Rest("message", "Commit message.", true)], async a =>
+        Add("repo commit", "Commit what is staged.", [P("id", "Repository id, name or path.", true), Rest("message", "Commit message. Without one, a message is made from the files (\"Update Home.md\"), or it stays empty with --blank (or repositories.blankCommitMessage)."),
+            F("blank", "With no message, leave it empty instead of describing the files.")], async a =>
         {
-            await s.Repos.CommitAsync(s.Repos.Get(a.Require("id")), a.Require("message"));
+            await s.Repos.CommitAsync(s.Repos.Get(a.Require("id")), a.Str("message"), a.Flag("blank") ? true : null);
             return "committed";
         });
         Add("repo files", "List the files a commit changed.", [P("id", "Repository id, name or path.", true), P("commit", "Commit hash.", true)], async a =>

@@ -208,7 +208,12 @@ public static class MarkdownView
                     var url = link.Url ?? "";
                     var button = new Button { Classes = { "link" }, Content = label, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
                     ToolTip.SetTip(button, url);
-                    button.Click += (_, _) => { if (url.StartsWith("http://") || url.StartsWith("https://") || url.StartsWith("mailto:")) Shell.Open(url); };
+                    button.Click += (_, _) =>
+                    {
+                        if (url.StartsWith("http://") || url.StartsWith("https://") || url.StartsWith("mailto:")) Shell.Open(url);
+                        // A file on this computer (a path, ~/…, file:…): markdown can open in avamux.
+                        else if (MarkdownFiles.LocalPath(url) is { } local) _ = MarkdownFiles.OpenAsync(button, local);
+                    };
                     target.Add(new InlineUIContainer { Child = button, BaselineAlignment = BaselineAlignment.TextBottom });
                     break;
                 case AutolinkInline auto:

@@ -38,6 +38,7 @@ public sealed class SettingsPage : UserControl, IPage
         ["terminal.cursorPulseDouble"] = ("Double beat", "Pulse twice per beat, like a heart, instead of once."),
         ["terminal.cursorPulseRate"] = ("Heartbeat rate", "Beats per minute, 20 to 240. The default is a slow 30."),
         ["terminal.cursorPulseGlow"] = ("Heartbeat glow", "How strong the glow is, 0 to 100. 0 keeps the beat without the glow."),
+        ["terminal.cursorPulseEditors"] = ("Heartbeat cursor in editors", "The same heartbeat cursor (shape, colour, rate, glow) in avamux's text editors: the wiki, the merge tool, C# Interactive and the theme editor. Works whether or not the terminal uses it."),
         ["terminal.closeTabOnExit"] = ("Close tab on exit", "Remove a tab when its program ends."),
         ["terminal.preserveDeadSessions"] = ("Keep history of ended terminals", "Save a terminal's scrollback to Logs when it ends."),
         ["terminal.background"] = ("Background colour", "Empty follows the theme."),
@@ -60,6 +61,8 @@ public sealed class SettingsPage : UserControl, IPage
         ["wiki.commitWarningMegabytes"] = ("Big file size", "Files this many megabytes or larger count as big for the warning above."),
         ["wiki.syncScroll"] = ("Scroll editor and preview together", "With both shown side by side, scrolling one scrolls the other to the same part of the page."),
         ["wiki.editorPictureHeight"] = ("Picture height in the editor", "Tallest a picture is drawn in the editor, in pixels (40 to 2000). Smaller pictures keep their own size."),
+        ["wiki.formattingBar"] = ("Formatting bar", "Show the bar of formatting buttons (bold, italic, headings, lists, checkboxes …) above the editor of a markdown page. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+K work either way."),
+        ["wiki.openMarkdownLinks"] = ("Open markdown links in", "A markdown file opened from a link (in the wiki, a chat, an event's files): ask each time, avamux (the wiki's editor and preview, in a window of its own) or app (the system's default app for it)."),
         ["wiki.rememberedPositions"] = ("Remembered scroll positions", "How many wiki files have their last scroll position remembered."),
         ["ui.navStyle"] = ("Navigation bar", "Standard shows icons with labels; mini is a slim bar of smaller icons with tooltips."),
         ["theme.name"] = ("Theme", "Colours, shapes and sounds of the whole window."),
@@ -113,6 +116,7 @@ public sealed class SettingsPage : UserControl, IPage
         ["dashboard.allowAppControl"] = ("Allow app control from JavaScript", "Lets scripts on the dashboard page run avamux commands."),
         ["dashboard.developerTools"] = ("Developer tools", "Enable the web inspector. Applies after a restart."),
         ["repositories.editor"] = ("Editor", "Program used for \"Edit\" in Repositories, e.g. nvim or vim."),
+        ["repositories.blankCommitMessage"] = ("Blank commit messages", "A commit made without a message is left with an empty one, instead of one describing the files (\"Update Home.md\"). The commit dialog's \"Leave the message blank\" box starts this way and can change it for one commit."),
         ["repositories.logCount"] = ("Commits shown", "How many recent commits the history lists."),
         ["ui.startPage"] = ("Start page", "Page shown when avamux starts."),
         ["ui.taskbarAlert"] = ("Taskbar alerts", "Flash or badge the taskbar icon when something needs attention while avamux is in the background."),
@@ -143,6 +147,7 @@ public sealed class SettingsPage : UserControl, IPage
         ["theme.soundSet"] = ["theme", .. SoundService.Sets],
         ["terminal.cursorPulseShape"] = ["block", "outline", "bar"],
         ["terminal.crtGlow"] = ["fast", "colour", "off"],
+        ["wiki.openMarkdownLinks"] = ["ask", "avamux", "app"],
     };
 
     private static bool IsColor(string key) => key is "theme.accent" or "theme.glowColor" or "terminal.background" or "terminal.foreground" or "terminal.cursorPulseColor" || key.StartsWith("events.", StringComparison.Ordinal) && key.EndsWith("Color", StringComparison.Ordinal);

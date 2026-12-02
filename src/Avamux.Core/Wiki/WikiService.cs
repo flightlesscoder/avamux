@@ -53,7 +53,40 @@ public sealed partial class WikiService
     /// <summary>Says the files changed underneath the wiki (a branch was switched, a commit reverted).</summary>
     public void NotifyChanged() => Raise((string?)null);
 
-    public string Resolve(string path) => PathSafety.Combine(Root, path);
+    public string Resolve(string path)
+    {
+        if (!IsExternal(path)) return PathSafety.Combine(Root, path);
+        var rest = path.Replace('\\', '/')[ExternalPrefix.Length..];
+        var slash = rest.IndexOf('/');
+        string? folder;
+        lock (_external) folder = slash > 0 ? _external.GetValueOrDefault(rest[..slash]) : null;
+        if (folder is null) throw new UnauthorizedAccessException($"'{path}' is not a file avamux was asked to open.");
+        return PathSafety.Combine(folder, rest[(slash + 1)..]);
+    }
+
+    // ---- files outside the wiki ----
+
+    /// <summary>The start of a path that stands for a file outside the wiki (see <see cref="External"/>).</summary>
+    public const string ExternalPrefix = "@file/";
+    private readonly Dictionary<string, string> _external = [];
+
+    public static bool IsExternal(string? path) => path?.StartsWith(ExternalPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// A path the wiki's editor and preview can open for a file outside the wiki: "@file/&lt;id&gt;/name.md", where
+    /// the id stands for the file's folder. Only folders of files opened this way are reachable, and only for as long
+    /// as avamux runs; the id is the same each time for the same folder, so the file's place is remembered.
+    /// </summary>
+    public string External(string fullPath)
+    {
+        var full = System.IO.Path.GetFullPath(fullPath);
+        // A file in the wiki is the wiki's own page.
+        if (PathSafety.Relative(Root, full) is var inside && inside != ".." && !inside.StartsWith("../", StringComparison.Ordinal) && !System.IO.Path.IsPathRooted(inside)) return inside;
+        var folder = System.IO.Path.GetDirectoryName(full) ?? throw new ArgumentException($"'{fullPath}' has no folder.");
+        var id = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(folder)))[..12];
+        lock (_external) _external[id] = folder;
+        return ExternalPrefix + id + "/" + System.IO.Path.GetFileName(full);
+    }
 
     public WikiNode Tree() => Build(new DirectoryInfo(Root));
 
@@ -125,6 +158,13 @@ public sealed partial class WikiService
     public string? FindPage(string path)
     {
         path = path.Trim().TrimStart('/');
+        // A file outside the wiki is found where it is, or not at all.
+        if (IsExternal(path))
+        {
+            foreach (var candidate in new[] { path, path + ".md" })
+                try { if (File.Exists(Resolve(candidate))) return candidate; } catch { return null; }
+            return null;
+        }
         foreach (var candidate in new[] { path, path + ".md" })
         {
             try { if (File.Exists(Resolve(candidate))) return candidate; } catch { return null; }
@@ -144,6 +184,8 @@ public sealed partial class WikiService
         var full = Resolve(path);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
         File.WriteAllText(full, content);
+        // A file outside the wiki is not the wiki's news (its tags, its git).
+        if (IsExternal(path)) return path;
         var rel = PathSafety.Relative(Root, full);
         Raise(rel);
         return rel;
@@ -181,8 +223,16 @@ public sealed partial class WikiService
         var dst = FreePath(folder, System.IO.Path.GetFileName(sourceFile));
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dst)!);
         File.Copy(sourceFile, dst);
-        Raise(PathSafety.Relative(Root, dst));
-        return PathSafety.Relative(Root, dst);
+        return Added(folder, dst);
+    }
+
+    /// <summary>The wiki path of a file just made in <paramref name="folder"/>, said to the wiki's listeners unless it is outside the wiki.</summary>
+    private string Added(string folder, string full)
+    {
+        if (IsExternal(folder)) return folder.Replace('\\', '/').TrimEnd('/') + "/" + System.IO.Path.GetFileName(full);
+        var rel = PathSafety.Relative(Root, full);
+        Raise(rel);
+        return rel;
     }
 
     /// <summary>
@@ -223,8 +273,7 @@ public sealed partial class WikiService
         var dst = FreePath(folder, name);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dst)!);
         File.WriteAllBytes(dst, data);
-        Raise(PathSafety.Relative(Root, dst));
-        return PathSafety.Relative(Root, dst);
+        return Added(folder, dst);
     }
 
     /// <summary>Markdown that embeds or links a file sitting next to the page.</summary>

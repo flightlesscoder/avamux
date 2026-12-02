@@ -17,6 +17,17 @@ platform and the hardware.
 Readings are taken every two seconds, only while the page is on screen, so the page costs nothing when you are
 elsewhere. `avamux system status` prints the same from the command line.
 
+## Processes
+
+Click the **CPU** or **Memory** card for every process, sorted by CPU share or by memory, biggest first; click a column
+(name, PID, user, CPU, memory, threads) to sort by it, and again to reverse. The filter matches the name, the command
+line, the user or a PID. Right-click a process to end it (it may clean up first), kill it, show only that program, or
+copy its PID or command line; Delete ends the selected one and Shift+Delete kills it. CPU is the share of the whole
+machine since the last reading.
+
+The list is read every two seconds only while it is on screen, and while it is, the cards are not: **← System** goes
+back to them. `avamux app nav system:processes:memory` (or `:cpu`) opens it from the command line.
+
 ## Volumes and disk maps
 
 **Volumes** lists every mounted volume and how full it is. Scan one (or any folder, with **Scan a Folder…**) to see
