@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using System.Runtime.InteropServices;
 using Avalonia.Threading;
 using Avamux.Core;
 using Avamux.Core.Diagnostics;
@@ -13,6 +14,7 @@ public partial class App : Application
 {
     public static AppServices Services { get; private set; } = null!;
     private IpcServer? _ipc;
+    private PosixSignalRegistration? _sigterm;
 
     public override void Initialize()
     {
@@ -69,8 +71,32 @@ public partial class App : Application
             Timeline.Note("commands ready");
             desktop.ShutdownRequested += (_, _) => Shutdown();
             desktop.Exit += (_, _) => Shutdown();
+            QuitOnSigterm(desktop);
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// SIGTERM (kill, logging out, systemd) quits as closing the window does, without asking about AI servers. Asked
+    /// for explicitly: once the window's web views have switched .NET's own signal handling on, a SIGTERM nobody
+    /// registered for is taken and dropped, and avamux would keep running.
+    /// </summary>
+    private void QuitOnSigterm(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        _sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+        {
+            context.Cancel = true;
+            if (Volatile.Read(ref _down) == 1) return;
+            Log.Info("app", "SIGTERM: quitting");
+            Dispatcher.UIThread.Post(() => desktop.Shutdown());
+            // Should the UI thread be too stuck to get to it, end anyway.
+            _ = Task.Delay(TimeSpan.FromSeconds(10)).ContinueWith(_ =>
+            {
+                Log.Warn("app", "SIGTERM: still running after 10 s, exiting");
+                Environment.Exit(143);
+            }, TaskScheduler.Default);
+        });
     }
 
     private int _down;
@@ -80,6 +106,7 @@ public partial class App : Application
         Timeline.Note("shutdown started");
         Log.Info("app", "avamux shutting down");
         _ipc?.Dispose();
+        _sigterm?.Dispose();
         try
         {
             // Closed on the thread pool: this runs on the UI thread, which waits here, and continuations of the web
