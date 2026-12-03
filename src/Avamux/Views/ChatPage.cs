@@ -1238,7 +1238,7 @@ public sealed partial class ChatPage : UserControl, IPage
 
     private void AutoSpeak()
     {
-        if (!App.Services.Config.Settings.Ai.Tts.AutoSpeak || !App.Services.Speech.Enabled) return;
+        if (!App.Services.Config.Settings.Speech.AutoSpeak || !App.Services.Speech.Enabled) return;
         if (Current?.Owner is not null) return; // its plugin reads it aloud, in its own voice
         var last = _rows.LastOrDefault()?.Message;
         if (last is null || last.Role != "assistant") return;

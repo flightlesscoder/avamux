@@ -57,7 +57,8 @@ Unless you set them (`--capabilities`, `--api`), they are worked out from what i
 | whisper-server | transcription |
 | a speech server (Kokoro, Chatterbox, XTTS, Piper) | speech |
 
-AI Chat's avamux harness offers only chat profiles; media modes use the rest.
+AI Chat's avamux harness offers only chat profiles; media modes use the rest. Speech servers are also engines
+under [Settings → Speech](speech.md#speech-servers), which reads replies aloud.
 
 ```sh
 avamux ai workloads profiles --capability image

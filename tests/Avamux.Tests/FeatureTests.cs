@@ -713,7 +713,8 @@ public class SettingsFeatureTests
         Assert.Equal("standard", s.Ui.NavStyle);
         Assert.Equal("simple", s.Theme.Name);
         Assert.True(s.Ai.Chat); // AI Chat is a real page now, shown by default
-        Assert.False(s.Ai.Tts.Enabled); // Kokoro is off until asked for
+        Assert.False(s.Speech.Enabled); // speech is off until asked for
+        Assert.Equal("kokoro", s.Speech.Engine);
         Assert.Equal("haiku", s.Ai.ActionsModel);
         Assert.True(s.Ai.Workloads); // AI Workloads is a real page now too
         Assert.Equal("yyyy-MM-dd dddd", s.Wiki.DailyNoteFormat);

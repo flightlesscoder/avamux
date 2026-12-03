@@ -3,7 +3,7 @@
 What is listening on this computer: on which port, which program it is, who started it, and who can reach it. It
 answers "what is on port 3000?", "why is something listening on 0.0.0.0?" and "what is this program connecting to?",
 and lets you look the program up, kill it (alone or with everything it started), stop its service, or ask AI about
-it. It is a plugin that ships with avamux (Settings → Plugins switches it off) and adds the **Ports** page and the
+it. It is a plugin that ships with avamux (off until you switch it on under Settings → Plugins, or `avamux plugin enable ports`) and adds the **Ports** page and the
 `avamux ports` commands.
 
 ## The page

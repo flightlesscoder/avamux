@@ -46,7 +46,7 @@ internal sealed class SnapshotsView : UserControl
             var toggle = look.Toggle(daily.State.Daily, "Once a day, take a snapshot and compare it with the latest; keep it only if something changed, and say what", on => daily.SetDaily(on));
             var checkNow = look.Button("Check Now", () => _ = CheckNowAsync(), flat: true, tip: "Do the daily check now");
             dailyRow = look.Row(10, toggle, look.Column(1, look.Text("Check every day", 13, bold: true, wrap: false), _dailyStatus).With(c => c.VerticalAlignment = VerticalAlignment.Center), checkNow);
-            void Changed() => look.Context.Post(() => { ShowDaily(); Fill(); });
+            void Changed() => look.Context.Post(() => { toggle.IsChecked = daily.State.Daily; ShowDaily(); Fill(); });
             AttachedToVisualTree += (_, _) => { daily.Changed += Changed; ShowDaily(); };
             DetachedFromVisualTree += (_, _) => daily.Changed -= Changed;
         }

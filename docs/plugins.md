@@ -3,7 +3,8 @@
 A plugin is a .NET class library that adds to avamux without necessarily adding a page: right-click menu items (with
 submenus) in the wiki editor, the wiki preview, the wiki's folder tree and terminals; watch kinds; AI chat providers;
 AI workload sources and leases; a settings panel of its own; pages in the navigation and commands of its own.
-[AI Actions](ai-actions.md), [Startup](startup.md), [Dock](dock.md) and [Ports](ports.md) are plugins, and ship with avamux.
+[AI Actions](ai-actions.md), [Startup](startup.md), [Dock](dock.md) and [Ports](ports.md) are plugins, and ship with avamux,
+switched off until you switch them on under Settings → Plugins (or `avamux plugin enable <id>`).
 
 There are three interfaces, all in `src/Avamux.Plugin.Abstractions`:
 
@@ -133,7 +134,7 @@ it throws is shown to the user as the command's error.
 | `PromptAsync`, `ConfirmAsync` | Ask for a line of text, or a yes or no. |
 | `ShowWindow(title, content, width, height)` | Show an Avalonia control in a themed window of avamux's. |
 | `ShowWindow(title, content, options)` | The same, opened and kept as `PluginWindowOptions` say: without taking the keyboard (`Activate = false`, for a window that opens while a game is played), as a window of its own (`Standalone`), on top (`Topmost`), on a screen away from a rectangle (`AwayFrom`: a full-screen game's), with its size and place remembered under a name (`RememberAs`). The window can be `Raise`d later, with or without the keyboard. |
-| `SpeakAsync(text)` | Read text aloud with [Kokoro](ai-chat.md#speaking-replies-kokoro), asking to switch it on first if it is off. |
+| `SpeakAsync(text)` | Read text aloud with the [speech](speech.md) engine set, asking to switch speech on first if it is off. |
 | `CreateWebView(url, title)` | A web page as an Avalonia control for the plugin's own page or window, with back, forward, reload, home and "open in the browser" above it (as Custom pages show one). |
 | `AddAiProviderSetup(config)` | An AI provider of the plugin's own (a kind avamux has, such as `claude-code`, with its own command, model, arguments and environment) for the conversations it starts: not saved, not listed under Settings → AI Chat, gone when the plugin is off. |
 | `Ai` | avamux's AI providers: run a prompt to the end (`RunAsync`, with the reply streaming in), open a conversation in AI Chat (`OpenChatAsync`), or show one conversation in a window of its own (`ShowChatWindowAsync`, with the same window options). A chat made with `Owner` set is the plugin's to read aloud: AI Chat does not speak its replies. |
@@ -155,7 +156,7 @@ has ended, is still among them; and a small process in that slice ends it when a
 
 ## Installing and managing
 
-**Settings → Plugins** lists every plugin: the built-in ones (AI Actions), those in the plugins folder (each in a
+**Settings → Plugins** lists every plugin: the built-in ones (AI Actions, Startup, Dock, Ports), those in the plugins folder (each in a
 folder of its own, or a single DLL as watch plugins were before), and page plugins from Custom pages. It shows what
 each adds, and switches them on and off, reloads them after a rebuild, installs them (Install… copies the DLL and what
 it needs into `plugins/<id>/`) and uninstalls them.
@@ -166,7 +167,7 @@ they are listed under **Ready to install**, with an Install button (`avamux plug
 plugins folder.
 
 Switching one off takes what it added away at once. .NET cannot unload an assembly, so its code stays in memory until
-avamux restarts; the list says so. Which plugins are off is kept in `plugins.json` in the data folder.
+avamux restarts; the list says so. Which plugins are off (and which of those that start off were switched on) is kept in `plugins.json` in the data folder.
 
 A plugin folder can describe its plugin in a `plugin.json`:
 

@@ -27,11 +27,11 @@ public class SpeechTests
             var voices = Path.Combine(box.Root, "voices.bin");
             File.WriteAllText(model, "");
             File.WriteAllText(voices, "");
-            app.Config.Set("ai.tts.python", JsonValue.Create(AiTests.Fake("fake-python.sh")));
-            app.Config.Set("ai.tts.model", JsonValue.Create(model));
-            app.Config.Set("ai.tts.voices", JsonValue.Create(voices));
+            app.Config.Set("speech.kokoro.python", JsonValue.Create(AiTests.Fake("fake-python.sh")));
+            app.Config.Set("speech.kokoro.model", JsonValue.Create(model));
+            app.Config.Set("speech.kokoro.voices", JsonValue.Create(voices));
         }
-        if (enabled) app.Config.Set("ai.tts.enabled", JsonValue.Create(true));
+        if (enabled) app.Config.Set("speech.enabled", JsonValue.Create(true));
         return (box, app);
     }
 
@@ -117,7 +117,7 @@ public class SpeechTests
         var (box, app) = Make(configured: false);
         using var _ = box;
         await using var __ = app;
-        app.Config.Set("ai.tts.python", JsonValue.Create("/no/such/python"));
+        app.Config.Set("speech.kokoro.python", JsonValue.Create("/no/such/python"));
         var problems = app.Speech.Problems();
         Assert.Contains(problems, p => p.Contains("/no/such/python"));
         Assert.False(app.Speech.Configured);
@@ -200,7 +200,7 @@ public class SpeechTests
         var (box, app) = Make();
         using var _ = box;
         await using var __ = app;
-        app.Config.Set("ai.tts.idleMinutes", JsonValue.Create(0.01)); // 0.6 s
+        app.Config.Set("speech.kokoro.idleMinutes", JsonValue.Create(0.01)); // 0.6 s
         var hold = app.Speech.KeepLoaded();
         Assert.Null(await app.Speech.StartAsync());
         await app.Speech.SpeakAsync("One sentence.");
@@ -221,7 +221,7 @@ public class SpeechTests
         Assert.Null(await app.Speech.StartAsync());
         var pid = app.Speech.HelperPid!.Value;
         Assert.True(Alive(pid));
-        app.Config.Set("ai.tts.enabled", JsonValue.Create(false));
+        app.Config.Set("speech.enabled", JsonValue.Create(false));
         await WaitFor(() => !Alive(pid));
         Assert.Equal(SpeechState.Off, app.Speech.State);
         Assert.Null(app.Speech.HelperPid);
@@ -256,9 +256,9 @@ public class LiveSpeechTests
         Environment.SetEnvironmentVariable("AVAMUX_SPEECH_PLAYER", "true");
         using var box = new Sandbox();
         await using var app = new AppServices(box.Paths);
-        foreach (var (key, env) in new[] { ("ai.tts.python", "AVAMUX_TTS_PYTHON"), ("ai.tts.model", "AVAMUX_TTS_MODEL"), ("ai.tts.voices", "AVAMUX_TTS_VOICES") })
+        foreach (var (key, env) in new[] { ("speech.kokoro.python", "AVAMUX_TTS_PYTHON"), ("speech.kokoro.model", "AVAMUX_TTS_MODEL"), ("speech.kokoro.voices", "AVAMUX_TTS_VOICES") })
             app.Config.Set(key, JsonValue.Create(Environment.GetEnvironmentVariable(env)));
-        app.Config.Set("ai.tts.enabled", JsonValue.Create(true));
+        app.Config.Set("speech.enabled", JsonValue.Create(true));
         var played = new TaskCompletionSource<string>();
         app.Speech.Played += f => played.TrySetResult(f);
         Assert.Null(await app.Speech.SpeakAsync("Hello from avamux."));

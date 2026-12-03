@@ -90,6 +90,30 @@ public class PluginTests
         Assert.Single(again.Plugins.MenuItems(Editor()));
     }
 
+    [Fact]
+    public async Task A_built_in_plugin_that_starts_off_stays_off_until_switched_on_and_then_stays_on()
+    {
+        using var box = new Sandbox();
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.AddBuiltIn(() => new TestMenuPlugin(), startsOff: true);
+            app.Plugins.Start();
+            var entry = app.Plugins.Get("test-menu");
+            Assert.False(entry.Enabled);
+            Assert.True(entry.StartsOff);
+            Assert.Empty(app.Plugins.MenuItems(Editor()));
+            app.Plugins.SetEnabled("test-menu", true);
+            Assert.Single(app.Plugins.MenuItems(Editor()));
+        }
+
+        // Remembered: a new start has it on.
+        await using var again = new AppServices(box.Paths);
+        again.Plugins.AddBuiltIn(() => new TestMenuPlugin(), startsOff: true);
+        again.Plugins.Start();
+        Assert.True(again.Plugins.Get("test-menu").Enabled);
+        Assert.Single(again.Plugins.MenuItems(Editor()));
+    }
+
     private sealed class PagePlugin : IAvamuxPlugin
     {
         public string Id => "pager";

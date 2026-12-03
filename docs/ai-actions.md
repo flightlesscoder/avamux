@@ -5,7 +5,8 @@
 | ![The Tags view beside the editor](screenshots/ai/01-tags-view.png) | ![AI Actions in the preview's right-click menu](screenshots/ai/02-ai-actions-in-the-preview.png) |
 | ![The AI Actions submenu](screenshots/ai/03-ai-actions-menu.png) | ![Add Tags](screenshots/ai/04-add-tags.png) |
 
-AI Actions is a [plugin](plugins.md) that comes with avamux; switch it off under Settings → Plugins. It adds an
+AI Actions is a [plugin](plugins.md) that comes with avamux, switched off until you switch it on under Settings → Plugins
+(or `avamux plugin enable ai-actions`). It adds an
 **AI Actions** submenu to the right-click menus of the wiki's editor, preview and folder tree, and of terminals.
 
 Actions that only produce text run without tools and change nothing until you say so. Their provider, model and

@@ -38,6 +38,7 @@ to use the CLI as `avamux`. The load tests, the startup suite and the other opt-
 | [Caffeine](docs/caffeine.md) | Keeps the computer awake: until you stop it, for a while, or while terminals are busy. |
 | [C# Interactive](docs/csharp-interactive.md) | A C# prompt inside the running app, beside a screen of live controls built from your code and XAML. |
 | [AI Chat](docs/ai-chat.md) | Conversations with coding agents (Claude Code, pi and others): thinking, tool calls, permission requests, pictures, and replies read aloud. Help chats answer questions about avamux itself, on a model of yours. |
+| [Speech](docs/speech.md) | Replies and text read aloud: Kokoro, or a voice already on the computer (the Mac's `say` with its Premium voices, Windows' voices, speech-dispatcher, eSpeak NG, Piper …). |
 | [AI recipes](docs/ai-recipes.md) | How to get things done with the AI features: pictures from a description, edits, removing things, making pictures larger, reference pictures, transcripts, voices, music, choosing a chat model. |
 | [Media](docs/media.md) | Media chats in AI Chat: pictures, video, speech, transcription, vision and receipts on your own models (sd-server, whisper, speech servers, vision models), with players for what they make. |
 | [AI Workloads](docs/ai-workloads.md) | Every model server, coding agent and AI job on the machine: start, stop and swap model servers and see why one failed. |

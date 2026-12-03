@@ -6,8 +6,8 @@ namespace Avamux.Plugins.Startup;
 /// <summary>The plugin's own choices and what the daily check last found, kept in its data folder.</summary>
 internal sealed class StartupState
 {
-    /// <summary>Whether to take a snapshot once a day and say when something changed.</summary>
-    public bool Daily { get; set; } = true;
+    /// <summary>Whether to take a snapshot once a day and say when something changed (off until switched on).</summary>
+    public bool Daily { get; set; }
     public DateTime? LastCheck { get; set; }
     /// <summary>What the last check found, in a line.</summary>
     public string LastResult { get; set; } = "";
@@ -81,6 +81,7 @@ internal sealed class DailyCheck : IDisposable
 
     public void SetDaily(bool on)
     {
+        if (State.Daily == on) return;
         State.Daily = on;
         Save();
         Changed?.Invoke();

@@ -386,7 +386,7 @@ public static class ModelCatalog
             info.Where = "This PC";
             info.Subtitle = "Kokoro, avamux's own voice";
             info.Tag("Kokoro", TagKind.Attribute, "avamux's own voice: small, on this PC.");
-            if (!app.Speech.Configured) info.Tag("Not set up", TagKind.Warn, "Kokoro is not set up: Settings → Speech.");
+            if (app.Speech.ProblemsOf(SpeechEngine.KokoroId).Count > 0) info.Tag("Not set up", TagKind.Warn, "Kokoro is not set up: Settings → Speech.");
             family = "kokoro";
         }
         else

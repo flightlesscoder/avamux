@@ -2,7 +2,7 @@
 
 What is pinned to your dock or taskbar, where it sits, how big it is and whether it hides, changed in one place, with
 a backup before every change; and launchers, so any command can sit there like an app. It is a plugin that ships
-with avamux (Settings → Plugins switches it off) and adds the **Dock** page and the `avamux dock` commands.
+with avamux (off until you switch it on under Settings → Plugins, or `avamux plugin enable dock`) and adds the **Dock** page and the `avamux dock` commands.
 
 ## Desktops
 

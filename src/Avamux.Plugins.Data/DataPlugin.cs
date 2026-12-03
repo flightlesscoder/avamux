@@ -78,15 +78,30 @@ public sealed class DataPlugin : IAvamuxPlugin
             var allow = await context.ConfirmAsync("Data: let commands use your databases?",
                 "`avamux data query` and `avamux data tables` let scripts, the dashboard and AI agents in your terminals query the connections you set up here, " +
                 "with the same access you have.\n\nYou can change this later under Settings → Plugins → Data.", "Allow Commands");
-            State.CommandsAllowed = allow;
-            SaveState();
+            SetCommandsAllowed(allow);
         }
         finally { _asking = false; }
     }
 
+    /// <summary>Raised (on the UI thread) when whether commands may use the connections changes.</summary>
+    internal event Action? CommandsAllowedChanged;
+
+    /// <summary>Keeps whether `avamux data …` may use the connections, and tells the settings panel if it is open.</summary>
+    internal void SetCommandsAllowed(bool allow)
+    {
+        if (State.CommandsAllowed == allow) return;
+        State.CommandsAllowed = allow;
+        SaveState();
+        CommandsAllowedChanged?.Invoke();
+    }
+
     private Control SettingsView(Look look)
     {
-        var toggle = look.Toggle(State.CommandsAllowed == true, "Let `avamux data …` commands use the connections", on => { State.CommandsAllowed = on; SaveState(); });
+        var toggle = look.Toggle(State.CommandsAllowed == true, "Let `avamux data …` commands use the connections", SetCommandsAllowed);
+        // Follows the answer to the first-use question (or a change elsewhere) while Settings is open.
+        void Changed() => toggle.IsChecked = State.CommandsAllowed == true;
+        toggle.AttachedToVisualTree += (_, _) => { CommandsAllowedChanged += Changed; Changed(); };
+        toggle.DetachedFromVisualTree += (_, _) => CommandsAllowedChanged -= Changed;
         return look.Column(6,
             look.Row(10, toggle, look.Text("Let commands (`avamux data query`, `data tables`) use the connections: scripts, the dashboard and AI agents in terminals", 12.5).With(t => t.VerticalAlignment = VerticalAlignment.Center)),
             look.Text($"Connections are kept in {Store.File}; passwords in the system keyring when you choose so. Saved queries go to the wiki's Data folder.", 11.5, "dim"));

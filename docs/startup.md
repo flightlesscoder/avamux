@@ -1,8 +1,8 @@
 # Startup
 
 What runs when you log in, from every place it can be kept, in one list: switch entries on and off, add your own,
-edit and remove them, and start avamux itself at login. It is a plugin that ships with avamux (Settings → Plugins
-switches it off) and adds the **Startup** page and the `avamux startup` commands.
+edit and remove them, and start avamux itself at login. It is a plugin that ships with avamux (off until you switch
+it on under Settings → Plugins, or `avamux plugin enable startup`) and adds the **Startup** page and the `avamux startup` commands.
 
 ## What it lists
 
@@ -43,7 +43,7 @@ changed to run something else, one that went away.
 
 - **Take Snapshot…** records it now, with a note if you like ("after installing X"). Each has the time it was taken.
   When nothing changed since the latest snapshot, no copy is kept (the latest takes your note if it had none).
-- **Check every day** (on unless you switch it off) takes a snapshot once a day while avamux runs, a couple of minutes
+- **Check every day** (off until you switch it on, here or under Settings → Plugins → Startup) takes a snapshot once a day while avamux runs, a couple of minutes
   after it starts and then whenever a day has passed. It is kept only when something differs from the latest
   snapshot, so the list holds one snapshot per change rather than one per day, and a notification says what was
   added, removed or changed (a desktop notification too, unless Settings → Events turns those off). **Check Now** does
@@ -73,5 +73,5 @@ avamux startup diff previous latest     # two snapshots (ids, numbers, latest, p
 avamux startup snapshot show 2          # a snapshot as a report (--entries for a list)
 avamux startup snapshot delete 3
 avamux startup check                    # the daily check, now
-avamux startup daily off                # no daily check (on to switch it back)
+avamux startup daily on                 # the daily check (off to stop it)
 ```
