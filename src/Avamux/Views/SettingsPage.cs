@@ -296,7 +296,12 @@ public sealed class SettingsPage : UserControl, IPage
         Refresh();
     }
 
-    public void OnShown() => Refresh();
+    public void OnShown()
+    {
+        Regions.Mark(_find, "Search box");
+        Regions.Mark(_scroll, "Settings");
+        Refresh();
+    }
 
     /// <summary>Narrows the page to what matches <paramref name="query"/>, as typing it in the search box does.</summary>
     public void Find(string query) => _find.Text = query;
@@ -460,6 +465,7 @@ public sealed class SettingsPage : UserControl, IPage
             };
             if (selected) tile.Classes.Add("glow");
             tile.PointerPressed += (_, _) => Commit("theme.name", t.Id);
+            Clickable.Make(tile, () => Commit("theme.name", t.Id), "Use the theme " + t.Name);
             _themeTiles.Children.Add(tile);
         }
     }
@@ -587,6 +593,7 @@ public sealed class SettingsPage : UserControl, IPage
                         var dot = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 6, 4), Background = Ui.Raw(hex), Cursor = new Cursor(StandardCursorType.Hand), BorderBrush = Ui.Tk("lineStrong"), BorderThickness = new Thickness(1) };
                         ToolTip.SetTip(dot, hex);
                         dot.PointerPressed += (_, _) => Commit(key, hex);
+                        Clickable.Make(dot, () => Commit(key, hex), "Accent colour " + hex);
                         presets.Children.Add(dot);
                     }
                     editor = Ui.Column(0, line, presets);

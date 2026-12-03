@@ -70,8 +70,14 @@ public sealed class BrowserDock : UserControl
                 if (active is not null) _content.Content = active;
             }
         }
+        var keyed = _tabs.Children.FirstOrDefault(c => c.IsKeyboardFocusWithin) is { } k ? Views.ListKeys.Get(k)?.Selected?.Invoke() : null;
         _tabs.Children.Clear();
         foreach (var s in docked) _tabs.Children.Add(Tab(s, s == active));
+        if (keyed is string kid)
+        {
+            if (docked.Any(d => d.Id == kid)) Views.TabKeys.FocusIn(_tabs, kid);
+            else if (BrowserHost.Instance.Find(kid) is null) Views.TabKeys.FocusIn(_tabs, active?.Id);
+        }
         host.Sync();
         return docked.Count > 0;
     }
@@ -122,6 +128,7 @@ public sealed class BrowserDock : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(Ui.Item("Close", () => BrowserHost.Instance.Close(s.Id)));
         tab.ContextMenu = menu;
+        Views.TabKeys.Make(tab, s.Id, () => { BrowserHost.Instance.SetActive(s); Avalonia.Threading.Dispatcher.UIThread.Post(s.FocusPage); }, () => BrowserHost.Instance.Close(s.Id));
         return tab;
     }
 }

@@ -93,6 +93,11 @@ public sealed class SystemPage : UserControl, IPage, ISubPage
         PageTitle.SetDetail(this, "Processes");
     }
 
+    /// <summary>The volumes shown on the cards: key and name, for picking one to map.</summary>
+    public IReadOnlyList<(string Key, string Name)> DiskChoices() => _volumeList.Select(v => (v.Key, $"{v.Name} ({v.MountPoint})")).ToList();
+    /// <summary>Opens the map of a volume (scanning it first when it hasn't been).</summary>
+    public void MapDisk(string key) { if (_rows.TryGetValue("vol:" + key, out var row)) row.Map(); }
+
     /// <summary>Asks for a folder and maps the space taken in it.</summary>
     public Task ScanFolder() => ScanFolderAsync();
     public void ShowCards() => ShowOverview();
@@ -192,6 +197,7 @@ public sealed class SystemPage : UserControl, IPage, ISubPage
                 e.Handled = true;
                 ShowProcesses(sort);
             };
+            Clickable.Make(card.Card, () => ShowProcesses(sort), title);
         }
         return card;
     }
@@ -430,6 +436,7 @@ public sealed class SystemPage : UserControl, IPage, ISubPage
             };
             Card = new Border { Classes = { "card" }, Padding = new Thickness(14, 10), Child = grid };
             Card.DoubleTapped += (_, _) => OpenMap();
+            Clickable.Make(Card, OpenMap, "Map what takes the space");
             if (volume is not null) SetVolume(volume);
             Update();
         }
@@ -462,6 +469,8 @@ public sealed class SystemPage : UserControl, IPage, ISubPage
             _stop.IsVisible = busy;
             _forget.IsVisible = _scan is not null && !busy;
         }
+
+        public void Map() => OpenMap();
 
         private void OpenMap()
         {

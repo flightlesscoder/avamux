@@ -45,7 +45,7 @@ internal static partial class BuiltInCommands
     }
 
     public static IEnumerable<AppCommand> Actions() =>
-        [.. Top(), .. Terminals(), .. Wiki(), .. Repositories(), .. Ai(), .. Search(), .. Options(), .. PageActions(), .. Browser(), .. Windows()];
+        [.. Top(), .. Terminals(), .. Wiki(), .. Repositories(), .. Ai(), .. Search(), .. Options(), .. PageActions(), .. Browser(), .. Windows(), .. KeyboardActions()];
 
     // ---- the top level ----
 
@@ -193,7 +193,12 @@ internal static partial class BuiltInCommands
             p.ToggleSidebar(null);
             if (p.SidebarShown) p.ShowPane("explorer");
         }, Icons.FileTree, words: ["sidebar", "tree", "folders"]),
-        W("tags", "Show the Tags", "#", p => { p.ToggleSidebar(true); p.ShowPane("tags"); }, Icons.Tag, words: ["sidebar"]),
+        new()
+        {
+            Id = "wiki.tags", Title = "Pages with a Tag…", Topic = WikiTopic, Icon = Icons.Tag, Keys = "w #", Page = "wiki", PickTitle = "Which tag?", Words = ["sidebar", "tags"],
+            Pick = _ => App.Services.Tags.Tags().Select(t => new PickItem("#" + t.Name, t.Key, $"{t.Pages} page{(t.Pages == 1 ? "" : "s")}", Icons.Tag)).ToList(),
+            Run = c => { if (c.Picked?.Value is string tag) c.Wiki()?.ShowTag(tag); return Task.CompletedTask; },
+        },
         new()
         {
             Id = "wiki.copyPath", Title = "Copy the Page's Path", Topic = WikiTopic, Icon = Icons.ContentCopy, Keys = "w y", Page = "wiki",

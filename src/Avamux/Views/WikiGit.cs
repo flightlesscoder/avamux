@@ -20,6 +20,9 @@ public sealed class WikiGitWindow : AppWindow
 
     private WikiGitWindow()
     {
+
+        CloseOnEscape = true;
+        OnEscape = Hide;
         Icon = AppIcon.Window;
         Title = PageTitle.Compose(null, "Wiki in git");
         Width = 1240; Height = 780; MinWidth = 720; MinHeight = 420;
@@ -233,6 +236,8 @@ internal sealed class WikiFileHistory : AppWindow
 
     private WikiFileHistory(string path)
     {
+
+        CloseOnEscape = true;
         _path = path;
         Icon = AppIcon.Window;
         Title = PageTitle.Compose($"History of {path}", "Wiki");

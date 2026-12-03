@@ -688,6 +688,11 @@ public sealed class GitActivityView : UserControl
         list.ItemTemplate = new FuncDataTemplate<Selected>((s, _) => s is null ? new Panel() : CommitRow(engine, s), false);
         list.ItemsSource = commits;
         list.DoubleTapped += (_, _) => { if (list.SelectedItem is Selected s && Activity.FindRepo(s.Commit.RepoKey) is { } repo) _ = ActivityToRepositories.OpenAsync(this, repo, "commit:" + s.Commit.Hash); };
+        ListKeys.Attach(list, new ListActions
+        {
+            Open = o => { if (o is Selected s && Activity.FindRepo(s.Commit.RepoKey) is { } repo) _ = ActivityToRepositories.OpenAsync(this, repo, "commit:" + s.Commit.Hash); },
+            OpenLabel = "Open in Repositories",
+        });
         return Ui.Column(6,
             Ui.Text(total > commits.Count ? $"The newest {commits.Count:N0} of {total:N0} commits. Double-click one to open it in Repositories; right-click for more." : $"{total:N0} commits. Double-click one to open it in Repositories; right-click for more.", "dim", 12),
             new Border { Classes = { "card" }, Padding = new Thickness(0), Child = list });

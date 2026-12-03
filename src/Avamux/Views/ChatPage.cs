@@ -137,6 +137,17 @@ public sealed partial class ChatPage : UserControl, IPage
             };
             menu.Open(entry);
         };
+        ListKeys.Attach(_chats, new ListActions
+        {
+            Open = _ => _input.Focus(NavigationMethod.Tab), OpenLabel = "Write in it",
+            Rename = o => { if (o is AiChat c) _ = RenameAsync(c.Id); },
+            Delete = o => { if (o is AiChat c) _ = DeleteAsync(c.Id); },
+            Name = o => (o as AiChat)?.Title,
+        });
+        Regions.Mark(_chats, "Chats");
+        Regions.Mark(_scroll, "Messages", () => _scroll.Focus(NavigationMethod.Tab));
+        Regions.Mark(_input, "Message box");
+        _scroll.Focusable = true;
         _search.TextChanged += (_, _) => RefreshList();
         var left = new DockPanel
         {

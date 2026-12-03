@@ -268,7 +268,11 @@ public sealed class InteractivePage : UserControl, IPage
     public StackPanel Screen { get; }
     public Control? XamlView => _xamlHost.Content as Control;
 
-    public void OnShown() => Dispatcher.UIThread.Post(() => { if (_xamlView.IsVisible) _xaml.Focus(); else _input.Focus(); }, DispatcherPriority.Background);
+    public void OnShown()
+    {
+        Avamux.Views.Regions.Mark(_input, "Prompt");
+        Dispatcher.UIThread.Post(() => { if (_xamlView.IsVisible) _xaml.Focus(); else _input.Focus(); }, DispatcherPriority.Background);
+    }
 
     internal void ShowScreen() { if (!_screenView.IsVisible) ShowTab(0); }
 

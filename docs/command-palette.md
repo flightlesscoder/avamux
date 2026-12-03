@@ -34,6 +34,10 @@ The panel lists every key of the level you're on: `key → what it does`, with g
 - The panel waits `ui.whichKeyDelayMs` (250 ms) before it shows itself. Keys typed before then work all the same, so
   a quick `w v` never flickers. 0 shows it at once.
 - Letters count with their case: `r p` pulls, `r P` pushes.
+- Opened over a list or a tab (the wiki explorer, a repository's changes, a terminal tab…), its bottom row says what
+  Enter, Space, F2, Del and Shift+F10 do to the selected entry ("With Home.md: Enter Open · F2 Rename or move · Del
+  Delete · Shift+F10 Its menu"). Del, F2, Enter and Shift+F10 work from the panel too; Space still searches there, so
+  its entry says "(in the list)".
 
 Actions work on the window the panel was opened over: `w v` in a wiki window splits that window's wiki, `t ]` in a
 terminal window moves through its tabs.
@@ -57,6 +61,8 @@ shows Events, `e n` adds an event; `g W` shows Watching, `W c` checks every watc
 | `c` | Caffeine | `S` | Settings |
 | `s` | Search | `B` | Browser panes |
 | `o` | Options and windows | `d` `k` `p` `u` | Data, Dock, Ports, Startup (when their plugins are on) |
+| `f` | Focus: where the keyboard is | `n` | Notifications |
+| `m` | The merge tool | | |
 
 **`g`: go to a page.**
 `t` Terminals, `s` Search, `S` Settings, `w` Wiki, `W` Watching, `e` Events, `b` Dashboard, `l` Logs, `r` Repositories,
@@ -68,13 +74,24 @@ letter of their own name, which stays theirs.
 `n` new terminal, `p` new terminal from a profile…, `x` close the pane (or tab), `]` `[` next and previous tab,
 `r` rename the tab, `f` find a terminal…, `v` split right, `s` split down, `h` `j` `k` `l` the pane to the left,
 below, above, right, `=` even out the panes, `m` move the pane to its own tab, `W` move the tab to a new window (or
-back to the main one), `b` the browser beside the tab.
+back to the main one), `b` the browser beside the tab, `c` show what is running (clear the name), `X` close the whole
+tab (every pane), `N` a new terminal in a new window, `+` `-` make the pane bigger or smaller, `(` `)` the browser beside
+the tab narrower or wider.
 
 **`w`: wiki.**
 `f` find a page…, `F` find a page and open it in a new tab…, `n` new page…, `t` today's note, `w` save, `r` rename or
 move the page…, `D` delete the page…, `T` new tab, `x` close the tab, `]` `[` next and previous tab, `h` `l` back and
 forward, `v` split right, `s` split down, `=` even out splits, `W` move the tab to a new window, `e` edit, `b` edit and
-preview side by side, `p` preview, `E` show or hide the explorer, `#` the tags, `y` copy the page's path.
+preview side by side, `p` preview, `E` show or hide the explorer, `#` pages with a tag…, `y` copy the page's path,
+`Y` show it in its folder, `i` insert a picture or file…, `o` `O` follow the link at the caret (here, or in a new tab),
+`+` `-` make the split in front bigger or smaller, `(` `)` the sidebar narrower or wider.
+
+**`w m`: formatting** (the formatting bar's buttons). `b` bold, `i` italic, `u` underline, `s` strikethrough, `h`
+highlight, `c` inline code, `k` link, `1` `2` `3` headings, `-` bulleted list, `n` numbered list, `t` task, `q` quote,
+`C` code block.
+
+**`w M`: move the tab.** `h` `l` one place left or right, `g` to another group…, `w` to a new window.
+**`w c`: close tabs.** `o` the others, `r` those to the right.
 
 **`w g`: the wiki's git.**
 `c` commit all changes…, `r` review changes…, `h` history…, `b` branches…, `n` new branch…, `s` start keeping history
@@ -83,7 +100,8 @@ with git.
 **`r`: repositories.** They work on the repository the Repositories page shows, or ask which.
 `o` open a repository…, `c` commit…, `p` pull, `P` push, `f` fetch, `s` stage all, `u` unstage all, `b` change
 branch…, `B` new branch…, `t` a terminal there, `e` its folder, `R` its remote in the browser, `W` Repositories in a
-new window; `v` then `c` `h` `b` `p` shows the changes, history, branches or pull requests.
+new window; `v` then `c` `h` `b` `p` shows the changes, history, branches or pull requests; `]` `[` the next or
+previous entry of the list; `z` fold the repository's list away, or back.
 
 **`G`: Git Activity.** `r` read every repository now, `x` stop reading, `s` its settings, `f` the figures.
 
@@ -99,14 +117,16 @@ folder, `e` edit it.
 **`l`: logs.** `r` reload the log shown, `f` the logs folder, `a` apply the retention limits now.
 
 **`a`: AI.** `c` new chat, `h` ask about avamux…, `f` find a chat…, `m` choose the model…, `x` stop the reply,
-`r` rename the chat…, `A` attach files…, `p` edit a picture….
+`r` rename the chat…, `A` attach files…, `p` edit a picture…, `C` copy the last reply; when the chat shown asks for
+permission: `y` allow, `Y` allow for this chat, `n` deny.
 
 **`A`: AI Workloads.** `r` running, `p` profiles, `t` tasks, `m` models.
 
 **`i`: C# Interactive.** `l` empty the screen, `r` reset (forget every variable), `x` stop the running code, `y` copy
 everything.
 
-**`y`: system.** `p` processes by CPU, `m` processes by memory, `o` the overview, `s` map a folder's space….
+**`y`: system.** `p` processes by CPU, `m` processes by memory, `o` the overview, `s` map a folder's space…, `d` map
+a disk….
 
 **`c`: caffeine.** `a` keep awake, `x` let it sleep, `t` keep awake while terminals are busy, `f` keep awake for a
 while….
@@ -120,16 +140,26 @@ action (the palette), `k` every key.
 **`B`: browser panes.** They work on the pane with the keyboard, or the one beside the terminal tab in front.
 `n` a new pane beside the tab, `b` show or hide it, `a` the address bar, `r` reload, `R` reload ignoring the cache,
 `h` `l` back and forward, `+` `-` `0` zoom in, out and back, `d` developer tools, `p` pick an element, `y` copy the
-address, `o` open in the system browser, `x` close the pane.
+address, `o` open in the system browser, `x` close the pane, `]` `[` the next or previous pane beside the tab.
 
 **`o`: options and windows.** `b` boss screen, `c` caffeine on or off, `t` theme…, `n` compact navigation,
-`f` the wiki's formatting bar, `k` the palette key and mode (Settings), `m` minimize the window, `M` maximize or
+`f` the wiki's formatting bar, `k` the palette key and mode (Settings), `a` the accent colour…, `m` minimize the window, `M` maximize or
 restore it, `F` full screen, `w` close this window (not the main one), `]` `[` the next and previous avamux window.
 
 **`d`: Data.** `n` add a connection…, `r` run the query, `x` stop it, `s` save it to the wiki, `R` read the schema
 again. **`k`: Dock.** `r` read it again, `p` pin an app…, `a` apply the changes, `d` discard them. **`p`: Ports.**
 `r` read them again, `f` filter, `o` find the owners…. **`u`: Startup.** `n` run something at login…, `r` read them
 again.
+
+**`f`: focus.** `]` `[` the next or previous region (F6, Shift+F6), `f` a region by name…, `n` the navigation bar,
+`p` the page, `m` the menu of what has the keyboard (Shift+F10).
+
+**`n`: notifications.** `a` do what the newest notification offers (its button), `x` dismiss them, `l` the recent
+ones… (Enter on one with a button does what it offers).
+
+**`m`: the merge tool** (a file being merged on the Repositories page). `]` `[` the next or previous conflict, `y`
+take yours, `t` take theirs, `b` both with yours first, `B` both with theirs first, `n` neither, `e` edit the result
+here…, `r` reset the change, `m` its menu.
 
 `avamux key list` always has the full list.
 

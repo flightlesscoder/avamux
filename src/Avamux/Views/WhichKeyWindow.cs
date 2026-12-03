@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Avamux.Core.Keys;
 
 namespace Avamux.Views;
@@ -32,6 +33,8 @@ public sealed class WhichKeyWindow : Window
     private readonly TextBlock _hint = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _note = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Grid _body = new();
+    /// <summary>What the keys of the list (or tab) that had the keyboard do to its selected entry.</summary>
+    private readonly WrapPanel _selection = new() { Margin = new Thickness(0, 8, 0, 0), ItemSpacing = 14 };
     private readonly Border _focusTarget = new() { Focusable = true, Width = 0, Height = 0 };
     private readonly TranslateTransform _shake = new();
     private readonly DispatcherTimer _reveal = new();
@@ -76,6 +79,7 @@ public sealed class WhichKeyWindow : Window
                         Margin = new Thickness(0, 0, 0, 8),
                         Children = { _hint.Dock(Dock.Right), _crumbs.Dock(Dock.Left), _note, _focusTarget },
                     }.Dock(Dock.Top),
+                    _selection.Dock(Dock.Bottom),
                     _body,
                 },
             },
@@ -108,6 +112,9 @@ public sealed class WhichKeyWindow : Window
     public bool Picking => _picking is not null;
     public bool Repeating => _repeating;
     public bool Revealed => _panel.Opacity > 0;
+    /// <summary>The keys the bottom row offers for the selected entry of the list that had the keyboard ("Enter", "Del", …).</summary>
+    public IReadOnlyList<string> SelectionKeys => _selection.IsVisible
+        ? _selection.Children.Skip(1).Select(c => c.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault()?.Text ?? "").ToList() : [];
     /// <summary>The choices listed while choosing.</summary>
     public IReadOnlyList<PickItem> Choices => Narrowed();
 
@@ -148,6 +155,25 @@ public sealed class WhichKeyWindow : Window
         switch (e.Key)
         {
             case Key.Escape: e.Handled = true; Close(); break;
+            // The list's own keys, from here too: Del and F2 act on its selected entry, the menu key opens its menu.
+            case Key.Delete or Key.F2 when _picking is null && _stack.Count == 1 && ListKeys.Around(_ctx.Focused) is not null:
+            {
+                e.Handled = true;
+                var sel = ListKeys.Around(_ctx.Focused)!.Value;
+                var key = e.Key == Key.Delete ? "Delete" : "F2";
+                var act = e.Key == Key.Delete ? sel.Actions.Delete : sel.Actions.Rename;
+                if (act is not null && sel.Actions.Can(sel.Item, key)) RunOnSelection(() => act(sel.Item));
+                else Shake("The selected entry has nothing on " + (key == "Delete" ? "Del" : "F2"));
+                break;
+            }
+            case Key.Enter when _picking is null && _stack.Count == 1 && OpenOfSelection() is { } open:
+                e.Handled = true;
+                RunOnSelection(open);
+                break;
+            case Key.Apps or Key.F10 when (e.Key == Key.Apps || e.KeyModifiers == KeyModifiers.Shift) && _picking is null:
+                e.Handled = true;
+                RunOnSelection(() => AppKeys.OpenMenu(_ctx.Focused));
+                break;
             case Key.Back: e.Handled = true; Back(); break;
             case Key.Tab: e.Handled = true; Press("tab"); break;
             case Key.Enter: e.Handled = true; if (_picking is not null) Choose(_chosen); else Press("enter"); break;
@@ -322,6 +348,7 @@ public sealed class WhichKeyWindow : Window
             _crumbs.Children.Add(CommandPaletteWindow.KeyCaps(n.Key, 11.5));
             _crumbs.Children.Add(new TextBlock { Text = n.Name ?? n.Key, FontSize = 12, Foreground = Ui.Strong, VerticalAlignment = VerticalAlignment.Center });
         }
+        if (_picking is not null) { _selection.IsVisible = false; }
         if (_picking is { } picking)
         {
             _crumbs.Children.Add(new TextBlock { Text = "›", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center });
@@ -349,7 +376,37 @@ public sealed class WhichKeyWindow : Window
         if (_stack.Count == 1 && CommandCatalog.PageGroup(_ctx, _map, _all) is { } pageGroup && here.Find(".") is null)
             entries.Add((".", "+This page (" + (pageGroup.Name ?? pageGroup.Path) + ")", true, false, null));
         Entries = entries.Select(e => (e.Key, e.Title)).ToList();
+        FillSelection();
         Columns(entries.Select(e => Entry(e.Key, e.Title, e.Group, e.Off, e.Tip)).ToList());
+    }
+
+    private Action? OpenOfSelection() =>
+        ListKeys.Around(_ctx.Focused) is { } sel && sel.Actions.Open is { } open && sel.Actions.Can(sel.Item, "Enter") ? () => open(sel.Item) : null;
+
+    /// <summary>Closes the panel and does something to the selected entry once its window has the keyboard back.</summary>
+    private void RunOnSelection(Action run)
+    {
+        _ran = true;
+        _closing = true;
+        CommandCatalog.WhenActive(_owner, Close, run);
+    }
+
+    /// <summary>At the top: "With Home.md:" and what Enter, Space, F2 and Del do to it (and the menu key, when it has a menu).</summary>
+    private void FillSelection()
+    {
+        _selection.Children.Clear();
+        _selection.IsVisible = false;
+        if (_stack.Count != 1 || _picking is not null || ListKeys.Around(_ctx.Focused) is not { } sel) return;
+        var name = sel.Actions.Name?.Invoke(sel.Item);
+        _selection.Children.Add(new TextBlock { Text = name is { Length: > 0 } ? $"With {name}:" : "With the selected entry:", FontSize = 12, Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center });
+        foreach (var (key, label) in sel.Actions.For(sel.Item))
+        {
+            var shown = key == "Delete" ? "Del" : key;
+            _selection.Children.Add(Ui.Row(6, CommandPaletteWindow.KeyCaps(shown, 11),
+                new TextBlock { Text = label + (key == "Space" ? " (in the list)" : ""), FontSize = 12.5, Foreground = Ui.Strong, VerticalAlignment = VerticalAlignment.Center }));
+        }
+        _selection.Children.Add(Ui.Row(6, CommandPaletteWindow.KeyCaps("Shift+F10", 11), new TextBlock { Text = "Its menu", FontSize = 12.5, Foreground = Ui.Strong, VerticalAlignment = VerticalAlignment.Center }));
+        _selection.IsVisible = true;
     }
 
     private void FillChoices()

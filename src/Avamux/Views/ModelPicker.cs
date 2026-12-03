@@ -98,6 +98,9 @@ public sealed class ModelPicker : AppWindow
             ShowDetails();
         };
         _list.DoubleTapped += (_, _) => Use();
+        ListKeys.Attach(_list, new ListActions { Open = _ => Use(), OpenLabel = "Use it" });
+        Regions.Mark(_sources, "Sources");
+        Regions.Mark(_list, "Models");
         UseButton.Classes.Add("accent");
         UseButton.Click += (_, _) => Use();
         var cancel = new Button { Content = "Cancel", MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center, IsCancel = true };

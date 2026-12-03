@@ -60,6 +60,8 @@ public sealed class WikiWindow : AppWindow
 public sealed class WikiPage : UserControl, IPage
 {
     private readonly TreeView _tree = new() { Background = Brushes.Transparent };
+    /// <summary>The tree's selection is moving by arrow keys: the page isn't opened until Enter.</summary>
+    private long _keyMoveAt = long.MinValue / 2;
     private readonly Grid _layout = new() { ColumnDefinitions = new ColumnDefinitions("250,Auto,*") };
     private readonly GridSplitter _sidebarSplitter = new() { Classes = { "divider" }, ResizeDirection = GridResizeDirection.Columns };
     private readonly Border _treeHost;
@@ -128,7 +130,7 @@ public sealed class WikiPage : UserControl, IPage
         {
             if (_buildingTree || (_tree.SelectedItem as TreeViewItem)?.Tag is not WikiNode node) return;
             _selectedFolder = node.IsFolder ? node.Path : FolderOf(node.Path);
-            if (!node.IsFolder && node.Path != CurrentPath) Open(node.Path);
+            if (!node.IsFolder && node.Path != CurrentPath && Environment.TickCount64 - _keyMoveAt > 400) Open(node.Path);
         };
         // Ctrl+Shift+E folds the sidebar; Ctrl+T, Ctrl+W, Ctrl+PageUp / PageDown and Ctrl+\ work the tabs.
         AddHandler(KeyDownEvent, (_, e) =>
@@ -179,6 +181,29 @@ public sealed class WikiPage : UserControl, IPage
             Background = Ui.Tk("bgSide"),
             Child = new DockPanel { Children = { paneSwitch.Dock(Dock.Top), new Panel { Children = { _explorer, _tagsPane } } } },
         };
+        Regions.Mark(_treeHost, "Sidebar", () =>
+        {
+            if (_tagsPane.IsVisible) return Regions.FocusFirst(_tagsPane);
+            var item = _tree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(i => i.IsSelected) ?? _tree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault();
+            return item?.Focus(NavigationMethod.Directional) ?? _tree.Focus(NavigationMethod.Tab);
+        });
+        // Arrows move through the tree without opening each page on the way; Enter opens.
+        _tree.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)) return;
+            _keyMoveAt = Environment.TickCount64;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        ListKeys.Attach(_tree, new ListActions
+        {
+            Selected = () => (_tree.SelectedItem as TreeViewItem)?.Tag,
+            Open = o => { if (o is WikiNode n) { if (n.IsFolder) { if (_tree.SelectedItem is TreeViewItem ti) ti.IsExpanded = !ti.IsExpanded; } else Open(n.Path); } },
+            OpenLabel = "Open",
+            Delete = o => { if (o is WikiNode n) _ = DeleteAsync(n); },
+            Rename = o => { if (o is WikiNode n) _ = RenameAsync(n); }, RenameLabel = "Rename or move",
+            Toggle = o => { if (o is WikiNode { IsFolder: false } n) OpenIn(n.Path, WikiPlace.NewTab); }, ToggleLabel = "Open in a new tab",
+            Applies = (o, key) => key != "Space" || o is WikiNode { IsFolder: false },
+            Name = o => (o as WikiNode)?.Path,
+        });
         ShowPane(State.Data.WikiPane);
         _layout.Children.Add(_treeHost);
         _layout.Children.Add(_sidebarSplitter.At(0, 1));
@@ -597,11 +622,65 @@ public sealed class WikiPage : UserControl, IPage
     }
 
     private readonly List<Grid> _grids = [];
+    private readonly Dictionary<WikiSplit, Grid> _gridOf = new();
+
+    /// <summary>Gives the tab group in front more (or less) of the room it shares with its neighbour. False when it isn't split.</summary>
+    public bool ResizeActive(double by)
+    {
+        if (NodeOf(_root, _active) is not { } node || ParentOf(_root, node) is not { } parent) return false;
+        parent.Ratio = Math.Clamp(parent.Ratio + (ReferenceEquals(parent.A, node) ? by : -by), 0.1, 0.9);
+        if (_gridOf.TryGetValue(parent, out var grid))
+        {
+            if (parent.Down) { grid.RowDefinitions[0].Height = new GridLength(parent.Ratio, GridUnitType.Star); grid.RowDefinitions[2].Height = new GridLength(1 - parent.Ratio, GridUnitType.Star); }
+            else { grid.ColumnDefinitions[0].Width = new GridLength(parent.Ratio, GridUnitType.Star); grid.ColumnDefinitions[2].Width = new GridLength(1 - parent.Ratio, GridUnitType.Star); }
+        }
+        if (!_window) SaveLayout();
+        return true;
+    }
+
+    /// <summary>Makes the sidebar wider (or narrower), showing it first.</summary>
+    public void ResizeSidebar(double by)
+    {
+        if (!SidebarShown) ToggleSidebar(true);
+        State.Data.WikiSidebarWidth = Math.Clamp((_layout.ColumnDefinitions[0].ActualWidth > 0 ? _layout.ColumnDefinitions[0].ActualWidth : State.Data.WikiSidebarWidth) + by, 140, 900);
+        State.SaveSoon();
+        ApplySidebar();
+    }
+
+    /// <summary>Closes the other tabs of the group in front, or those to the right of its tab.</summary>
+    public void CloseOthers(bool onlyRight)
+    {
+        if (_active.Selected is not { } tab) return;
+        var at = _active.Tabs.IndexOf(tab);
+        foreach (var t in _active.Tabs.Where((t, i) => !ReferenceEquals(t, tab) && (!onlyRight || i > at)).ToList()) CloseTab(_active, t);
+    }
+
+    /// <summary>Moves the tab in front one place left (-1) or right (1) in its strip.</summary>
+    public void ShiftTab(int by)
+    {
+        if (_active.Selected is not { } tab) return;
+        var at = _active.Tabs.IndexOf(tab);
+        var to = Math.Clamp(at + by, 0, _active.Tabs.Count - 1);
+        if (to != at) _active.Reorder(tab, to);
+    }
+
+    /// <summary>The other tab groups of this page (to move a tab to), by a short name.</summary>
+    public IReadOnlyList<(string Name, object Group)> OtherGroups() =>
+        Groups().Where(g => !ReferenceEquals(g, _active)).Select((g, i) => ((g.Selected?.Path is { } p ? TabName(p) : "an empty group") + $" (group {i + 1})", (object)g)).ToList();
+
+    /// <summary>Moves the tab in front to another group of the page.</summary>
+    public void MoveTabTo(object group)
+    {
+        if (group is WikiGroup to && _active.Selected is { } tab) MoveTab(_active, tab, to);
+    }
+
+    private static string TabName(string path) => Path.GetFileNameWithoutExtension(path);
 
     private void BuildWorkspace()
     {
         foreach (var g in _grids) g.Children.Clear();
         _grids.Clear();
+        _gridOf.Clear();
         _workspace.Child = null;
         _workspace.Child = Build(_root);
     }
@@ -611,6 +690,7 @@ public sealed class WikiPage : UserControl, IPage
         if (node.Group is { } group) return group;
         var grid = new Grid();
         _grids.Add(grid);
+        _gridOf[node] = grid;
         var a = Build(node.A!);
         var b = Build(node.B!);
         var splitter = new GridSplitter { Classes = { "divider" }, ResizeDirection = node.Down ? GridResizeDirection.Rows : GridResizeDirection.Columns };
@@ -967,6 +1047,7 @@ internal sealed class WikiGroup : UserControl
             },
         };
         bar.PointerPressed += (_, _) => _page.Activate(this);
+        Regions.Mark(bar, "Tabs", () => TabKeys.FocusIn(_strip, Selected));
         _views.Children.Add(_empty);
         Content = new DockPanel { Children = { bar.Dock(Dock.Top), _views } };
     }
@@ -1028,7 +1109,7 @@ internal sealed class WikiGroup : UserControl
         foreach (var t in Tabs) if (t.View is { } v) v.IsVisible = ReferenceEquals(t, tab);
         Refresh();
         // The tab that had the keyboard may just have been hidden: the one in front takes it (once laid out).
-        if (_page.IsActive(this) && IsKeyboardFocusWithinPage()) Dispatcher.UIThread.Post(() => { if (ReferenceEquals(Selected, tab)) tab.View?.FocusEditor(); }, DispatcherPriority.Background);
+        if (_page.IsActive(this) && IsKeyboardFocusWithinPage()) Dispatcher.UIThread.Post(() => { if (ReferenceEquals(Selected, tab) && _page.IsActive(this)) tab.View?.FocusEditor(); }, DispatcherPriority.Background);
     }
 
     /// <summary>Whether the keyboard is in this page, or nowhere (a hidden tab had it); not when it is somewhere else in the window.</summary>
@@ -1084,9 +1165,17 @@ internal sealed class WikiGroup : UserControl
         // Not under the pointer while a tab is held: the tab being pressed (or dragged) would go, and the drag with it.
         if (_holding) { _stale = true; return; }
         _stale = false;
+        // A tab that had the keyboard keeps it when the strip is drawn again.
+        var keyed = _strip.Children.FirstOrDefault(c => c.IsKeyboardFocusWithin) is { } k ? ListKeys.Get(k)?.Selected?.Invoke() : null;
         _strip.Children.Clear();
         var active = _page.IsActive(this);
         foreach (var tab in Tabs) _strip.Children.Add(BuildTab(tab, active));
+        // Still here: it keeps the keyboard. Closed: its neighbour gets it. Moved to another group or window: it went with it.
+        if (keyed is WikiTab kt)
+        {
+            if (Tabs.Contains(kt)) TabKeys.FocusIn(_strip, kt);
+            else if (!_page.Groups().Any(g => g.Tabs.Contains(kt)) && kt.View?.Parent is null) TabKeys.FocusIn(_strip, Selected);
+        }
         _empty.IsVisible = Tabs.Count == 0;
         var alone = _page.IsWindow && _page.Groups().Sum(g => g.Tabs.Count) == 1;
         ToolTip.SetTip(_detach, alone ? "Move this tab back to the Wiki page" : "Move this tab to a new window (or drag the tab out of the window)");
@@ -1121,6 +1210,8 @@ internal sealed class WikiGroup : UserControl
             BorderThickness = new Thickness(0, 2, 0, 0),
         };
         if (selected && groupActive) border.Classes.Add("glow");
+        TabKeys.Make(border, tab, () => { Select(tab); _page.Activate(this); tab.View?.FocusEditor(); }, () => _page.CloseTab(this, tab),
+            () => { Select(tab); _page.Activate(this); _ = _page.RenameCurrent(); });
         ToolTip.SetTip(border, (tab.Path is null ? "No page" : WikiPage.DisplayName(path)) + (dirty ? "\nNot saved yet" : "")
             + "\nDrag to another group or out of the window; middle-click to close");
 
@@ -1136,6 +1227,8 @@ internal sealed class WikiGroup : UserControl
             _holding = true; // from here: the strip is drawn again once the button is let go
             _page.Activate(this);
             if (!ReferenceEquals(Selected, tab)) { Select(tab); _page.Activate(this); }
+            // A click is not the keyboard moving to the strip: the page in the tab keeps it.
+            tab.View?.FocusEditor();
             dragging = false;
             e.Pointer.Capture(border);
             e.Handled = true;

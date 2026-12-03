@@ -146,6 +146,17 @@ public static class TerminalLayout
         node.Ratio = Math.Clamp(ratio, 0.05, 0.95);
     }
 
+    /// <summary>Gives a pane more (or less) of the room it shares with its neighbour. False when its tab isn't split.</summary>
+    public static bool Resize(string pane, double by)
+    {
+        var tab = TabOf(pane);
+        if (!Trees.TryGetValue(tab, out var tree) || ParentOf(tree, pane) is not { } parent) return false;
+        var inA = parent.A!.Leaves().Contains(pane);
+        parent.Ratio = Math.Clamp(parent.Ratio + (inA ? by : -by), 0.1, 0.9);
+        Changed?.Invoke();
+        return true;
+    }
+
     /// <summary>Puts every divider of a tab back in the middle.</summary>
     public static void EvenOut(string tab)
     {
@@ -304,6 +315,9 @@ public sealed class TerminalsPage : UserControl, IPage
                 },
             },
         };
+        Regions.Mark(strip, "Tabs", () => TabKeys.FocusIn(_tabs, SelectedId));
+        Regions.Mark(_termPanel, "Terminal", () => { FocusTerminal(); return true; });
+        Regions.Mark(_dock, "Browser", () => BrowserHost.Instance.ActiveFor(SelectedId) is { } s && FocusBrowser(s));
         _termPanel.Children.Add(_web);
         _termPanel.Children.Add(_overlay);
         _split.ColumnDefinitions[0].MinWidth = 200;
@@ -381,7 +395,13 @@ public sealed class TerminalsPage : UserControl, IPage
     {
         if (_focusQueued) return;
         _focusQueued = true;
-        Dispatcher.UIThread.Post(() => { _focusQueued = false; FocusTerminal(); }, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() =>
+        {
+            _focusQueued = false;
+            // Not when the keyboard was just moved somewhere else in the window on purpose (F6, which-key's f).
+            if (Environment.TickCount64 - Regions.MovedAt < 600) return;
+            FocusTerminal();
+        }, DispatcherPriority.Background);
     }
 
     private void OnWindowActivated(object? sender, EventArgs e)
@@ -391,6 +411,9 @@ public sealed class TerminalsPage : UserControl, IPage
         // becomes the window's first responder). Acting on that would focus again, and again, keeping the UI thread and
         // the page busy. An activation that follows our own hand-over this closely is that echo, not the user.
         if (Environment.TickCount64 - _focusedAt < FocusEchoMs) return;
+        // The keyboard was just moved out of the terminal on purpose (F6): taking it back from the web view
+        // activates the window, which must not hand it straight back.
+        if (Environment.TickCount64 - Regions.MovedAt < 600) return;
         QueueFocus();
     }
 
@@ -511,6 +534,8 @@ public sealed class TerminalsPage : UserControl, IPage
                 case "next": Step(1); break;
                 case "prev": Step(-1); break;
                 case "boss": Ui.Main?.ToggleBoss(null); break;
+                // Where GTK's key watch sees F6 it has moved the keyboard already; elsewhere (macOS) the page says so.
+                case "region" when !OperatingSystem.IsLinux() && TopLevel.GetTopLevel(this) is { } top: Regions.Step(top, m["back"]?.GetValue<bool>() == true ? -1 : 1, _web); break;
                 case "browser": ToggleBrowser(); break;
             }
         }
@@ -547,6 +572,8 @@ public sealed class TerminalsPage : UserControl, IPage
         host.Sync();
     }
 
+    private static bool FocusBrowser(Avamux.Browser.BrowserSurface s) { s.FocusPage(); return true; }
+
     /// <summary>Gives back the browser pane shown in this page's dock (its window is closing).</summary>
     public void ReleaseBrowser() => _dock.Release();
 
@@ -573,6 +600,19 @@ public sealed class TerminalsPage : UserControl, IPage
         Select(pane);
     }
     public void ToggleBrowserPane() => ToggleBrowser();
+    public bool ResizeFocused(double by) => SelectedPane is { } pane && TerminalLayout.Resize(pane, by);
+    /// <summary>The browser beside the tab wider (or narrower).</summary>
+    public void ResizeDock(double by)
+    {
+        if (!_dock.IsVisible) return;
+        var width = Math.Clamp(_split.ColumnDefinitions[2].ActualWidth + by, 240, Math.Max(260, Bounds.Width - 260));
+        _split.ColumnDefinitions[2].Width = new GridLength(width);
+        App.Services.Ui.Data.BrowserDockWidth = Math.Round(width);
+        App.Services.Ui.SaveSoon();
+    }
+    /// <summary>Clears the tab's name, so it shows what is running again.</summary>
+    public void ClearName() { if (SelectedPane is { } pane) Manager.Rename(pane, null); }
+    public void CloseSelectedTab() { if (SelectedId is { } tab) CloseTab(tab); }
     /// <summary>Starts renaming the selected tab, as a double-click on it does.</summary>
     public void RenameSelected()
     {
@@ -729,8 +769,15 @@ public sealed class TerminalsPage : UserControl, IPage
         if (SelectedId is not null && sessions.All(s => s.Id != SelectedId)) SelectedId = null; // moved to another window
         if (SelectedId is null && sessions.Count > 0) { Select(sessions[^1].Id); return; }
         _ = SyncAsync();
+        // A tab that had the keyboard keeps it when the strip is drawn again.
+        var keyed = _tabs.Children.FirstOrDefault(c => c.IsKeyboardFocusWithin)?.Tag;
         _tabs.Children.Clear();
         foreach (var s in sessions) _tabs.Children.Add(BuildTab(s));
+        if (keyed is string kid)
+        {
+            if (sessions.Any(x => x.Id == kid)) TabKeys.FocusIn(_tabs, kid);
+            else if (Manager.Find(kid) is null) TabKeys.FocusIn(_tabs, SelectedId); // closed, not moved to another window
+        }
         UpdateDock();
         var shown = SelectedPane is { } pane && Manager.Find(pane) is { } sel ? sel.Title : null;
         PageTitle.SetDetail(this, shown);
@@ -799,6 +846,7 @@ public sealed class TerminalsPage : UserControl, IPage
             BorderThickness = new Thickness(0, owner.Color is not null && selected ? 3 : 2, 0, 0),
         };
         if (selected) tab.Classes.Add("glow");
+        TabKeys.Make(tab, tabId, () => Select(tabId), () => CloseTab(tabId), () => BeginRename(s, row, title), split ? $"Close ({panes.Count} panes)" : "Close");
         ToolTip.SetTip(tab, $"{s.Process} — {s.Cwd}\n{stateText}" + (owner.Profile is { } profileName ? $"\nProfile: {profileName}" : "") + (s.OscTitle is { Length: > 0 } t ? $"\n{t}" : "")
             + (split ? $"\nSplit into {panes.Count} panes; this is the one you last typed in" : "") + "\nDouble-click to rename");
         tab.PointerPressed += (_, e) =>

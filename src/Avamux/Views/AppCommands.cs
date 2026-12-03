@@ -120,6 +120,7 @@ public static class CommandCatalog
         ["e"] = "Events", ["W"] = "Watching", ["b"] = "Dashboard", ["l"] = "Logs", ["S"] = "Settings", ["c"] = "Caffeine",
         ["y"] = "System", ["i"] = "C# Interactive", ["G"] = "Git Activity", ["A"] = "AI Workloads", ["B"] = "Browser panes",
         ["d"] = "Data", ["k"] = "Dock", ["p"] = "Ports", ["u"] = "Startup",
+        ["f"] = "Focus", ["n"] = "Notifications", ["m"] = "Merge", ["w m"] = "Format", ["w M"] = "Move the tab", ["w c"] = "Close tabs",
     };
 
     /// <summary>The group of keys the "." key opens for a page: its actions.</summary>

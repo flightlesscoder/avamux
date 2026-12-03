@@ -117,6 +117,7 @@ public sealed class EventsPage : UserControl, IPage
                 },
             },
         };
+        KeyboardCalendar();
         // The hours can only be scrolled once they have been measured, which happens after a build.
         _timeScroll.LayoutUpdated += (_, _) =>
         {
@@ -172,6 +173,68 @@ public sealed class EventsPage : UserControl, IPage
     public void ShowView(string name)
     {
         if (Enum.TryParse<CalendarView>(name, true, out var view)) SetView(view, _selectedDay);
+    }
+
+    /// <summary>
+    /// The calendar from the keyboard: ← → a day, ↑ ↓ a week, Page Up / Page Down a month (or week, or day), Home
+    /// today; Enter adds an event on the selected day, Space edits one of its events.
+    /// </summary>
+    private void KeyboardCalendar()
+    {
+        _calendarHost.Focusable = true;
+        _calendarHost.FocusAdorner = new Avalonia.Controls.Templates.FuncTemplate<Control>(() => new Border { BorderBrush = Ui.Tk("accent"), BorderThickness = new Thickness(2), CornerRadius = Ui.R(6) });
+        Avalonia.Automation.AutomationProperties.SetName(_calendarHost, "Calendar");
+        ToolTip.SetTip(_calendarHost, "← → a day, ↑ ↓ a week, Page Up / Down a month, Home today\nEnter: add an event on the selected day · Space: edit one of its events");
+        _calendarHost.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.KeyModifiers != KeyModifiers.None || e.Source is TextBox) return;
+            switch (e.Key)
+            {
+                case Key.Left: MoveDay(-1); break;
+                case Key.Right: MoveDay(1); break;
+                case Key.Up: MoveDay(-7); break;
+                case Key.Down: MoveDay(7); break;
+                case Key.PageUp: StepView(-1); _selectedDay = _view == CalendarView.Month ? Clamp(_selectedDay.AddMonths(-1)) : _selectedDay; Rebuild(); break;
+                case Key.PageDown: StepView(1); _selectedDay = _view == CalendarView.Month ? Clamp(_selectedDay.AddMonths(1)) : _selectedDay; Rebuild(); break;
+                case Key.Home: GoToday(); break;
+                default: return;
+            }
+            e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        ListKeys.Attach(_calendarHost, new ListActions
+        {
+            Selected = () => _selectedDay,
+            Open = _ => _ = EditAsync(null, EventKind.Calendar, _selectedDay), OpenLabel = "Add an event on this day",
+            Toggle = _ => EditDayEvent(), ToggleLabel = "Edit one of its events",
+            Applies = (_, key) => key != "Space" || DayItems().Count > 0,
+            Name = _ => _selectedDay.ToString("dddd d MMMM"),
+        });
+        Regions.Mark(_calendarHost, "Calendar", () => _calendarHost.Focus(NavigationMethod.Tab));
+        Regions.Mark(_side, "Agenda");
+    }
+
+    private DateTime Clamp(DateTime day) => new(day.Year, day.Month, Math.Min(day.Day, DateTime.DaysInMonth(day.Year, day.Month)));
+
+    private void MoveDay(int days)
+    {
+        _selectedDay = _selectedDay.AddDays(days).Date;
+        if (_view == CalendarView.Month && (_selectedDay.Year != _month.Year || _selectedDay.Month != _month.Month)) _month = new DateTime(_selectedDay.Year, _selectedDay.Month, 1);
+        _scrollPending = true;
+        Rebuild();
+    }
+
+    private List<EventItem> DayItems() =>
+        Events.Agenda(_selectedDay, _selectedDay.AddDays(1).AddTicks(-1)).Select(a => a.Item).DistinctBy(i => i.Id).ToList();
+
+    /// <summary>Space on a day: its one event to edit, or a menu of them.</summary>
+    private void EditDayEvent()
+    {
+        var items = DayItems();
+        if (items.Count == 1) { _ = EditAsync(items[0], items[0].Kind, null); return; }
+        if (items.Count == 0) return;
+        var menu = new ContextMenu { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        foreach (var item in items) menu.Items.Add(Ui.Item(item.Title, () => _ = EditAsync(item, item.Kind, null)));
+        menu.Open(_calendarHost);
     }
 
     private void SetView(CalendarView view, DateTime day)
@@ -920,6 +983,7 @@ public sealed class EventsPage : UserControl, IPage
                 };
                 ToolTip.SetTip(b, tip);
                 b.PointerPressed += (_, _) => { color = hex; colorBox.Text = hex ?? ""; BuildSwatches(); };
+                Clickable.Make(b, () => { color = hex; colorBox.Text = hex ?? ""; BuildSwatches(); }, tip);
                 return b;
             }
             swatches.Children.Add(Swatch(null, "The colour of its kind"));

@@ -356,6 +356,9 @@ public sealed class WikiView : UserControl
             },
         };
         Content = new DockPanel { Children = { editBar.Dock(Dock.Top), _split } };
+        Regions.Mark(editBar, "Toolbar");
+        Regions.Mark(_editorHost, "Editor", () => { if (!_editorHost.IsVisible) return false; FocusEditor(); return true; });
+        Regions.Mark(_previewHost, "Preview", () => { if (!_previewHost.IsVisible) return false; WebViews.FocusNative(_preview); return true; });
         // A narrow tab (in a split) keeps its toolbar on one line: the buttons lose their words, then Git its branch.
         SizeChanged += (_, e) => Compact(e.NewSize.Width);
 
@@ -641,6 +644,18 @@ public sealed class WikiView : UserControl
     {
         _backButton.IsEnabled = _back.Count > 0;
         _forwardButton.IsEnabled = _forward.Count > 0;
+    }
+
+    /// <summary>The formatting bar's buttons, for commands: the selection or the word at the caret.</summary>
+    public void Format(Avamux.Core.Text.MarkdownStyle style) { _format.Apply(style); FocusEditor(); }
+    /// <summary>The Insert button: a picture or file copied into the wiki and linked.</summary>
+    public Task InsertFile() => InsertFileAsync();
+    /// <summary>Follows the link at the caret; false when there is none.</summary>
+    public bool FollowLinkAtCaret(bool newTab)
+    {
+        if (LinkAtOffset(_editor.CaretOffset) is not { } link) return false;
+        FollowLink(link, newTab);
+        return true;
     }
 
     public void GoBack() => Walk(_back, _forward);

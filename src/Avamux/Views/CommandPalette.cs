@@ -262,6 +262,12 @@ public static class CommandPalette
             var window = TopLevel.GetTopLevel(web) as Window;
             if (window is null) return;
             const uint shiftMask = 1, ctrlMask = 4, altMask = 8, superMask = 1 << 26;
+            // F6 and Shift+F6 move between the window's regions from inside a web view too (a terminal, the preview).
+            if (down && keyName == "F6" && (state & (ctrlMask | altMask | superMask)) == 0)
+            {
+                Regions.Step(window, (state & shiftMask) != 0 ? -1 : 1, web);
+                return;
+            }
             var mod = keyval switch
             {
                 0xffe1 or 0xffe2 => PaletteKey.Mod.Shift, 0xffe3 or 0xffe4 => PaletteKey.Mod.Ctrl, 0xffe9 or 0xffea => PaletteKey.Mod.Alt,
