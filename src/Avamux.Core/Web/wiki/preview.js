@@ -348,6 +348,8 @@
       // A page or file in the wiki: its path in the wiki, as [[links]] and the command line take it.
       const path = decodeURIComponent(url.pathname.replace(/^\/wiki\/raw\//, ''));
       items.push(['Open', () => post({ t: 'page', path })]);
+      items.push(['Open in New Tab', () => post({ t: 'page', path, tab: 'new' })]);
+      items.push(['Open to the Side', () => post({ t: 'page', path, tab: 'side' })]);
       items.push(['Copy Link', () => post({ t: 'copyText', text: path })]);
     }
     if (text && text !== url.href) items.push(['Copy Link Text', () => post({ t: 'copyText', text })]);
@@ -419,7 +421,20 @@
     if (href.startsWith('#')) { const t = document.getElementById(decodeURIComponent(href.slice(1))); if (t) t.scrollIntoView(); return; }
     const url = new URL(href, document.baseURI);
     if (url.origin !== location.origin) { post({ t: 'open', url: url.href }); return; }
-    post({ t: 'page', path: decodeURIComponent(url.pathname.replace(/^\/wiki\/raw\//, '')) });
+    // Ctrl+click (or Cmd+click) opens a page of the wiki in a new tab.
+    const tab = ev.ctrlKey || ev.metaKey ? 'new' : undefined;
+    post({ t: 'page', path: decodeURIComponent(url.pathname.replace(/^\/wiki\/raw\//, '')), tab });
+  });
+  // A middle click on a page of the wiki opens it in a new tab.
+  document.addEventListener('auxclick', ev => {
+    if (ev.button !== 1) return;
+    const a = ev.target.closest('#content a');
+    const href = a && a.getAttribute('href');
+    if (!href || href.startsWith('#') || a.dataset.tag) return;
+    const url = new URL(href, document.baseURI);
+    if (url.origin !== location.origin) return;
+    ev.preventDefault();
+    post({ t: 'page', path: decodeURIComponent(url.pathname.replace(/^\/wiki\/raw\//, '')), tab: 'new' });
   });
 
   post({ t: 'ready' });

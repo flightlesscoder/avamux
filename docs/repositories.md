@@ -4,6 +4,10 @@ The Repositories page shows changes, history, branches and pull requests for one
 of them at once. Repositories are added on the page or with `avamux repo add <path>`, and kept in
 `repositories.json` in the data folder; removing one from the list leaves its files alone.
 
+The window button at the top right opens Repositories in a new window as well, on the repository shown (or all of
+them), so two repositories, or the changes and the history, can be side by side. There can be any number of these
+windows (`avamux repo window [repo]`).
+
 ## Changes
 
 - Stage or unstage whole files, hunks (right-click the coloured strip beside the diff) or single lines (right-click a
@@ -71,6 +75,7 @@ avamux repo switch avamux feature/x --create
 avamux repo prs avamux --mine          # --all for merged and closed, --refresh to check now
 avamux repo remote avamux --open       # the remote's web page
 avamux repo select avamux              # show it on the page ("all" for every repository)
+avamux repo window avamux              # in a new window (no name: all of them)
 ```
 
 ## Settings

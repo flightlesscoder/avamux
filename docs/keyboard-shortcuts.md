@@ -63,6 +63,10 @@ While the page has the keyboard.
 | Ctrl+B / Ctrl+I / Ctrl+U | Bold / italic / underline the selection or the word at the caret (again: take it off) |
 | Ctrl+K | Make the selection a link |
 | Ctrl+Shift+E | Fold the sidebar (folders and tags) away, or bring it back |
+| Ctrl+T / Ctrl+W | New tab / close the tab |
+| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab of the group |
+| Ctrl+\\ / Ctrl+Shift+\\ | Split the page in front to the right / below |
+| Ctrl+Shift+click, middle click on a link | Open the page it links to in a new tab |
 | Down on the last line / Up on the first | To the end / the start of the page (with Shift: select to there) |
 | Right-click | Undo, redo, cut, copy, paste, delete, select all (editor menu) |
 | Alt+Left, mouse back button | Back through visited pages |
