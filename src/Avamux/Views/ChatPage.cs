@@ -321,6 +321,8 @@ public sealed partial class ChatPage : UserControl, IPage
 
     public void OnShown() { RefreshList(); _input.Focus(); }
 
+    public bool FocusDefault() => _input.Focus();
+
 
     // ---- the list ----
 

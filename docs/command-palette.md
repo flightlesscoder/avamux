@@ -70,6 +70,10 @@ shows Events, `e n` adds an event; `g W` shows Watching, `W c` checks every watc
 `p` Ports, `u` Startup, `n` today's note, `-` the page shown before. Custom pages and other plugins' pages get a free
 letter of their own name, which stays theirs.
 
+Going to a page also gives it the keyboard, at what the page is for: the terminal, the open wiki document (its
+preview when only that shows), the C# prompt, the chat's message box, the search box on Search and Settings, the
+calendar on Events. Other pages get their first region, or the first thing in them.
+
 **`t`: terminals.**
 `n` new terminal, `p` new terminal from a profile…, `x` close the pane (or tab), `]` `[` next and previous tab,
 `r` rename the tab, `f` find a terminal…, `v` split right, `s` split down, `h` `j` `k` `l` the pane to the left,

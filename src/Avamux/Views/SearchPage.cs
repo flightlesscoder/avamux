@@ -81,6 +81,8 @@ public sealed class SearchPage : UserControl, IPage
         FocusBox();
     }
 
+    public bool FocusDefault() { _query.SelectAll(); return _query.Focus(); }
+
     private void FocusBox() => Dispatcher.UIThread.Post(() => { _query.Focus(); _query.SelectAll(); }, DispatcherPriority.Background);
 
     /// <summary>Puts a query in the box and searches (used by `avamux search --open`).</summary>

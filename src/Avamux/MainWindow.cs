@@ -101,7 +101,7 @@ public sealed class MainWindow : AppWindow
                 var chosen = entries[at];
                 if (ReferenceEquals(_nav.SelectedItem, chosen)) { if (chosen.Tag is string k) Show(k); }
                 else _nav.SelectedItem = chosen;
-                Dispatcher.UIThread.Post(FocusPage, DispatcherPriority.Background);
+                FocusPage();
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Regions.Mark(_nav, "Navigation", FocusNav);
@@ -411,6 +411,9 @@ public sealed class MainWindow : AppWindow
         Destinations().FirstOrDefault(d => d.Key == key).Label
         ?? NavItems.FirstOrDefault(i => i.Key == key)?.Tip.Split(':')[0];
 
+    /// <summary>Moves the keyboard to the navigation bar, as F6 does (and shows where it went).</summary>
+    public void EnterNav() => Regions.Enter(_nav);
+
     /// <summary>Gives the keyboard to the navigation bar's entry for the page shown.</summary>
     public bool FocusNav()
     {
@@ -418,13 +421,26 @@ public sealed class MainWindow : AppWindow
         return entry?.Focus(Avalonia.Input.NavigationMethod.Directional) ?? false;
     }
 
-    /// <summary>Gives the keyboard to the page shown: its first region, or the first thing in it.</summary>
+    /// <summary>
+    /// Gives the keyboard to the page shown: what it is for (<see cref="IPage.FocusDefault"/>), else its first region,
+    /// else the first thing in it. Done once the window is really the active one: going to a page from the which-key
+    /// panel or the palette brings the window back first, and focus given before that never reaches a web view.
+    /// </summary>
     public void FocusPage()
     {
-        if (_pages.GetValueOrDefault(CurrentPage) is not { } page) return;
-        if (page is IPage p) p.OnShown();
-        var inner = Regions.In(this).Where(r => Avalonia.VisualTree.VisualExtensions.GetVisualAncestors(r).Contains(page) || ReferenceEquals(r, page)).ToList();
-        if (inner.Count > 0) Regions.Enter(inner[0]); else Regions.FocusFirst(page);
+        void Give()
+        {
+            if (_pages.GetValueOrDefault(CurrentPage) is not { IsVisible: true } page) return;
+            if (page is IPage p && p.FocusDefault()) return;
+            var inner = Regions.In(this).Where(r => Avalonia.VisualTree.VisualExtensions.GetVisualAncestors(r).Contains(page) || ReferenceEquals(r, page)).ToList();
+            if (inner.Count > 0) Regions.Enter(inner[0]); else Regions.FocusFirst(page);
+        }
+        Dispatcher.UIThread.Post(Give, DispatcherPriority.Background);
+        if (IsActive) return;
+        // Again when the window comes back to the front, as the desktop then hands the keyboard to the window itself.
+        void OnActivated(object? s, EventArgs e) { Activated -= OnActivated; Dispatcher.UIThread.Post(Give, DispatcherPriority.Background); }
+        Activated += OnActivated;
+        DispatcherTimer.RunOnce(() => Activated -= OnActivated, TimeSpan.FromSeconds(2));
     }
 
     public void Navigate(string key)
@@ -577,6 +593,12 @@ public sealed class MainWindow : AppWindow
 public interface IPage
 {
     void OnShown();
+
+    /// <summary>
+    /// Gives the keyboard to what the page is for (the terminal, the open document, the prompt) when it is gone to
+    /// from the keyboard. False leaves it to the window: the page's first region, or the first thing that takes it.
+    /// </summary>
+    bool FocusDefault() => false;
 }
 
 /// <summary>A page with parts (tabs, items) that navigation can open: <c>avamux app nav page:part</c>.</summary>

@@ -41,7 +41,7 @@ internal static partial class BuiltInCommands
         {
             Id = "focus.nav", Title = "The Navigation Bar", Topic = "Focus", Icon = Icons.Sidebar, Keys = "f n", Words = ["pages", "sidebar"],
             Disabled = c => c.Window is MainWindow ? null : "The navigation bar is in the main window.",
-            Run = c => { (c.Window as MainWindow)?.FocusNav(); return Task.CompletedTask; },
+            Run = c => { if (c.Window is MainWindow m) m.EnterNav(); return Task.CompletedTask; },
         },
         new()
         {

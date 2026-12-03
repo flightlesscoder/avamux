@@ -296,6 +296,8 @@ public sealed class SettingsPage : UserControl, IPage
         Refresh();
     }
 
+    public bool FocusDefault() => _find.Focus();
+
     public void OnShown()
     {
         Regions.Mark(_find, "Search box");

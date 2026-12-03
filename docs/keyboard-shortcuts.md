@@ -29,7 +29,8 @@ These work across the app. A tooltip shows when the keyboard (rather than the po
 | Esc | Close a window that shows something (wiki history, disk map, theme editor), as well as dialogs |
 
 **Navigation bar** (F6 to it, or `f n` in which-key): ↑ ↓ Home End move without opening each page; Enter or Space opens
-the one with the keyboard.
+the one with the keyboard and gives the page the keyboard (the terminal, the open document, the prompt), as going to a
+page from which-key does.
 
 **Lists and trees** (the wiki explorer, repository changes, history and branches, chats, watches, logs, the model
 picker, Git Activity's commits):

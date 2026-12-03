@@ -320,6 +320,9 @@ public sealed class WikiPage : UserControl, IPage
 
     public void OnShown() { BuildTree(); ActiveView?.OnShown(); }
 
+    /// <summary>The open document; the sidebar when none is open.</summary>
+    public bool FocusDefault() => ActiveView?.FocusDefault() ?? Regions.Enter(_treeHost);
+
     /// <summary>Saves unsaved edits and the current position of every tab; called when the window holding the page closes.</summary>
     public void Leave()
     {

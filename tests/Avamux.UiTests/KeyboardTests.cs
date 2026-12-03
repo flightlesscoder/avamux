@@ -275,4 +275,39 @@ public sealed class KeyboardTests
         }
         finally { main.Close(); }
     }
+    [AvaloniaFact]
+    public void Going_to_a_page_gives_the_keyboard_to_what_the_page_is_for()
+    {
+        using var h = new WikiHarness(x => x.Wiki.Write("Home", "# Home\n"), open: "Home.md");
+        var main = new MainWindow();
+        main.Show();
+        main.Activate();
+        h.Settle();
+        try
+        {
+            // What which-key's g does: show the page, then give it the keyboard.
+            IInputElement? GoTo(string page)
+            {
+                main.Navigate(page);
+                main.FocusPage();
+                h.Settle();
+                return main.FocusManager?.GetFocusedElement();
+            }
+            T Inside<T>(IInputElement? e, string page) where T : Control
+            {
+                var c = Assert.IsAssignableFrom<T>(e);
+                Assert.Contains(main.Page<Control>(page)!, c.GetVisualAncestors());
+                return c;
+            }
+            Inside<AvaloniaEdit.Editing.TextArea>(GoTo("interactive"), "interactive");
+            Inside<TextBox>(GoTo("chat"), "chat");
+            Inside<TextBox>(GoTo("search"), "search");
+            Inside<TextBox>(GoTo("settings"), "settings");
+            Inside<AvaloniaEdit.Editing.TextArea>(GoTo("wiki"), "wiki");
+            // Pages without a choice of their own: their first region (the calendar), or the first thing in them.
+            Assert.Equal("Calendar", Regions.NameOf(Inside<Control>(GoTo("events"), "events")));
+            Inside<Control>(GoTo("logs"), "logs");
+        }
+        finally { main.Close(); }
+    }
 }

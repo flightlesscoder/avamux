@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Platform;
+using Avalonia.VisualTree;
 using Avamux.Core.Logging;
 
 namespace Avamux.Views;
@@ -98,6 +99,11 @@ public static class WebViews
     /// Takes the keyboard back from a web view for the window itself (an address bar, a text box). The counterpart of
     /// <see cref="FocusNative"/>: X would otherwise keep sending keys to the web view that had them last.
     /// </summary>
+    /// <remarks>
+    /// The focus goes to a small window of our own inside the window (<see cref="X11KeyProxy"/>), not to the window
+    /// itself: X hands a key to the window under the mouse pointer when that is inside the focused one, so with the
+    /// pointer resting over a terminal its keys would still go to the terminal.
+    /// </remarks>
     public static void FocusWindow(Window window)
     {
         if (!OperatingSystem.IsLinux() || !window.IsActive) return;
@@ -106,11 +112,18 @@ public static class WebViews
             if (window.TryGetPlatformHandle() is not { HandleDescriptor: "XID" } handle || handle.Handle == IntPtr.Zero) return;
             if (s_display == IntPtr.Zero) s_display = XOpenDisplay(IntPtr.Zero);
             if (s_display == IntPtr.Zero) return;
-            XSetInputFocus(s_display, handle.Handle, RevertToParent, CurrentTime);
+            XSetInputFocus(s_display, X11KeyProxy.For(handle.Handle) ?? handle.Handle, RevertToParent, CurrentTime);
             XFlush(s_display);
         }
         catch (Exception ex) { Log.Warn("web", "Could not take the keyboard back from a web view: " + ex.Message); }
     }
+
+    /// <summary>
+    /// Whether a window's keys belong to the window itself rather than to one of its web views: what Avalonia has
+    /// focused is not a web view.
+    /// </summary>
+    public static bool KeysBelongToWindow(Window window) =>
+        window.FocusManager?.GetFocusedElement() is not Avalonia.Visual v || v is not NativeWebView && v.FindAncestorOfType<NativeWebView>() is null;
 
     private static IntPtr s_display;
     private const int RevertToParent = 2;

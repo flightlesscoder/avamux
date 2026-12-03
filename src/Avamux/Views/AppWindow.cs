@@ -83,6 +83,13 @@ public class AppWindow : Window
             if (e.Source is Button || e.Source is Visual v && (v is NativeWebView || v.FindAncestorOfType<NativeWebView>() is not null)) return;
             WebViews.FocusWindow(this);
         }, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        // Coming back to the window, the desktop hands the keyboard to the window itself, and X then sends the keys to
+        // a web view if the pointer rests over one (see WebViews.FocusWindow). Unless a web view is what has the
+        // focus, take them for the window. (Pages that put a web view first, the terminals, do so after this.)
+        Activated += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (IsActive && WebViews.KeysBelongToWindow(this)) WebViews.FocusWindow(this);
+        });
         Ui.ThemeChanged += ApplyChrome;
         Closed += (_, _) => Ui.ThemeChanged -= ApplyChrome;
         PropertyChanged += (_, e) =>

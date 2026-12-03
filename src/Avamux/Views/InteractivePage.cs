@@ -271,8 +271,11 @@ public sealed class InteractivePage : UserControl, IPage
     public void OnShown()
     {
         Avamux.Views.Regions.Mark(_input, "Prompt");
-        Dispatcher.UIThread.Post(() => { if (_xamlView.IsVisible) _xaml.Focus(); else _input.Focus(); }, DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => FocusDefault(), DispatcherPriority.Background);
     }
+
+    /// <summary>The prompt (or the XAML being edited): its text area, where the caret is.</summary>
+    public bool FocusDefault() => _xamlView.IsVisible ? _xaml.TextArea.Focus() : _input.TextArea.Focus();
 
     internal void ShowScreen() { if (!_screenView.IsVisible) ShowTab(0); }
 

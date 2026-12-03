@@ -418,6 +418,14 @@ public sealed class WikiView : UserControl
 
     public void OnShown() { _ = _git.RefreshAsync(); FocusEditor(); }
 
+    /// <summary>The editor, or the preview when only the preview shows.</summary>
+    public bool FocusDefault()
+    {
+        if (_editorHost.IsVisible && _editable) return _editor.TextArea.Focus();
+        if (_previewHost.IsVisible) { WebViews.FocusNative(_preview); return true; }
+        return Focus();
+    }
+
     /// <summary>
     /// Saves unsaved edits and the current position; called when the tab closes or the window holding it does. The
     /// file's document is let go of, unless <paramref name="keepOpen"/> (the tab is only moving).

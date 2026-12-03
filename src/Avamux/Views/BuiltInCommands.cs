@@ -35,7 +35,7 @@ internal static partial class BuiltInCommands
                 Run = _ => { CommandContext.Go(key); return Task.CompletedTask; },
             };
         }
-        yield return AppCommand.Of("page.today", "Today's Note", "Go to", Icons.CalendarToday, "g n", _ => { main.Activate(); main.OpenToday(); });
+        yield return AppCommand.Of("page.today", "Today's Note", "Go to", Icons.CalendarToday, "g n", _ => { main.Activate(); main.OpenToday(); main.FocusPage(); });
         yield return new AppCommand
         {
             Id = "page.previous", Title = "Previous Page", Topic = "Go to", Icon = Icons.ArrowLeft, Keys = "g -", Words = ["back", "last"],

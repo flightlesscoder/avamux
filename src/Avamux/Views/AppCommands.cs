@@ -61,6 +61,7 @@ public sealed class CommandContext(Window window, IInputElement? focused = null,
         if (Main is not { } main) return;
         main.Activate();
         main.Navigate(page);
+        main.FocusPage();
     }
 }
 

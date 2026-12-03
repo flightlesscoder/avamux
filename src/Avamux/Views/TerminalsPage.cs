@@ -387,6 +387,8 @@ public sealed class TerminalsPage : UserControl, IPage
 
     public void OnShown() => QueueFocus();
 
+    public bool FocusDefault() { FocusTerminal(); return true; }
+
     private bool _focusQueued;
     private long _focusedAt = long.MinValue / 2;
 
@@ -421,7 +423,9 @@ public sealed class TerminalsPage : UserControl, IPage
 
     private void FocusTerminal()
     {
-        _focusedAt = Environment.TickCount64;
+        // Only a hand-over that reached the web view can echo back as an activation; one made while the window was
+        // in the background must not hide the activation that brings it forward (the cursor would stay hollow).
+        if (InActiveWindow) _focusedAt = Environment.TickCount64;
         WebViews.FocusNative(_web);
         if (_ready) _ = Js("avamux.focus()");
     }
