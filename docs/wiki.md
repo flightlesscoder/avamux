@@ -16,17 +16,43 @@ prints where that is.
   caret's line (headings, lists, quotes); pressed again it takes its formatting away, and one Undo takes back one
   button. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+K do bold, italic, underline and link from the keyboard, even with the bar
   hidden (`wiki.formattingBar`).
+- **In the editor**, `==highlighted==` text has the highlight's colour behind it, as in the preview, and a divider
+  line (`---`, `***` or `___` alone on a line) is drawn as a line across the editor. A `---` right under a line of text
+  is that line's heading underline, not a divider, and the front matter's `---` lines are left as they are.
 - **Checkboxes**: clicking a task's checkbox in the preview ticks or unticks it in the page (`- [ ]` ↔ `- [x]`), as an
   edit that can be undone.
 - **Saving**: edits are saved automatically after `wiki.autoSaveSeconds` (2) without a change (`wiki.autoSave`), and
   Ctrl+S saves at once.
 - **Preview**: live, with `[[Page]]` links, front matter, syntax-highlighted code blocks with a copy button, and
   pictures.
-- **Edit, Split, Preview**: the choice is remembered, between runs too, and used by wiki windows of their own.
+- **Edit, Split, Preview**: the choice is remembered, between runs too, and used by new tabs and wiki windows.
 - **Sidebar**: drag the line between the folder tree and the editor to make it wider or narrower; the chevron at its
-  top right (or Ctrl+Shift+E) folds it away, and the sidebar button beside the page's name brings it back. Its width
-  and whether it is folded are remembered.
-- **Own windows**: any entry can be opened in a window of its own.
+  top right (or Ctrl+Shift+E) folds it away, and the sidebar button at the start of the top-left tabs brings it back.
+  Its width and whether it is folded are remembered.
+
+## Tabs and splits
+
+- **Tabs**: each tab shows one file, with its own toolbar and back / forward history. The sidebar, Search, the tags
+  and the command line open pages in the tab in front of the group last worked in. A new tab (the **+** button, or
+  Ctrl+T) starts on the Home page; Ctrl+W closes the tab, Ctrl+PageUp / Ctrl+PageDown go through a group's tabs, and a
+  middle click on a tab closes it. A `●` on a tab means edits not saved yet.
+- **Opening in a new tab**: right-click a page in the sidebar for **Open in New Tab**, **Open to the Side** (a group
+  to the right), **Open Below** or **Open in New Window**; a middle click in the sidebar opens a page in a new tab. In
+  the editor, Ctrl+Shift+click or a middle click on a `[[link]]` opens it in a new tab, and its right-click menu has
+  both ways too. In the preview, Ctrl+click or a middle click on a link to a page does the same.
+- **Splits**: the split buttons beside a group's tabs (or Ctrl+\ and Ctrl+Shift+\) put the page in front into a new
+  group to the right or below. Splits can be split again, either way; drag a divider to share out the room, or
+  **Even Out Splits** from a tab's menu. The same page in two groups is one document: typing in one shows in the
+  other at once, and Undo works across both.
+- **Moving tabs**: drag a tab along its strip to reorder it, or onto another group to move it there. A tab's
+  right-click menu also moves it to another group, closes the tabs beside it, or copies its file's path.
+- **Detaching**: drag a tab out of the window, or press the window button beside the tabs (or **Move to New
+  Window** in its menu), and it opens in a window of its own, keeping its unsaved edits, its undo history and its
+  back / forward history. A wiki window has tabs and splits too, and its own sidebar (folded away to begin with,
+  Ctrl+Shift+E to bring it). Its tabs can be moved back with **Move to Main Window**, or to another wiki window; the
+  window button in a window with one tab takes that tab back. A window closes when its last tab goes.
+- **Remembered**: the Wiki page's tabs, splits and which tab is in front come back next time (pages since deleted
+  are left out; files outside the wiki are not kept). Wiki windows are not reopened.
 - **HTML pages**: an `.html` or `.htm` file is edited as text, and the preview shows the page it makes, live as you
   type, with its pictures, style sheets and scripts from beside it. It runs in a sandbox: its scripts cannot reach
   avamux or the rest of the preview.
@@ -148,7 +174,8 @@ avamux wiki write "Inbox.md" "- [ ] call back"     # create or replace a page
 make report | avamux wiki write "Reports/today.md" # the content from standard input
 avamux wiki render "Inbox.md"                      # as HTML
 avamux wiki search release notes
-avamux wiki open "Inbox.md"                        # show it in the window
+avamux wiki open "Inbox.md"                        # show it in the tab in front
+avamux wiki open "Inbox.md" --in tab               # a new tab; also side, below or window
 avamux wiki import ~/Pictures/diagram.png          # copy a file into the wiki
 avamux wiki mkdir Archive && avamux wiki move "Old.md" "Archive/Old.md"
 avamux wiki tags && avamux wiki tag avamux --exact # tags with page counts; the pages carrying one

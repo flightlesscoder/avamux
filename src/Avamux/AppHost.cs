@@ -73,6 +73,13 @@ public sealed class AppHost(MainWindow window, IClassicDesktopStyleApplicationLi
     public void ReloadDashboard() => Ui(() => window.Page<Views.DashboardPage>("dashboard")?.Reload());
     public void OpenDashboardDevTools() => Ui(() => window.Page<Views.DashboardPage>("dashboard")?.OpenDevTools());
     public void OpenWikiPage(string path) => Ui(() => window.Page<Views.WikiPage>("wiki")?.Open(path));
+    public void OpenWikiPageIn(string path, string where) => Ui(() =>
+    {
+        var place = where switch { "tab" => Views.WikiPlace.NewTab, "side" => Views.WikiPlace.Side, "below" => Views.WikiPlace.Below, "window" => Views.WikiPlace.Window, _ => Views.WikiPlace.Here };
+        if (place == Views.WikiPlace.Window) { Views.WikiWindow.Show(path, window).Activate(); return; }
+        window.Page<Views.WikiPage>("wiki")?.OpenIn(path, place);
+    });
+    public void OpenRepositoriesWindow(string? id) => Ui(() => Views.RepositoriesWindow.Show(window, id));
     public void BossScreen(bool? show) => Ui(() => window.ToggleBoss(show));
     public void OpenThemeEditor(string? theme) => Ui(() => Views.ThemeEditorWindow.Open(window, theme));
     public void Search(string query) => Ui(() => window.Page<Views.SearchPage>("search")?.Run(query));

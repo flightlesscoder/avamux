@@ -1,235 +1,119 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Avamux.Core;
-using Avamux.Core.Logging;
-using Avamux.Core.Text;
-using Avamux.Core.Theming;
 using Avamux.Core.Wiki;
 using AvaloniaEdit;
 
 namespace Avamux.Views;
 
-/// <summary>A wiki entry in a window of its own.</summary>
+/// <summary>Where a page opens: in the tab in front, a new tab, a group to the right or below, or a window of its own.</summary>
+public enum WikiPlace { Here, NewTab, Side, Below, Window }
+
+/// <summary>Wiki tabs in a window of their own (a tab moved out of the Wiki page, or an entry opened in a window).</summary>
 public sealed class WikiWindow : AppWindow
 {
-    public WikiWindow(string path)
+    private static readonly List<WikiWindow> Shown = [];
+
+    public WikiWindow(string path) : this(path, null) { }
+
+    internal WikiWindow(string path, (List<string> Back, List<string> Forward)? history)
     {
         Icon = AppIcon.Window;
         Width = 1040; Height = 720; MinWidth = 420; MinHeight = 300;
-        Page = new WikiPage(path);
+        Page = new WikiPage(path, history);
         Body = Page;
         Title = PageTitle.Compose(WikiPage.DisplayName(path), "Wiki");
         Page.Opened += p => Title = PageTitle.Compose(p is null ? null : WikiPage.DisplayName(p), "Wiki");
+        Page.Emptied += Close;
+        Opened += (_, _) => Shown.Add(this);
         Closing += (_, _) => Page.Leave();
+        Closed += (_, _) => Shown.Remove(this);
     }
 
     public WikiPage Page { get; }
 
-    public static void Show(string path, Control? near = null)
+    /// <summary>The wiki windows open now, for "Move to …" menus.</summary>
+    public static IReadOnlyList<WikiWindow> All => Shown;
+
+    public static WikiWindow Show(string path, Control? near = null) => Show(path, near, null);
+
+    internal static WikiWindow Show(string path, Control? near, (List<string> Back, List<string> Forward)? history, PixelPoint? at = null)
     {
-        var window = new WikiWindow(path);
+        var window = new WikiWindow(path, history);
         if (near is not null && TopLevel.GetTopLevel(near) is Window w) { window.Width = Math.Max(640, w.Width * 0.75); window.Height = Math.Max(420, w.Height * 0.8); }
+        if (at is { } p) { window.WindowStartupLocation = WindowStartupLocation.Manual; window.Position = new PixelPoint(Math.Max(0, p.X - 120), Math.Max(0, p.Y - 16)); }
         window.Show();
+        return window;
     }
 }
 
-/// <summary>Folder tree, editor and live preview side by side. Also previews pictures, PDFs, media and text files.</summary>
+/// <summary>
+/// The wiki: a sidebar (folders and tags) beside any number of tabs, each one file (<see cref="WikiView"/>). Tabs
+/// sit in groups, and groups split side by side or one above the other. A tab can be moved to another group, to a
+/// window of its own (dragged out, or from its menu), and back.
+/// </summary>
 public sealed class WikiPage : UserControl, IPage
 {
     private readonly TreeView _tree = new() { Background = Brushes.Transparent };
-    private readonly TextEditor _editor = new()
-    {
-        WordWrap = true, FontFamily = Ui.Mono, FontSize = 13, BorderThickness = new Thickness(0),
-        Padding = new Thickness(14, 10), HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-    };
-    private readonly MarkdownColorizer _colorizer = new();
-    /// <summary>Colours a file of code (HTML, JSON, a script …) as its language; markdown and plain text get <see cref="_colorizer"/>.</summary>
-    private readonly SyntaxColorizer _code = new() { Enabled = false };
-    private readonly EditorPictures _pictures;
-    private readonly DispatcherTimer _autoSave = new();
-    private readonly NativeWebView _preview = new();
-    private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,*") };
     private readonly Grid _layout = new() { ColumnDefinitions = new ColumnDefinitions("250,Auto,*") };
     private readonly GridSplitter _sidebarSplitter = new() { Classes = { "divider" }, ResizeDirection = GridResizeDirection.Columns };
-    private readonly Button _showSidebar;
-    private readonly Border _editorHost, _previewHost, _treeHost;
-    private readonly MarkdownToolbar _format;
+    private readonly Border _treeHost;
     private readonly WikiTagsPane _tagsPane;
     private readonly DockPanel _explorer;
     private readonly Button _explorerTab, _tagsTab;
-    private readonly Action _renderSoon;
-    private readonly bool _standalone;
-    private readonly Button[] _modeButtons;
-    private readonly WikiGitMenu _git;
-    private readonly Button _saveButton, _imageButton, _undoButton, _redoButton, _backButton, _forwardButton;
-    private const int MaxHistory = 50;
-    private readonly List<string> _back = [], _forward = [];   // wiki paths, most recent last
-    private bool _navigating;
-    private string? _path;            // wiki-relative path of the open file
+    /// <summary>A window's tabs (rather than the Wiki page in the main window): its layout is not remembered, and its sidebar starts folded away.</summary>
+    private readonly bool _window;
+    private bool _windowSidebar;
     private string? _selectedFolder;  // folder new pages go into
-    private string _saved = "";
-    private bool _loading, _previewReady, _buildingTree, _editable;
+    private bool _buildingTree;
     /// <summary>An entry's right-click menu is open: the tree is not built again under it (it would close), only once it closes.</summary>
     private ContextMenu? _treeMenu;
     private ContextMenu? _rootMenu;   // the menu of the space below the tree's entries
     private bool _treeStale;
-    private int _mode = 1;            // 0 edit, 1 split, 2 preview — the user's choice for editable files (remembered)
-    private static readonly string[] ModeNames = ["edit", "split", "preview"];
-    private double? _pendingPreviewScroll;
-    private DateTime _lastOwnWrite;
+
+    // ---- tabs and splits ----
+    private readonly Border _workspace = new();
+    private WikiSplit _root = null!;
+    private WikiGroup _active = null!;
 
     private static WikiService Wiki => App.Services.Wiki;
     private static UiStateStore State => App.Services.Ui;
-    private bool Dirty => _path is not null && _editable && _editor.Text != _saved;
 
-    /// <summary>The wiki path of the file open, if any.</summary>
-    public string? CurrentPath => _path;
+    /// <summary>The tab in front of the active group, if it has any.</summary>
+    internal WikiView? ActiveView => _active.Selected?.View;
 
-    /// <summary>Raised with the wiki path whenever another file is opened.</summary>
+    /// <summary>The wiki path of the file open in the active tab, if any.</summary>
+    public string? CurrentPath => ActiveView?.CurrentPath;
+
+    /// <summary>Raised with the wiki path whenever the active tab shows another file (or another tab becomes active).</summary>
     public event Action<string?>? Opened;
+    /// <summary>Raised when a window's last tab has gone (the window then closes).</summary>
+    public event Action? Emptied;
 
-    /// <param name="standalone">When given, the page shows this file without the folder tree (a detached window).</param>
-    public WikiPage(string? standalone = null)
+    /// <param name="standalone">When given, the page is a window's: it starts with this file in one tab, the sidebar folded away.</param>
+    public WikiPage(string? standalone = null) : this(standalone, null) { }
+
+    internal WikiPage(string? standalone, (List<string> Back, List<string> Forward)? history)
     {
-        _standalone = standalone is not null;
-        _editor.Background = Ui.Tk("bgEditor");
-        _editor.Foreground = Ui.Tk("textCode");
-        TintSelection(_editor);
-        _editor.Options.EnableHyperlinks = false;
-        _editor.Options.EnableEmailHyperlinks = false;
-        _editor.Options.HighlightCurrentLine = false;
-        _editor.Options.ConvertTabsToSpaces = true;
-        _editor.TextArea.TextView.LineTransformers.Add(_colorizer);
-        _editor.TextArea.TextView.LineTransformers.Add(_code);
-        _pictures = new EditorPictures(_editor,
-            folder: () => _path is { } open && WikiService.IsMarkdown(open) ? FolderOf(open) : null,
-            fullPath: p => { try { return Wiki.Resolve(p); } catch { return null; } },
-            options: () =>
-            {
-                var w = App.Services.Config.Settings.Wiki;
-                return new EditorPictureOptions(w.EditorPictures, Math.Clamp(w.EditorPictureHeight, 40, 2000), (long)(Math.Max(0, w.ClickToPreviewMegabytes) * 1024 * 1024));
-            });
-        EditorEnds.Attach(_editor);
-        EditorCursor.Attach(_editor);
-        _format = new MarkdownToolbar(_editor);
-        _editorHost = new Border { Child = new DockPanel { Children = { _format.Dock(Dock.Top), _editor } }, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
-        _previewHost = new Border { Child = _preview };
-        _split.Children.Add(_editorHost);
-        _split.Children.Add(_previewHost.At(0, 1));
-
-        _renderSoon = Ui.Debounced(() => _ = RenderAsync(), 200);
-        _editor.TextChanged += (_, _) =>
-        {
-            _colorizer.Invalidate();
-            _code.Invalidate();
-            if (_loading) return;
-            UpdateTitle(); UpdateUndoButtons(); _renderSoon(); RestartAutoSave();
-        };
-        _editor.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.S && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta))) { e.Handled = true; Save(); }
-        };
-        // Paste goes through here first: a picture or a copied file becomes a file next to the page plus a link to it.
-        _editor.TextArea.AddHandler(KeyDownEvent, (_, e) =>
-        {
-            var paste = e.Key == Key.V && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) || e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift;
-            if (!paste || _editor.IsReadOnly) return;
-            e.Handled = true;
-            _ = PasteAsync();
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        // Right-click: the usual editing commands, enabled for what the selection and the page allow.
-        var editMenu = new ContextMenu();
-        MenuItem cut = Ui.Item("Cut", () => _editor.Cut()), copy = Ui.Item("Copy", () => _editor.Copy()),
-            paste = Ui.Item("Paste", () => _ = PasteAsync()), delete = Ui.Item("Delete", () => _editor.Delete()),
-            undo = Ui.Item("Undo", () => _editor.Undo()), redo = Ui.Item("Redo", () => _editor.Redo()),
-            selectAll = Ui.Item("Select All", () => _editor.SelectAll());
-        foreach (var (item, keys) in new[] { (cut, "Ctrl+X"), (copy, "Ctrl+C"), (paste, "Ctrl+V"), (undo, "Ctrl+Z"), (redo, "Ctrl+Y"), (selectAll, "Ctrl+A") })
-            item.InputGesture = KeyGesture.Parse(keys);
-        foreach (var o in new object[] { undo, redo, new Separator(), cut, copy, paste, delete, new Separator(), selectAll }) editMenu.Items.Add(o);
-        // A link under the pointer (or the caret, for the menu key) puts its own items at the top, as in the preview.
-        var linkItems = new List<Control>();
-        editMenu.Opening += (_, _) =>
-        {
-            foreach (var old in linkItems) editMenu.Items.Remove(old);
-            linkItems.Clear();
-            var link = _menuPoint is { } at ? LinkAtPoint(at) : LinkAtOffset(_editor.CaretOffset);
-            _menuPoint = null;
-            if (link is not null)
-            {
-                linkItems.AddRange(LinkMenuItems(link));
-                linkItems.Add(new Separator());
-                for (var i = 0; i < linkItems.Count; i++) editMenu.Items.Insert(i, linkItems[i]);
-            }
-        };
-        _editor.TextArea.AddHandler(PointerPressedEvent, (_, e) =>
-        {
-            var point = e.GetCurrentPoint(_editor);
-            if (point.Properties.IsRightButtonPressed) _menuPoint = point.Position;
-            // Ctrl+click follows a link (a plain click places the caret, as in any editor).
-            else if (point.Properties.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Control) && LinkAtPoint(point.Position) is { } link)
-            {
-                e.Handled = true;
-                FollowLink(link);
-            }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        editMenu.Opening += (_, _) =>
-        {
-            var selected = _editor.SelectionLength > 0;
-            var writable = !_editor.IsReadOnly;
-            cut.IsEnabled = delete.IsEnabled = selected && writable;
-            copy.IsEnabled = selected;
-            paste.IsEnabled = writable;
-            undo.IsEnabled = writable && _editor.CanUndo;
-            redo.IsEnabled = writable && _editor.CanRedo;
-        };
-        _editor.TextArea.ContextMenu = editMenu;
-        // Plugins (AI Actions …) add their items at the end, asked afresh each time the menu opens.
-        PluginMenus.Attach(editMenu, () => _path is null ? null : new Avamux.Plugins.MenuContext
-        {
-            Menu = Avamux.Plugins.Menus.WikiEditor, WikiPath = _path, SelectedText = _editor.SelectedText, Editor = _editable ? EditorAccess : null,
-        });
-        _editor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
-        {
-            if (!_loading && _path is not null && _editable) State.RememberWiki(_path, editor: _editor.VerticalOffset, caret: _editor.CaretOffset);
-            // The preview follows, unless this scroll is the editor following the preview.
-            if (!_loading && DateTime.UtcNow > _editorQuietUntil) QueueSyncPreview();
-        };
-        _autoSave.Tick += (_, _) => { _autoSave.Stop(); if (Dirty) Save(); };
-        // Alt+Left / Alt+Right and the mouse's back and forward buttons walk the history.
-        AddHandler(KeyDownEvent, (_, e) =>
-        {
-            if (e.Key == Key.E && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && !_standalone) { e.Handled = true; ToggleSidebar(null); return; }
-            if (e.KeyModifiers != KeyModifiers.Alt) return;
-            if (e.Key == Key.Left) { e.Handled = true; GoBack(); }
-            else if (e.Key == Key.Right) { e.Handled = true; GoForward(); }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        AddHandler(PointerReleasedEvent, (_, e) =>
-        {
-            var kind = e.InitialPressMouseButton;
-            if (kind == MouseButton.XButton1) { e.Handled = true; GoBack(); }
-            else if (kind == MouseButton.XButton2) { e.Handled = true; GoForward(); }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        // Files dropped anywhere on the page are copied next to it and linked, like a paste.
-        DragDrop.SetAllowDrop(this, true);
-        // Drag and drop events only bubble (a tunnel handler never runs), and the editor under the pointer may have
-        // handled them already as a text drop: listen to handled ones too.
-        AddHandler(DragDrop.DragOverEvent, OnDragOver, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(DragDrop.DropEvent, OnDrop, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        _window = standalone is not null;
+        Focusable = true;
         // A right-click opens an entry's menu without picking the entry: picking a page opens it, which builds the
         // tree again and takes away the entry the menu was for.
         _tree.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (e.GetCurrentPoint(_tree).Properties.IsRightButtonPressed) e.Handled = true;
+            var p = e.GetCurrentPoint(_tree).Properties;
+            if (p.IsRightButtonPressed) e.Handled = true;
+            // A middle click opens a page in a new tab.
+            else if (p.IsMiddleButtonPressed && (e.Source as Visual)?.FindAncestorOfType<TreeViewItem>(true)?.Tag is WikiNode { IsFolder: false } node)
+            {
+                e.Handled = true;
+                OpenIn(node.Path, WikiPlace.NewTab);
+            }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // A right-click below the entries (or with every folder closed) opens the menu of the wiki's root, for a new
         // page or folder at the top. An entry's own menu has handled the request before it gets here.
@@ -244,15 +128,26 @@ public sealed class WikiPage : UserControl, IPage
         {
             if (_buildingTree || (_tree.SelectedItem as TreeViewItem)?.Tag is not WikiNode node) return;
             _selectedFolder = node.IsFolder ? node.Path : FolderOf(node.Path);
-            if (!node.IsFolder && node.Path != _path) Open(node.Path);
+            if (!node.IsFolder && node.Path != CurrentPath) Open(node.Path);
         };
-
-        WebViews.FocusOnClick(_preview);
-
-        _preview.EnvironmentRequested += (_, e) => WebViews.Configure(e);
-        _preview.WebMessageReceived += OnPreviewMessage;
-        _preview.NavigationCompleted += (_, e) => { if (e.IsSuccess) _ = PreviewStartedAsync(); };
-        _preview.Source = new Uri(App.Services.Web.WikiPreviewUrl);
+        // Ctrl+Shift+E folds the sidebar; Ctrl+T, Ctrl+W, Ctrl+PageUp / PageDown and Ctrl+\ work the tabs.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+            if (!ctrl || e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
+            var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            switch (e.Key)
+            {
+                case Key.E when shift: ToggleSidebar(null); break;
+                case Key.T when !shift: NewTab(_active); break;
+                case Key.W when !shift: if (_active.Selected is { } tab) CloseTab(_active, tab); break;
+                case Key.PageUp when !shift: _active.Step(-1); break;
+                case Key.PageDown when !shift: _active.Step(1); break;
+                case Key.OemPipe or Key.OemBackslash: Split(_active, down: shift); break;
+                default: return;
+            }
+            e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         var treeBar = new Border
         {
@@ -263,38 +158,6 @@ public sealed class WikiPage : UserControl, IPage
                 Ui.IconButton(Icons.Pencil, "Rename or move the selected page or folder", () => _ = RenameAsync(SelectedNode)),
                 Ui.IconButton(Icons.Delete, "Delete the selected page or folder", () => _ = DeleteAsync(SelectedNode))),
         };
-        _mode = Array.IndexOf(ModeNames, State.Data.WikiMode) is var remembered and >= 0 ? remembered : 1;
-        _modeButtons = new[] { "Edit", "Split", "Preview" }.Select((label, i) => Ui.TextButton(label, () => SetMode(i))).ToArray();
-        _showSidebar = Ui.IconButton(Icons.Sidebar, "Show the sidebar: folders and tags (Ctrl+Shift+E)", () => ToggleSidebar(true));
-        _showSidebar.Margin = new Thickness(0, 0, 6, 0);
-        _backButton = Ui.IconButton(Icons.ArrowLeft, "Back (Alt+Left)", GoBack);
-        _forwardButton = Ui.IconButton(Icons.ArrowRight, "Forward (Alt+Right)", GoForward);
-        _undoButton = Ui.IconButton(Icons.Undo, "Undo (Ctrl+Z)", () => { _editor.Undo(); _editor.Focus(); }, "Undo");
-        _redoButton = Ui.IconButton(Icons.Redo, "Redo (Ctrl+Y)", () => { _editor.Redo(); _editor.Focus(); }, "Redo");
-        _saveButton = Ui.IconButton(Icons.ContentSave, "Save (Ctrl+S)", Save, "Save");
-        _git = new WikiGitMenu(this, () => _path, () => { if (Dirty) Save(); });
-        _imageButton = Ui.IconButton(Icons.Image, "Copy a picture or file into the wiki and link it here. Pictures can also be pasted straight into the page.", () => _ = InsertFileAsync(), "Insert");
-        var editBar = new Border
-        {
-            Padding = new Thickness(12, 5), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = new DockPanel
-            {
-                Children =
-                {
-                    Ui.Row(4,
-                        _backButton, _forwardButton,
-                        Ui.Row(0, _modeButtons),
-                        _undoButton, _redoButton,
-                        _imageButton,
-                        _saveButton,
-                        _git.Button,
-                        Ui.IconButton(Icons.OpenInNew, _standalone ? "Open this entry in another window" : "Open this entry in a window of its own", () => { if (_path is not null) { if (Dirty) Save(); WikiWindow.Show(_path, this); } }, _standalone ? null : "Window")).Dock(Dock.Right),
-                    _showSidebar.Dock(Dock.Left),
-                    _title,
-                },
-            },
-        };
-
         _explorer = new DockPanel { Children = { treeBar.Dock(Dock.Top), _tree } };
         _tagsPane = new WikiTagsPane((page, line) => Open(page, line));
         _explorerTab = PaneTab(Icons.FileTree, "Explorer", "The wiki's folders and files", "explorer");
@@ -319,35 +182,44 @@ public sealed class WikiPage : UserControl, IPage
         ShowPane(State.Data.WikiPane);
         _layout.Children.Add(_treeHost);
         _layout.Children.Add(_sidebarSplitter.At(0, 1));
-        _layout.Children.Add(new DockPanel { Children = { editBar.Dock(Dock.Top), _split } }.At(0, 2));
+        _layout.Children.Add(_workspace.At(0, 2));
         // Dragging the divider sets the sidebar's width; it is remembered when let go.
         _sidebarSplitter.DragCompleted += (_, _) =>
         {
             State.Data.WikiSidebarWidth = Math.Round(_layout.ColumnDefinitions[0].ActualWidth);
             State.SaveSoon();
         };
-        ApplySidebar();
         Content = _layout;
 
-        var changed = Ui.Debounced(() => { OnWikiChanged(); _pictures.Refresh(); _ = _git.RefreshAsync(); }, 150);
-        // Git moved files underneath the wiki (a branch switch, a revert, a restored version): show what is there now.
-        var gitChanged = Ui.Debounced(() => { OnWikiChanged(fromGit: true); _pictures.Refresh(); _ = _git.RefreshAsync(); }, 150);
-        App.Services.Repos.Changed += gitChanged;
-        Action theme = () => { _editor.Background = Ui.Tk("bgEditor"); _editor.Foreground = Ui.Tk("textCode"); TintSelection(_editor); _pictures.Refresh(); _ = PushThemeAsync(); };
-        // Settings → Wiki → Pictures in the editor (and their height) apply at once.
-        var settingsChanged = Ui.Debounced(() => { _pictures.Refresh(); ApplyMode(); }, 100);
-        Action config = settingsChanged;
-        Wiki.Changed += changed;
-        Ui.ThemeChanged += theme;
-        App.Services.Config.Changed += config;
-        if (_standalone) DetachedFromVisualTree += (_, _) => { Wiki.Changed -= changed; App.Services.Repos.Changed -= gitChanged; Ui.ThemeChanged -= theme; App.Services.Config.Changed -= config; };
-        _ = _git.RefreshAsync();
+        // The tabs: one window's file in one tab, or the Wiki page's tabs and splits as last left.
+        if (standalone is not null)
+        {
+            _active = new WikiGroup(this);
+            _root = new WikiSplit { Group = _active };
+            _active.Add(new WikiTab { Path = standalone, History = history }, select: false);
+        }
+        else
+        {
+            WikiGroup? active = null;
+            _root = Restore(State.Data.WikiLayout, ref active) ?? new WikiSplit { Group = new WikiGroup(this) };
+            _active = active ?? FirstGroup(_root);
+            if (Groups().All(g => g.Tabs.Count == 0) && (Wiki.FindPage("Home") ?? Wiki.Pages().FirstOrDefault(WikiService.IsMarkdown)) is { } start)
+                _active.Add(new WikiTab { Path = start }, select: false);
+        }
+        BuildWorkspace();
+        foreach (var g in Groups()) g.Select(g.Selected ?? g.Tabs.FirstOrDefault());
+        ApplySidebar();
 
-        ApplyMode();
-        UpdateNavButtons();
+        // The tree follows the wiki's files; tabs follow pages that are renamed or moved.
+        var changed = Ui.Debounced(BuildTree, 150);
+        Action<string, string, bool> moved = OnMoved;
+        AttachedToVisualTree += (_, _) => { Wiki.Changed += changed; App.Services.Repos.Changed += changed; WikiDocument.Moved += moved; };
+        DetachedFromVisualTree += (_, _) => { Wiki.Changed -= changed; App.Services.Repos.Changed -= changed; WikiDocument.Moved -= moved; };
         BuildTree();
-        Open(standalone ?? Wiki.FindPage("Home") ?? Wiki.Pages().FirstOrDefault(WikiService.IsMarkdown));
+        ViewChanged();
     }
+
+    // ---- the sidebar ----
 
     private Button PaneTab(Geometry icon, string label, string tip, string pane)
     {
@@ -371,7 +243,7 @@ public sealed class WikiPage : UserControl, IPage
     /// <summary>Switches the left pane to Tags and lists the pages carrying <paramref name="tag"/>.</summary>
     public void ShowTag(string tag)
     {
-        if (_standalone) return;
+        if (!SidebarShown) ToggleSidebar(true);
         ShowPane("tags");
         _tagsPane.Show(tag);
     }
@@ -389,38 +261,21 @@ public sealed class WikiPage : UserControl, IPage
         editor.TextArea.SelectionBorder = null;
     }
 
-    public void OnShown() { BuildTree(); _ = _git.RefreshAsync(); if (_editable && EffectiveMode != 2) _editor.Focus(); }
-
-    /// <summary>Saves unsaved edits and the current position; called when the window holding the page closes.</summary>
-    public void Leave() { if (Dirty) Save(); RememberPosition(); State.Save(); }
-
-    private static string FolderOf(string path) => path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
-
-    /// <summary>Edit (0), Split (1) or Preview (2) for files that can be edited; remembered for next time and for other wiki windows.</summary>
-    public void SetMode(int mode)
-    {
-        _mode = Math.Clamp(mode, 0, 2);
-        if (State.Data.WikiMode != ModeNames[_mode]) { State.Data.WikiMode = ModeNames[_mode]; State.SaveSoon(); }
-        ApplyMode();
-    }
-
-    /// <summary>Whether the left pane (folders and tags) is showing. Always false in a window of its own.</summary>
-    public bool SidebarShown => !_standalone && !State.Data.WikiSidebarHidden;
+    /// <summary>Whether the left pane (folders and tags) is showing. A window's starts folded away and is not remembered.</summary>
+    public bool SidebarShown => _window ? _windowSidebar : !State.Data.WikiSidebarHidden;
 
     /// <summary>Shows (true), hides (false) or toggles (null) the left pane, and remembers it.</summary>
     public void ToggleSidebar(bool? show)
     {
-        if (_standalone) return;
-        var hidden = !(show ?? State.Data.WikiSidebarHidden);
-        if (hidden != State.Data.WikiSidebarHidden)
-        {
-            // Its width as dragged, kept for when it comes back.
-            if (hidden && _layout.ColumnDefinitions[0].ActualWidth > 0) State.Data.WikiSidebarWidth = Math.Round(_layout.ColumnDefinitions[0].ActualWidth);
-            State.Data.WikiSidebarHidden = hidden;
-            State.SaveSoon();
-        }
+        var hidden = !(show ?? !SidebarShown);
+        if (hidden == !SidebarShown) { ApplySidebar(); return; }
+        // Its width as dragged, kept for when it comes back.
+        if (hidden && _layout.ColumnDefinitions[0].ActualWidth > 0) State.Data.WikiSidebarWidth = Math.Round(_layout.ColumnDefinitions[0].ActualWidth);
+        if (_window) _windowSidebar = !hidden;
+        else State.Data.WikiSidebarHidden = hidden;
+        State.SaveSoon();
         ApplySidebar();
-        if (hidden && _editable && EffectiveMode != 2) _editor.Focus();
+        if (hidden) ActiveView?.FocusEditor();
     }
 
     private void ApplySidebar()
@@ -430,51 +285,22 @@ public sealed class WikiPage : UserControl, IPage
         _layout.ColumnDefinitions[0] = new ColumnDefinition(shown ? new GridLength(width) : new GridLength(0)) { MinWidth = shown ? 140 : 0, MaxWidth = shown ? 900 : 0 };
         _treeHost.IsVisible = shown;
         _sidebarSplitter.IsVisible = shown;
-        _showSidebar.IsVisible = !_standalone && !shown;
+        // The button bringing it back sits at the start of the top-left group's tabs.
+        var first = FirstGroup(_root);
+        foreach (var g in Groups()) g.SidebarButton.IsVisible = !shown && ReferenceEquals(g, first);
+        if (shown) BuildTree();
     }
 
-    /// <summary>Files that cannot be edited are always shown as preview only, whatever mode is chosen.</summary>
-    private int EffectiveMode => _editable ? _mode : 2;
+    public void OnShown() { BuildTree(); ActiveView?.OnShown(); }
 
-    private void ApplyMode()
+    /// <summary>Saves unsaved edits and the current position of every tab; called when the window holding the page closes.</summary>
+    public void Leave()
     {
-        var mode = EffectiveMode;
-        _split.ColumnDefinitions = new ColumnDefinitions(mode switch { 0 => "*,0", 2 => "0,*", _ => "*,*" });
-        _editorHost.IsVisible = mode != 2;
-        _previewHost.IsVisible = mode != 0;
-        for (var i = 0; i < _modeButtons.Length; i++) { _modeButtons[i].Opacity = i == mode ? 1 : 0.55; _modeButtons[i].Classes.Set("glow", i == mode); _modeButtons[i].IsEnabled = _editable || i == 2; }
-        _saveButton.IsEnabled = _editable;
-        UpdateUndoButtons();
-        _imageButton.IsEnabled = _path is not null && WikiService.IsMarkdown(_path);
-        _format.Active = _editable && _path is not null && WikiService.IsMarkdown(_path);
-        _format.IsVisible = _format.Active && App.Services.Config.Settings.Wiki.FormattingBar;
-        // A file outside the wiki is not in the wiki's git.
-        _git.Button.IsVisible = !WikiService.IsExternal(_path);
-        if (mode != 0) _ = RenderAsync();
+        foreach (var t in Groups().SelectMany(g => g.Tabs)) t.View?.Leave();
+        State.Save();
     }
 
-    private void UpdateUndoButtons()
-    {
-        var undo = _editor.Document.UndoStack;
-        _undoButton.IsEnabled = _editable && undo.CanUndo;
-        _redoButton.IsEnabled = _editable && undo.CanRedo;
-    }
-
-    /// <summary>(Re)starts the countdown to saving: it runs out only after the configured time without any change.</summary>
-    private void RestartAutoSave()
-    {
-        _autoSave.Stop();
-        var settings = App.Services.Config.Settings.Wiki;
-        if (!settings.AutoSave || !_editable) return;
-        _autoSave.Interval = TimeSpan.FromSeconds(Math.Clamp(settings.AutoSaveSeconds, 0.2, 3600));
-        _autoSave.Start();
-    }
-
-    private void UpdateTitle()
-    {
-        _title.Text = _path is null ? "No page open" : DisplayName(_path) + (Dirty ? "  ●" : "");
-        PageTitle.SetDetail(this, _path is null ? null : DisplayName(_path));
-    }
+    private static string FolderOf(string path) => path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
 
     /// <summary>How a file is named on screen: its wiki path, or for a file outside the wiki the full path to it.</summary>
     public static string DisplayName(string path)
@@ -483,11 +309,379 @@ public sealed class WikiPage : UserControl, IPage
         try { return Wiki.Resolve(path); } catch { return Path.GetFileName(path); }
     }
 
+    // ---- what the active tab shows ----
+
+    /// <summary>Opens a wiki file in the active tab (a new one if there is none). <paramref name="line"/> (1-based) moves the editor and preview to that line.</summary>
+    public void Open(string? path, int line = 0)
+    {
+        if (path is null) return;
+        if (_active.Selected?.View is not { } view)
+        {
+            if (Wiki.FindPage(path) is not { } found) { Ui.Toast(this, "Page not found", path); return; }
+            _active.Add(new WikiTab { Path = found }, select: true);
+            if (line > 0) _active.Selected?.View?.Open(found, line);
+            return;
+        }
+        view.Open(path, line);
+    }
+
+    /// <summary>Opens a wiki file in a new tab, beside the active group, below it or in a window of its own.</summary>
+    public void OpenIn(string path, WikiPlace place, int line = 0)
+    {
+        if (place == WikiPlace.Here) { Open(path, line); return; }
+        if (Wiki.FindPage(path) is not { } found) { Ui.Toast(this, "Page not found", path); return; }
+        switch (place)
+        {
+            case WikiPlace.Window: WikiWindow.Show(found, this); return;
+            case WikiPlace.NewTab: _active.Add(new WikiTab { Path = found }, select: true, after: _active.Selected); break;
+            default: Split(_active, place == WikiPlace.Below, found); break;
+        }
+        if (line > 0) ActiveView?.Open(found, line);
+    }
+
+    /// <summary>A tab asks for a page somewhere else (a link opened in a new tab, or to the side).</summary>
+    internal void OpenFrom(WikiView view, string path, WikiPlace place)
+    {
+        if (GroupOf(view) is { } g) Activate(g);
+        OpenIn(path, place);
+    }
+
+    /// <summary>Edit (0), Split (1) or Preview (2) for the active tab; remembered for next time and for new tabs.</summary>
+    public void SetMode(int mode) => ActiveView?.SetMode(mode);
+
+    /// <summary>The language the active tab's editor colours its file as; null for markdown and plain text.</summary>
+    internal string? EditorLanguage => ActiveView?.EditorLanguage;
+    internal double EditorTopLine() => ActiveView?.EditorTopLine() ?? 1;
+    internal void ScrollEditorToLine(double line) => ActiveView?.ScrollEditorToLine(line);
+    /// <summary>The active tab's file as plugins see it.</summary>
+    internal Avamux.Plugins.IWikiEditor? EditorAccess => ActiveView?.EditorAccess;
+
+    /// <summary>The active tab, or its file, changed: the tree, the title and the window follow.</summary>
+    private void ViewChanged()
+    {
+        var path = CurrentPath;
+        if (path is not null) _selectedFolder = FolderOf(path);
+        PageTitle.SetDetail(this, path is null ? null : DisplayName(path));
+        BuildTree();
+        foreach (var g in Groups()) g.Refresh();
+        if (!_window) SaveLayout();
+        Opened?.Invoke(path);
+    }
+
+    internal void Activate(WikiGroup group)
+    {
+        if (ReferenceEquals(_active, group)) return;
+        _active = group;
+        ViewChanged();
+    }
+
+    internal bool IsActive(WikiGroup group) => ReferenceEquals(_active, group);
+
+    /// <summary>A view was made for a tab: the page hears what it opens and when it is used.</summary>
+    internal WikiView MakeView(WikiGroup group, WikiTab tab)
+    {
+        var view = new WikiView(this, tab.History);
+        tab.History = null;
+        view.Opened += path =>
+        {
+            if (path is null && GroupOf(view) is { } g && g.Find(view) is { } gone)
+            {
+                // Its file was deleted: the tab goes, unless it is the Wiki page's last one.
+                if (_window || Groups().Sum(x => x.Tabs.Count) > 1) { Dispatcher.UIThread.Post(() => CloseTab(g, gone)); return; }
+            }
+            tab.Path = path ?? tab.Path;
+            if (GroupOf(view) is { } owner && IsActive(owner) && ReferenceEquals(owner.Selected, tab)) ViewChanged();
+            else { group.Refresh(); if (!_window) SaveLayout(); }
+        };
+        view.TitleChanged += () => GroupOf(view)?.Refresh();
+        view.Used += () => { if (GroupOf(view) is { } g) Activate(g); };
+        return view;
+    }
+
+    private WikiGroup? GroupOf(WikiView view) => Groups().FirstOrDefault(g => g.Find(view) is not null);
+
+    /// <summary>A rename or move: tabs not opened yet follow too (open ones follow by themselves).</summary>
+    private void OnMoved(string from, string to, bool folder)
+    {
+        foreach (var t in Groups().SelectMany(g => g.Tabs))
+            if (t.Path is { } p && (p == from || folder && p.StartsWith(from + "/", StringComparison.Ordinal))) t.Path = to + p[from.Length..];
+        foreach (var g in Groups()) g.Refresh();
+        if (!_window) SaveLayout();
+    }
+
+    // ---- tabs ----
+
+    /// <summary>A new tab showing the wiki's start page (or the page in front, when there is no start page).</summary>
+    internal void NewTab(WikiGroup group)
+    {
+        var start = Wiki.FindPage("Home") ?? group.Selected?.Path ?? Wiki.Pages().FirstOrDefault(WikiService.IsMarkdown);
+        if (start is null) { Ui.Toast(this, "The wiki has no pages yet"); return; }
+        Activate(group);
+        group.Add(new WikiTab { Path = start }, select: true, after: group.Selected);
+    }
+
+    internal void CloseTab(WikiGroup group, WikiTab tab)
+    {
+        if (!group.Tabs.Contains(tab)) return;
+        tab.View?.Leave();
+        group.Remove(tab);
+        AfterRemove(group);
+    }
+
+    /// <summary>A group left without tabs goes, unless it is the last: a window then closes, the Wiki page shows an empty group.</summary>
+    private void AfterRemove(WikiGroup group)
+    {
+        if (group.Tabs.Count > 0) { if (IsActive(group)) ViewChanged(); else if (!_window) SaveLayout(); return; }
+        if (Groups().Count() > 1)
+        {
+            Restructure(() => RemoveGroup(group));
+            if (IsActive(group)) _active = FirstGroup(_root);
+            ApplySidebar();
+            ViewChanged();
+            Dispatcher.UIThread.Post(() => ActiveView?.FocusEditor(), DispatcherPriority.Background);
+            return;
+        }
+        if (_window) { Emptied?.Invoke(); return; }
+        ViewChanged();
+        Focus();
+    }
+
+    /// <summary>Splits a group: a new group to its right (or below it) shows <paramref name="path"/>, or the same page as the group's tab in front.</summary>
+    internal void Split(WikiGroup group, bool down, string? path = null)
+    {
+        path ??= group.Selected?.Path ?? CurrentPath;
+        if (path is null) { Ui.Toast(this, "Open a page first"); return; }
+        var added = new WikiGroup(this);
+        Restructure(() =>
+        {
+            var node = NodeOf(_root, group)!;
+            node.A = new WikiSplit { Group = group };
+            node.B = new WikiSplit { Group = added };
+            node.Group = null;
+            node.Down = down;
+            node.Ratio = 0.5;
+        });
+        _active = added;
+        added.Add(new WikiTab { Path = path }, select: true);
+        ApplySidebar();
+        ViewChanged();
+    }
+
+    /// <summary>Moves a tab to another group of this page, keeping its view (and its unsaved edits and undo history).</summary>
+    internal void MoveTab(WikiGroup from, WikiTab tab, WikiGroup to, int index = -1)
+    {
+        if (ReferenceEquals(from, to))
+        {
+            from.Reorder(tab, index);
+            if (!_window) SaveLayout();
+            return;
+        }
+        Restructure(() =>
+        {
+            from.Remove(tab, keepView: true);
+            to.Add(tab, select: true, index: index);
+        });
+        _active = to;
+        AfterRemove(from);
+        ViewChanged();
+    }
+
+    /// <summary>
+    /// Moves a tab to another wiki window (or the Wiki page), or to a new window when <paramref name="target"/> is
+    /// null. Its view is made anew there, from the same open document, so its unsaved edits and undo history go with it.
+    /// </summary>
+    internal void MoveTabOut(WikiGroup from, WikiTab tab, WikiPage? target, PixelPoint? at = null)
+    {
+        if (tab.Path is not { } path) return;
+        var history = tab.View?.History ?? tab.History;
+        WikiPage dest;
+        if (target is null) dest = WikiWindow.Show(path, this, history, at).Page;
+        else
+        {
+            dest = target;
+            dest._active.Add(new WikiTab { Path = path, History = history }, select: true, after: dest._active.Selected);
+            dest.ViewChanged();
+            if (TopLevel.GetTopLevel(dest) is Window w) { if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal; w.Activate(); }
+        }
+        // The new tab has taken the document; this one lets go of it without saving.
+        tab.View?.Abandon();
+        from.Remove(tab);
+        AfterRemove(from);
+    }
+
+    /// <summary>The Wiki page in the main window, and every wiki window, other than this one.</summary>
+    internal IEnumerable<(string Name, WikiPage Page)> OtherPages()
+    {
+        if (_window && Ui.Main?.Page<WikiPage>("wiki") is { } main) yield return ("Main Window", main);
+        foreach (var w in WikiWindow.All)
+            if (!ReferenceEquals(w.Page, this)) yield return ($"\"{w.Title}\"", w.Page);
+    }
+
+    internal bool IsWindow => _window;
+
+    /// <summary>Where a dragged tab was let go: a group's tabs (and before which), a group's page, or outside every group.</summary>
+    internal void DropTab(WikiGroup from, WikiTab tab, PointerEventArgs e)
+    {
+        foreach (var g in Groups())
+        {
+            var p = e.GetPosition(g);
+            if (p.X < 0 || p.Y < 0 || p.X > g.Bounds.Width || p.Y > g.Bounds.Height) continue;
+            MoveTab(from, tab, g, g.IndexAt(e));
+            return;
+        }
+        // Let go outside the page: out of the window altogether becomes a window of its own (unless it is a window's only tab).
+        if (TopLevel.GetTopLevel(this) is not Window w) return;
+        var inWindow = e.GetPosition(w);
+        if (inWindow.X >= 0 && inWindow.Y >= 0 && inWindow.X <= w.Bounds.Width && inWindow.Y <= w.Bounds.Height) return;
+        if (_window && Groups().Sum(g => g.Tabs.Count) == 1) { w.Position = w.PointToScreen(inWindow) - new PixelPoint(120, 16); return; }
+        MoveTabOut(from, tab, null, w.PointToScreen(inWindow));
+    }
+
+    // ---- the layout of the groups ----
+
+    internal IEnumerable<WikiGroup> Groups() => _root is null ? [] : Leaves(_root).Select(n => n.Group!);
+
+    private static IEnumerable<WikiSplit> Leaves(WikiSplit n) => n.Group is not null ? [n] : Leaves(n.A!).Concat(Leaves(n.B!));
+
+    private static WikiGroup FirstGroup(WikiSplit n) => n.Group ?? FirstGroup(n.A!);
+
+    private static WikiSplit? NodeOf(WikiSplit n, WikiGroup g) => n.Group is not null ? (ReferenceEquals(n.Group, g) ? n : null) : NodeOf(n.A!, g) ?? NodeOf(n.B!, g);
+
+    private static WikiSplit? ParentOf(WikiSplit n, WikiSplit child) =>
+        n.Group is not null ? null : ReferenceEquals(n.A, child) || ReferenceEquals(n.B, child) ? n : ParentOf(n.A!, child) ?? ParentOf(n.B!, child);
+
+    private void RemoveGroup(WikiGroup group)
+    {
+        var node = NodeOf(_root, group);
+        if (node is null || ParentOf(_root, node) is not { } parent) return;
+        var other = ReferenceEquals(parent.A, node) ? parent.B! : parent.A!;
+        parent.Group = other.Group; parent.A = other.A; parent.B = other.B; parent.Down = other.Down; parent.Ratio = other.Ratio;
+    }
+
+    /// <summary>
+    /// Changes the layout of the groups and builds it again. Tabs' previews are native web views, which would be
+    /// thrown away (and their pages loaded again) when taken out of the window, so they are kept alive meanwhile.
+    /// </summary>
+    private void Restructure(Action change)
+    {
+        var scopes = new List<IDisposable>();
+        foreach (var v in Groups().SelectMany(g => g.Tabs).Select(t => t.View).OfType<WikiView>())
+        {
+            try { scopes.Add(v.Preview.BeginReparenting(false)); } catch { /* no native view (yet) */ }
+        }
+        try
+        {
+            change();
+            BuildWorkspace();
+        }
+        finally
+        {
+            foreach (var s in scopes) { try { s.Dispose(); } catch (Exception ex) { Avamux.Core.Logging.Log.Warn("wiki", "Could not keep a preview while moving tabs: " + ex.Message); } }
+        }
+    }
+
+    private readonly List<Grid> _grids = [];
+
+    private void BuildWorkspace()
+    {
+        foreach (var g in _grids) g.Children.Clear();
+        _grids.Clear();
+        _workspace.Child = null;
+        _workspace.Child = Build(_root);
+    }
+
+    private Control Build(WikiSplit node)
+    {
+        if (node.Group is { } group) return group;
+        var grid = new Grid();
+        _grids.Add(grid);
+        var a = Build(node.A!);
+        var b = Build(node.B!);
+        var splitter = new GridSplitter { Classes = { "divider" }, ResizeDirection = node.Down ? GridResizeDirection.Rows : GridResizeDirection.Columns };
+        var ratio = Math.Clamp(node.Ratio, 0.05, 0.95);
+        if (node.Down)
+        {
+            grid.RowDefinitions = new RowDefinitions { new(ratio, GridUnitType.Star) { MinHeight = 90 }, new(GridLength.Auto), new(1 - ratio, GridUnitType.Star) { MinHeight = 90 } };
+            grid.Children.Add(a);
+            grid.Children.Add(splitter.At(1, 0));
+            grid.Children.Add(b.At(2, 0));
+        }
+        else
+        {
+            grid.ColumnDefinitions = new ColumnDefinitions { new(ratio, GridUnitType.Star) { MinWidth = 160 }, new(GridLength.Auto), new(1 - ratio, GridUnitType.Star) { MinWidth = 160 } };
+            grid.Children.Add(a);
+            grid.Children.Add(splitter.At(0, 1));
+            grid.Children.Add(b.At(0, 2));
+        }
+        // Where the divider was let go is kept as a fraction, so it stays put when the window is resized.
+        splitter.DragCompleted += (_, _) =>
+        {
+            double first = node.Down ? grid.RowDefinitions[0].ActualHeight : grid.ColumnDefinitions[0].ActualWidth;
+            double second = node.Down ? grid.RowDefinitions[2].ActualHeight : grid.ColumnDefinitions[2].ActualWidth;
+            if (first + second > 0) node.Ratio = first / (first + second);
+            if (!_window) SaveLayout();
+        };
+        return grid;
+    }
+
+    /// <summary>Evens out every divider.</summary>
+    internal void EvenOut()
+    {
+        void Even(WikiSplit n) { if (n.Group is not null) return; n.Ratio = 0.5; Even(n.A!); Even(n.B!); }
+        Even(_root);
+        Restructure(() => { });
+        if (!_window) SaveLayout();
+    }
+
+    internal int GroupCount => Groups().Count();
+
+    // ---- remembered between runs (the Wiki page's own, not a window's) ----
+
+    private void SaveLayout()
+    {
+        if (_root is null) return; // still being built
+        WikiLayoutNode Save(WikiSplit n) => n.Group is { } g
+            ? new WikiLayoutNode
+            {
+                // Files outside the wiki are only reachable this run.
+                Tabs = g.Tabs.Select(t => t.Path).OfType<string>().Where(p => !WikiService.IsExternal(p)).ToList(),
+                Selected = Math.Max(0, g.Tabs.Where(t => t.Path is { } p && !WikiService.IsExternal(p)).ToList().IndexOf(g.Selected!)),
+                Active = IsActive(g),
+            }
+            : new WikiLayoutNode { Down = n.Down, Ratio = Math.Round(n.Ratio, 4), A = Save(n.A!), B = Save(n.B!) };
+        State.Data.WikiLayout = Save(_root);
+        State.SaveSoon();
+    }
+
+    /// <summary>The groups as remembered, less pages gone since; null when nothing of it is left.</summary>
+    private WikiSplit? Restore(WikiLayoutNode? saved, ref WikiGroup? active)
+    {
+        if (saved is null) return null;
+        if (saved.A is not null && saved.B is not null)
+        {
+            var a = Restore(saved.A, ref active);
+            var b = Restore(saved.B, ref active);
+            if (a is null || b is null) return a ?? b;
+            return new WikiSplit { A = a, B = b, Down = saved.Down, Ratio = saved.Ratio };
+        }
+        var group = new WikiGroup(this);
+        var selected = saved.Tabs.ElementAtOrDefault(saved.Selected);
+        foreach (var path in saved.Tabs)
+        {
+            if (Wiki.FindPage(path) is not { } found) continue;
+            group.Add(new WikiTab { Path = found }, select: false);
+            if (path == selected) group.Selected = group.Tabs[^1];
+        }
+        if (group.Tabs.Count == 0) return null;
+        if (saved.Active) active = group;
+        return new WikiSplit { Group = group };
+    }
+
     // ---- tree ----
 
     private void BuildTree()
     {
-        if (_standalone) return;
+        if (!SidebarShown) return;
         if (_treeMenu is not null) { _treeStale = true; return; }
         _buildingTree = true;
         try
@@ -514,7 +708,7 @@ public sealed class WikiPage : UserControl, IPage
     /// </summary>
     private bool IsOpen(WikiNode node) =>
         node.Children.Count > BigFolder
-            ? State.WikiFolderMarked(node.Path, big: true) || _path is not null && _path.StartsWith(node.Path + "/", StringComparison.Ordinal)
+            ? State.WikiFolderMarked(node.Path, big: true) || CurrentPath is { } open && open.StartsWith(node.Path + "/", StringComparison.Ordinal)
             : !State.WikiFolderMarked(node.Path, big: false);
 
     /// <remarks>
@@ -527,7 +721,7 @@ public sealed class WikiPage : UserControl, IPage
         var name = node.IsFolder || !WikiService.IsMarkdown(node.Name) ? node.Name : Path.GetFileNameWithoutExtension(node.Name);
         var item = new TreeViewItem
         {
-            Tag = node, IsExpanded = node.IsFolder && IsOpen(node), IsSelected = !node.IsFolder && node.Path == _path,
+            Tag = node, IsExpanded = node.IsFolder && IsOpen(node), IsSelected = !node.IsFolder && node.Path == CurrentPath,
             Header = Ui.Row(6,
                 new PathIcon { Data = IconFor(node), Width = 13, Height = 13, Foreground = node.IsFolder ? Ui.Tk("warn") : Ui.Dim },
                 new TextBlock { Text = name, FontSize = 13 }),
@@ -583,6 +777,9 @@ public sealed class WikiPage : UserControl, IPage
         if (!node.IsFolder)
         {
             menu.Items.Add(Ui.Item("Open", () => Open(node.Path)));
+            menu.Items.Add(Ui.Item("Open in New Tab", () => OpenIn(node.Path, WikiPlace.NewTab)));
+            menu.Items.Add(Ui.Item("Open to the Side", () => OpenIn(node.Path, WikiPlace.Side), icon: Icons.SplitRight));
+            menu.Items.Add(Ui.Item("Open Below", () => OpenIn(node.Path, WikiPlace.Below), icon: Icons.SplitDown));
             menu.Items.Add(Ui.Item("Open in New Window", () => WikiWindow.Show(node.Path, this), icon: Icons.OpenInNew));
             menu.Items.Add(Ui.Item("Open in Default App", () => Shell.Open(Wiki.Resolve(node.Path))));
             menu.Items.Add(new Separator());
@@ -612,7 +809,7 @@ public sealed class WikiPage : UserControl, IPage
         PluginMenus.Attach(menu, () => new Avamux.Plugins.MenuContext
         {
             Menu = Avamux.Plugins.Menus.WikiTree, WikiPath = node.Path, IsFolder = node.IsFolder,
-            Editor = !node.IsFolder && node.Path == _path && _editable ? EditorAccess : null,
+            Editor = !node.IsFolder && node.Path == CurrentPath && ActiveView is { IsReadOnlyFile: false } v ? v.EditorAccess : null,
         });
         menu.Opened += (_, _) => _treeMenu = menu;
         menu.Closed += (_, _) =>
@@ -627,633 +824,7 @@ public sealed class WikiPage : UserControl, IPage
     }
 
     private WikiNode? SelectedNode => (_tree.SelectedItem as TreeViewItem)?.Tag as WikiNode
-        ?? (_path is null ? null : new WikiNode(Path.GetFileName(_path), _path, false, []));
-
-    private void OnWikiChanged() => OnWikiChanged(false);
-
-    /// <param name="fromGit">The files were changed by git, which this page asked for: nothing of its own to wait out.</param>
-    private void OnWikiChanged(bool fromGit)
-    {
-        BuildTree();
-        if (_path is null) return;
-        string full;
-        try { full = Wiki.Resolve(_path); } catch { return; }
-        if (!File.Exists(full)) { _path = null; _editable = false; _loading = true; _editor.Text = ""; _saved = ""; _loading = false; UpdateTitle(); ApplyMode(); return; }
-        if (!_editable) { _ = RenderAsync(); return; }
-        // Changed from outside (CLI, another editor, another window): pick it up unless there are unsaved edits here.
-        if (Dirty || (!fromGit && DateTime.Now - _lastOwnWrite < TimeSpan.FromSeconds(1))) return;
-        string disk;
-        try { disk = File.ReadAllText(full); } catch { return; }
-        if (disk == _saved) return;
-        _loading = true;
-        try { _saved = disk; _editor.Text = disk; } finally { _loading = false; }
-        _ = RenderAsync();
-    }
-
-    // ---- open / save ----
-
-    private void RememberPosition()
-    {
-        if (_path is null || !_editable) return;
-        State.RememberWiki(_path, editor: _editor.VerticalOffset, caret: _editor.CaretOffset);
-    }
-
-    /// <summary>Opens a wiki file. <paramref name="line"/> (1-based) moves the editor and preview to that line.</summary>
-    public void Open(string? path, int line = 0)
-    {
-        if (path is null) { UpdateTitle(); return; }
-        var found = Wiki.FindPage(path);
-        if (found is null) { Ui.Toast(this, "Page not found", path); return; }
-        if (found == _path && line == 0) return;
-        if (Dirty) Save();
-        RememberPosition();
-        if (!_navigating && _path is not null && found != _path)
-        {
-            // Following a link, picking a page or opening a file starts a new branch: what was ahead is gone.
-            Remember(_back, _path);
-            _forward.Clear();
-        }
-        _path = found;
-        _selectedFolder = FolderOf(found);
-        var remembered = State.WikiPosition(found);
-        _loading = true;
-        try
-        {
-            _editable = Wiki.IsEditable(found);
-            ColourAs(found);
-            _saved = _editable ? File.ReadAllText(Wiki.Resolve(found)) : "";
-            _editor.Text = _saved;
-            _editor.IsReadOnly = !_editable;
-            var caret = line > 0 ? OffsetOfLine(_saved, line) : Math.Clamp(remembered?.Caret ?? 0, 0, _saved.Length);
-            _editor.CaretOffset = caret;
-            _pendingPreviewScroll = remembered?.Preview ?? 0;
-            var editorOffset = remembered?.Editor ?? 0;
-            // The text box lays out after this call; scroll once it has.
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_path != found) return;
-                _loading = true;
-                try
-                {
-                    if (line > 0) { _editor.CaretOffset = caret; _editor.Select(caret, Math.Min(_saved.Length, EndOfLine(_saved, caret)) - caret); _editor.ScrollToLine(line); }
-                    else _editor.ScrollEditorTo(editorOffset);
-                }
-                finally { _loading = false; }
-            }, DispatcherPriority.Background);
-        }
-        catch (Exception ex) { Ui.Toast(this, "Could not open the page", ex.Message); }
-        finally { _loading = false; }
-        State.RememberWiki(found);
-        Avamux.Core.Diagnostics.Timeline.Note("wiki page opened", found);
-        UpdateTitle();
-        BuildTree();
-        ApplyMode();
-        if (EffectiveMode == 0) _ = RenderAsync();
-        if (line > 0 && _saved.Length > 0) _ = ScrollPreviewToAsync(OffsetOfLine(_saved, line) / (double)_saved.Length);
-        UpdateNavButtons();
-        Opened?.Invoke(_path);
-    }
-
-    /// <summary>
-    /// Markdown (and plain text, whose #tags count) is coloured as markdown; a file in a language the highlighter
-    /// knows (HTML, JSON, Python …) as that language, with the colours the preview gives it.
-    /// </summary>
-    private void ColourAs(string path)
-    {
-        var language = WikiService.IsMarkdown(path) ? null : Syntax.LanguageOf(path);
-        if (language is "markdown") language = null;
-        _code.Language = language;
-        _code.Enabled = language is not null;
-        _colorizer.Enabled = language is null;
-        _code.Invalidate();
-        _colorizer.Invalidate();
-    }
-
-    /// <summary>The language the editor colours the open file as; null for markdown and plain text.</summary>
-    internal string? EditorLanguage => _code.Enabled ? _code.Language : null;
-
-    // ---- history ----
-
-    private static void Remember(List<string> list, string path)
-    {
-        if (list.Count > 0 && list[^1] == path) return;
-        list.Add(path);
-        if (list.Count > MaxHistory) list.RemoveAt(0);
-    }
-
-    private void UpdateNavButtons()
-    {
-        _backButton.IsEnabled = _back.Count > 0;
-        _forwardButton.IsEnabled = _forward.Count > 0;
-    }
-
-    private void GoBack() => Walk(_back, _forward);
-    private void GoForward() => Walk(_forward, _back);
-
-    /// <summary>Moves to the newest entry of <paramref name="from"/> that still exists, leaving the current page on <paramref name="to"/>.</summary>
-    private void Walk(List<string> from, List<string> to)
-    {
-        while (from.Count > 0)
-        {
-            var target = from[^1];
-            from.RemoveAt(from.Count - 1);
-            if (Wiki.FindPage(target) is not { } found) continue; // deleted or moved since
-            var here = _path;
-            _navigating = true;
-            try { Open(found); }
-            finally { _navigating = false; }
-            if (here is not null && here != _path) Remember(to, here);
-            break;
-        }
-        UpdateNavButtons();
-    }
-
-    private static int OffsetOfLine(string text, int line)
-    {
-        var at = 0;
-        for (var i = 1; i < line; i++)
-        {
-            var next = text.IndexOf('\n', at);
-            if (next < 0) break;
-            at = next + 1;
-        }
-        return at;
-    }
-
-    private static int EndOfLine(string text, int offset) => text.IndexOf('\n', offset) is >= 0 and var e ? e : text.Length;
-
-    private void Save()
-    {
-        if (_path is null || !_editable) return;
-        try
-        {
-            var text = _editor.Text;
-            _lastOwnWrite = DateTime.Now;
-            _saved = text;
-            Wiki.Write(_path, text);
-            UpdateTitle();
-        }
-        catch (Exception ex) { Ui.Toast(this, "Could not save the page", ex.Message); }
-    }
-
-    // ---- preview ----
-
-    private async Task PreviewStartedAsync()
-    {
-        if (_previewReady) return;
-        if (!await WebViews.WaitForAsync(_preview, "typeof window.setContent === 'function'")) { Log.Warn("wiki", "The preview page did not start."); return; }
-        _previewReady = true;
-        Avamux.Core.Diagnostics.Timeline.Note("wiki preview ready");
-        await PushThemeAsync();
-        await RenderAsync();
-    }
-
-    private async Task PushThemeAsync()
-    {
-        if (!_previewReady) return;
-        try { await _preview.InvokeScript($"(function(){{ setTheme({JsonSerializer.Serialize(Themes.CssVariables(Ui.Theme))}); return 'ok'; }})()"); }
-        catch (Exception ex) { Log.Warn("wiki", "Preview theme update failed: " + ex.Message); }
-    }
-
-    private async Task RenderAsync()
-    {
-        if (!_previewReady || EffectiveMode == 0) return;
-        string html;
-        var path = _path;
-        try
-        {
-            if (path is null) html = "<p class=\"dim\">Select or create a page.</p>";
-            else if (WikiService.IsMarkdown(path)) html = WikiService.Render(_editor.Text, sourceLines: true);
-            else
-            {
-                var text = _editable ? _editor.Text : null; // read on this thread; rendering happens on another
-                html = await Task.Run(() => Wiki.RenderFile(path, text));
-            }
-        }
-        catch (Exception ex) { html = $"<p class=\"dim\">{System.Net.WebUtility.HtmlEncode(ex.Message)}</p>"; }
-        if (path != _path) return;
-        var folder = path is null ? "" : FolderOf(path);
-        var scroll = _pendingPreviewScroll ?? 0;
-        try
-        {
-            var tasks = _editable && path is not null && WikiService.IsMarkdown(path);
-            await _preview.InvokeScript($"(function(){{ syncEnabled = {(SyncActive ? "true" : "false")}; tasksEditable = {(tasks ? "true" : "false")}; setContent({JsonSerializer.Serialize(html)}, {JsonSerializer.Serialize(folder)}, {JsonSerializer.Serialize(path ?? "")}, {scroll.ToString(System.Globalization.CultureInfo.InvariantCulture)}); return 'ok'; }})()");
-            // Side by side, the new text is shown where the editor is.
-            QueueSyncPreview();
-            Avamux.Core.Diagnostics.Timeline.Note("wiki rendered", path);
-        }
-        catch (Exception ex) { Log.Warn("wiki", "Preview update failed: " + ex.Message); }
-    }
-
-    private readonly PluginMenus.WebMenu _previewMenu = new();
-
-    private async Task AddPreviewMenuItemsAsync(string selection)
-    {
-        var items = _previewMenu.Items(new Avamux.Plugins.MenuContext
-        {
-            Menu = Avamux.Plugins.Menus.WikiPreview, WikiPath = _path, SelectedText = selection, Editor = _editable ? EditorAccess : null,
-        });
-        if (items.Count == 0) return;
-        try { await _preview.InvokeScript($"(function(){{ addMenuItems({items.ToJsonString()}); return 'ok'; }})()"); }
-        catch (Exception ex) { Log.Warn("wiki", "Could not add plugin items to the preview's menu: " + ex.Message); }
-    }
-
-    private EditorBridge? _editorAccess;
-    /// <summary>The open page as plugins see it (<see cref="Avamux.Plugins.IWikiEditor"/>).</summary>
-    internal Avamux.Plugins.IWikiEditor EditorAccess => _editorAccess ??= new EditorBridge(this);
-
-    private sealed class EditorBridge(WikiPage page) : Avamux.Plugins.IWikiEditor
-    {
-        private TextEditor Editor => page._editor;
-        public string Path => page._path ?? "";
-        public string Text => Editor.Text;
-        public string SelectedText => Editor.SelectedText;
-        public bool IsReadOnly => !page._editable || Editor.IsReadOnly;
-
-        private void Check()
-        {
-            if (IsReadOnly) throw new InvalidOperationException("This page cannot be edited here.");
-        }
-
-        public void ReplaceSelection(string text)
-        {
-            Check();
-            Editor.TextArea.Selection.ReplaceSelectionWithText(text);
-            Editor.Focus();
-        }
-
-        public void ReplaceText(string text)
-        {
-            Check();
-            var offset = Editor.VerticalOffset;
-            var caret = Math.Min(Editor.CaretOffset, text.Length);
-            var doc = Editor.Document;
-            doc.BeginUpdate();
-            try { doc.Replace(0, doc.TextLength, text); }
-            finally { doc.EndUpdate(); }
-            Editor.CaretOffset = caret;
-            Editor.ScrollEditorTo(offset);
-        }
-
-        public void InsertAfterSelection(string text)
-        {
-            Check();
-            var doc = Editor.Document;
-            var end = Editor.SelectionLength > 0 ? Editor.SelectionStart + Editor.SelectionLength : Editor.CaretOffset;
-            var line = doc.GetLineByOffset(Math.Min(end, doc.TextLength));
-            var insert = "\n" + text.TrimEnd('\n') + (line.NextLine is null ? "\n" : "");
-            doc.Insert(line.EndOffset, insert);
-            Editor.Select(line.EndOffset + 1, text.TrimEnd('\n').Length);
-            Editor.ScrollToLine(line.LineNumber + 1);
-        }
-
-        public void Save() => page.Save();
-    }
-
-    // ---- scrolling the editor and the preview together (Settings → Wiki → Scroll editor and preview together) ----
-
-    /// <summary>Both are shown, side by side, on a markdown page, and the setting is on.</summary>
-    private bool SyncActive => App.Services.Config.Settings.Wiki.SyncScroll && EffectiveMode == 1 && _previewReady && _path is not null && WikiService.IsMarkdown(_path);
-    /// <summary>Until then, editor scrolls are the editor following the preview, and are not sent back to it.</summary>
-    private DateTime _editorQuietUntil;
-    private bool _syncQueued, _syncSending, _syncAgain;
-
-    /// <summary>The line at the top of the editor, counted from 1, with how far into it the top is as a fraction.</summary>
-    internal double EditorTopLine()
-    {
-        var view = _editor.TextArea.TextView;
-        var doc = _editor.Document;
-        if (doc is null || doc.LineCount == 0) return 1;
-        var top = view.VerticalOffset;
-        // The height tree knows every line's top, laid out or not; find the last line that starts at or above the top.
-        int lo = 1, hi = doc.LineCount;
-        while (lo < hi)
-        {
-            var mid = (lo + hi + 1) / 2;
-            if (view.GetVisualTopByDocumentLine(mid) <= top + 0.5) lo = mid; else hi = mid - 1;
-        }
-        var y0 = view.GetVisualTopByDocumentLine(lo);
-        var y1 = lo < doc.LineCount ? view.GetVisualTopByDocumentLine(lo + 1) : view.DocumentHeight;
-        return lo + (y1 > y0 ? Math.Clamp((top - y0) / (y1 - y0), 0, 1) : 0);
-    }
-
-    /// <summary>Puts the given line (fractional, from 1) at the top of the editor.</summary>
-    internal void ScrollEditorToLine(double line)
-    {
-        var view = _editor.TextArea.TextView;
-        var doc = _editor.Document;
-        if (doc is null || doc.LineCount == 0) return;
-        var n = Math.Clamp((int)Math.Floor(line), 1, doc.LineCount);
-        var y0 = view.GetVisualTopByDocumentLine(n);
-        var y1 = n < doc.LineCount ? view.GetVisualTopByDocumentLine(n + 1) : view.DocumentHeight;
-        _editorQuietUntil = DateTime.UtcNow.AddMilliseconds(200);
-        _editor.ScrollEditorTo(y0 + (y1 - y0) * Math.Clamp(line - n, 0, 1));
-    }
-
-    /// <summary>Scrolls the preview to where the editor is, once layout has settled, one call at a time.</summary>
-    private void QueueSyncPreview()
-    {
-        if (_syncQueued || !SyncActive) return;
-        if (_syncSending) { _syncAgain = true; return; }
-        _syncQueued = true;
-        Dispatcher.UIThread.Post(async () =>
-        {
-            _syncQueued = false;
-            if (!SyncActive) return;
-            _syncSending = true;
-            try
-            {
-                var line = EditorTopLine().ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
-                await _preview.InvokeScript($"(function(){{ syncEnabled = true; syncTo({line}, {_editor.Document.LineCount}); return 'ok'; }})()");
-            }
-            catch { /* the preview is reloading */ }
-            finally { _syncSending = false; }
-            if (_syncAgain) { _syncAgain = false; QueueSyncPreview(); }
-        }, DispatcherPriority.Background);
-    }
-
-    private async Task ScrollPreviewToAsync(double fraction)
-    {
-        await Task.Delay(350); // after the render that Open started
-        if (!_previewReady) return;
-        try { await _preview.InvokeScript($"(function(){{ scrollToLine({fraction.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}); return 'ok'; }})()"); } catch { }
-    }
-
-    private void OnPreviewMessage(object? sender, WebMessageReceivedEventArgs e)
-    {
-        try
-        {
-            if (e.Body is not { Length: > 0 } body || JsonNode.Parse(body) is not JsonObject m) return;
-            string? S(string key) => m[key]?.GetValue<string>();
-            switch (S("t"))
-            {
-                case "ready": _ = PreviewStartedAsync(); break;
-                case "open":
-                    if (S("url") is not { } url) break;
-                    if (url.StartsWith("http://") || url.StartsWith("https://") || url.StartsWith("mailto:") || url.StartsWith("ftp://")) Shell.Open(url);
-                    else if (url.StartsWith("file:") && LocalFile(url) is { } local) _ = MarkdownFiles.OpenAsync(this, local);
-                    break;
-                case "copyText": _ = App.Services.Host.SetClipboardAsync(S("text") ?? ""); break;
-                case "scroll":
-                    if (S("path") is { } p && p == _path && m["y"] is { } y) { _pendingPreviewScroll = y.GetValue<double>(); State.RememberWiki(p, preview: _pendingPreviewScroll); }
-                    break;
-                case "sync":
-                    // The reader scrolled the preview: the editor follows.
-                    if (SyncActive && S("path") == _path && m["line"] is { } at) ScrollEditorToLine(at.GetValue<double>());
-                    break;
-                case "file": _ = FileActionAsync(S("a") ?? "", S("path") ?? ""); break;
-                case "menu":
-                    // Right-click in the preview (not on a picture): plugins add their items to its menu.
-                    if (_path is not null) _ = AddPreviewMenuItemsAsync(S("sel") ?? "");
-                    break;
-                case "menuItem": _previewMenu.Pick(S("k")); break;
-                case "tag":
-                    if (S("tag") is { Length: > 0 } tag)
-                    {
-                        if (_standalone) { Ui.Main?.Navigate("wiki"); Ui.Main?.Page<WikiPage>("wiki")?.ShowTag(tag); }
-                        else ShowTag(tag);
-                    }
-                    break;
-                case "page": FollowWikiPath(S("path") ?? ""); break;
-                case "task":
-                    if (S("path") == _path && m["line"] is { } taskLine) ToggleTask(taskLine.GetValue<int>(), m["checked"]?.GetValue<bool>());
-                    break;
-            }
-        }
-        catch (Exception ex) { Log.Warn("wiki", "Bad message from the preview: " + ex.Message); }
-    }
-
-    /// <summary>
-    /// A checkbox ticked in the preview: the "[ ]" of the task on that line of the page becomes "[x]" (or back), as
-    /// an edit that can be undone. A line the preview got wrong (the text changed meanwhile) is put right by rendering again.
-    /// </summary>
-    private void ToggleTask(int line, bool? check)
-    {
-        if (!_editable || _path is null || !WikiService.IsMarkdown(_path)) return;
-        var doc = _editor.Document;
-        // The block that reported it starts on its line; a list item's own line is the one holding the box.
-        for (var n = line; n >= 1 && n <= doc.LineCount && n < line + 2; n++)
-        {
-            var at = doc.GetLineByNumber(n);
-            var text = doc.GetText(at);
-            if (Core.Wiki.MarkdownTasks.Find(text) is not { } box) continue;
-            if (check is { } on && on == box.Checked) return;
-            doc.Replace(at.Offset + box.Column, 1, box.Checked ? " " : "x");
-            return;
-        }
-        _ = RenderAsync();
-    }
-
-    /// <summary>Right-click actions on a picture and the buttons of a file view.</summary>
-    private async Task FileActionAsync(string action, string path)
-    {
-        string full;
-        try { full = Wiki.Resolve(path); } catch { return; }
-        if (!File.Exists(full)) { Ui.Toast(this, "File not found", path); return; }
-        switch (action)
-        {
-            case "show": Shell.ShowInFolder(full); break;
-            case "open": Shell.Open(full); break;
-            case "copyPath":
-                await App.Services.Host.SetClipboardAsync(full);
-                Ui.Toast(this, "Path copied", full);
-                break;
-            case "copy":
-                var ok = TopLevel.GetTopLevel(this) is { } top && await ClipboardFiles.CopyImageAsync(top, full);
-                Ui.Toast(this, ok ? "Picture copied" : "Could not copy the picture", ok ? Path.GetFileName(full) : "The clipboard did not accept it.");
-                break;
-        }
-    }
-
-    // ---- links in the editor ----
-
-    private Point? _menuPoint;
-
-    private MarkdownLink? LinkAtPoint(Point point)
-    {
-        if (_path is null || !WikiService.IsMarkdown(_path) || _editor.GetPositionFromPoint(point) is not { } pos) return null;
-        var line = _editor.Document.GetLineByNumber(pos.Line);
-        // Past the end of a line the column is one after its last character, which no link covers.
-        return MarkdownLinks.At(_editor.Document.GetText(line), pos.Column - 1);
-    }
-
-    private MarkdownLink? LinkAtOffset(int offset)
-    {
-        if (_path is null || !WikiService.IsMarkdown(_path)) return null;
-        var line = _editor.Document.GetLineByOffset(Math.Clamp(offset, 0, _editor.Document.TextLength));
-        return MarkdownLinks.At(_editor.Document.GetText(line), offset - line.Offset);
-    }
-
-    /// <summary>A wiki link's page, as a path in the wiki: [[name]] found by name, a relative link from this page's folder.</summary>
-    private string WikiTarget(MarkdownLink link)
-    {
-        if (link.IsWikiLink) return Wiki.FindPage(link.Target) ?? link.Target;
-        var target = link.Target;
-        var hash = target.IndexOf('#');
-        if (hash >= 0) target = target[..hash];
-        try { target = Uri.UnescapeDataString(target); } catch { }
-        var parts = new List<string>();
-        foreach (var part in ((target.StartsWith('/') ? "" : FolderOf(_path ?? "") + "/") + target.TrimStart('/')).Split('/'))
-        {
-            if (part is "" or ".") continue;
-            if (part == "..") { if (parts.Count > 0) parts.RemoveAt(parts.Count - 1); }
-            else parts.Add(part);
-        }
-        return string.Join('/', parts);
-    }
-
-    private static string? LocalFile(string url)
-    {
-        try { return new Uri(url).LocalPath; } catch { return null; }
-    }
-
-    private List<Control> LinkMenuItems(MarkdownLink link)
-    {
-        var items = new List<Control>();
-        var copy = link.Kind switch { LinkKind.Wiki => WikiTarget(link), _ => link.Target };
-        switch (link.Kind)
-        {
-            case LinkKind.Web: items.Add(Ui.Item("Open in Browser", () => FollowLink(link), icon: Icons.OpenInNew)); break;
-            case LinkKind.File:
-                var file = LocalFile(link.Target);
-                if (file is not null && MarkdownFiles.Handles(file) && File.Exists(file))
-                {
-                    // Both ways, whatever Settings → Wiki says a click does.
-                    items.Add(Ui.Item("Open in avamux", () => MarkdownFiles.OpenInAvamux(file, this), icon: Icons.OpenInNew));
-                    items.Add(Ui.Item("Open in Default App", () => Shell.Open(file)));
-                }
-                else items.Add(Ui.Item("Open", () => FollowLink(link), file is not null && (File.Exists(file) || Directory.Exists(file)), Icons.OpenInNew));
-                items.Add(Ui.Item("Show in Folder", () => Shell.ShowInFolder(file!), file is not null && (File.Exists(file) || Directory.Exists(file)), Icons.FolderOpen));
-                break;
-            case LinkKind.Wiki: items.Add(Ui.Item("Open", () => FollowLink(link), icon: Icons.OpenInNew)); break;
-        }
-        items.Add(Ui.Item("Copy Link", () => { _ = App.Services.Host.SetClipboardAsync(copy); }, icon: Icons.ContentCopy));
-        if (link.Label.Length > 0 && link.Label != link.Target)
-            items.Add(Ui.Item("Copy Link Text", () => { _ = App.Services.Host.SetClipboardAsync(link.Label); }));
-        return items;
-    }
-
-    private void FollowLink(MarkdownLink link)
-    {
-        switch (link.Kind)
-        {
-            case LinkKind.Web:
-                if (Regex.IsMatch(link.Target, "^(https?|ftp|mailto):", RegexOptions.IgnoreCase)) Shell.Open(link.Target);
-                break;
-            case LinkKind.File:
-                if (LocalFile(link.Target) is { } file) _ = MarkdownFiles.OpenAsync(this, file);
-                else Ui.Toast(this, "File not found", link.Target);
-                break;
-            case LinkKind.Wiki: FollowWikiPath(WikiTarget(link)); break;
-        }
-    }
-
-    /// <summary>Opens a page of the wiki, or offers to create it.</summary>
-    private void FollowWikiPath(string target)
-    {
-        if (Wiki.FindPage(target) is { } page) Open(page);
-        else _ = OfferCreateAsync(target);
-    }
-
-    private async Task OfferCreateAsync(string target)
-    {
-        if (target.Length == 0) return;
-        // Beside a file outside the wiki, a missing file is just missing: pages are only made in the wiki.
-        if (WikiService.IsExternal(target) || WikiService.IsExternal(_path)) { Ui.Toast(this, "File not found", target); return; }
-        if (!await Ui.ConfirmAsync(Ui.Owner(this), "Create page", $"\"{target}\" does not exist yet. Create it?", "Create")) return;
-        Ui.Try(this, () => Open(Wiki.Write(target, $"# {Path.GetFileNameWithoutExtension(target)}\n\n")));
-    }
-
-    // ---- inserting ----
-
-    private void InsertText(string text)
-    {
-        // Through the selection so the insert is one undo step and keeps the scroll position.
-        _editor.TextArea.Selection.ReplaceSelectionWithText(text);
-        _editor.Focus();
-    }
-
-    /// <summary>
-    /// Paste into the editor. Copied files and pictures are stored next to the page and linked (pictures show
-    /// inline in the preview); anything else is pasted as text.
-    /// </summary>
-    private async Task PasteAsync()
-    {
-        if (_path is null || !_editable || TopLevel.GetTopLevel(this) is not { } top) return;
-        try
-        {
-            if (WikiService.IsMarkdown(_path))
-            {
-                var folder = FolderOf(_path);
-                var files = await ClipboardFiles.FilesAsync(top);
-                if (files.Count > 0)
-                {
-                    InsertText(string.Join("\n", files.Select(f => WikiService.LinkMarkdown(Path.GetFileName(Wiki.Import(f, folder))))));
-                    return;
-                }
-                // Text wins when both are offered: programs that copy rich text often add a rendered picture of it.
-                var text = top.Clipboard is { } c ? await c.TryGetTextAsync() : null;
-                if (string.IsNullOrEmpty(text) && await ClipboardFiles.PngAsync(top) is { } png)
-                {
-                    var name = Path.GetFileName(Wiki.ImportBytes(png, folder, $"Pasted image {DateTime.Now:yyyyMMdd-HHmmss}.png"));
-                    InsertText(WikiService.LinkMarkdown(name));
-                    Ui.Toast(this, "Picture pasted", $"Saved as {name} next to this page.");
-                    return;
-                }
-                if (!string.IsNullOrEmpty(text)) InsertText(text);
-                return;
-            }
-            if (top.Clipboard is { } clip && await clip.TryGetTextAsync() is { Length: > 0 } plain) InsertText(plain);
-        }
-        catch (Exception ex) { Ui.Toast(this, "Could not paste", ex.GetBaseException().Message); }
-    }
-
-    private bool CanTakeFiles => _path is not null && _editable && WikiService.IsMarkdown(_path);
-
-    private static IReadOnlyList<string> DroppedFiles(DragEventArgs e) =>
-        e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).Where(p => p is not null && File.Exists(p)).Select(p => p!).ToList() ?? [];
-
-    private void OnDragOver(object? sender, DragEventArgs e)
-    {
-        if (!CanTakeFiles || DroppedFiles(e).Count == 0) return;
-        e.DragEffects = DragDropEffects.Copy;
-        e.Handled = true;
-    }
-
-    private void OnDrop(object? sender, DragEventArgs e)
-    {
-        if (!CanTakeFiles) return;
-        var files = DroppedFiles(e);
-        if (files.Count == 0) return;
-        e.Handled = true;
-        // Drop where the pointer is when it is over the text; otherwise at the caret.
-        if (_editorHost.IsVisible && _editor.GetPositionFromPoint(e.GetPosition(_editor)) is { } at)
-            _editor.CaretOffset = _editor.Document.GetOffset(at.Line, at.Column);
-        var added = new List<string>();
-        foreach (var file in files)
-        {
-            try { added.Add(WikiService.LinkMarkdown(Path.GetFileName(Wiki.Import(file, FolderOf(_path!))))); }
-            catch (Exception ex) { Ui.Toast(this, "Could not add " + Path.GetFileName(file), ex.GetBaseException().Message); }
-        }
-        if (added.Count == 0) return;
-        InsertText(string.Join("\n", added));
-        Ui.Toast(this, added.Count == 1 ? "File added" : $"{added.Count} files added", "Copied next to this page and linked.");
-    }
-
-    private async Task InsertFileAsync()
-    {
-        if (_path is null || !WikiService.IsMarkdown(_path)) { Ui.Toast(this, "Open a page first"); return; }
-        var files = await Ui.Owner(this).StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Insert a picture or file", AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType("Pictures") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg", "*.bmp", "*.avif"] }, FilePickerFileTypes.All],
-        });
-        foreach (var file in files)
-        {
-            if (file.TryGetLocalPath() is not { } local) continue;
-            Ui.Try(this, () => InsertText(WikiService.LinkMarkdown(Path.GetFileName(Wiki.Import(local, FolderOf(_path))))), "Could not import the file");
-        }
-    }
+        ?? (CurrentPath is not { } open ? null : new WikiNode(Path.GetFileName(open), open, false, []));
 
     // ---- actions ----
 
@@ -1287,15 +858,11 @@ public sealed class WikiPage : UserControl, IPage
         if (string.IsNullOrWhiteSpace(to) || to.Trim() == node.Path) return;
         Ui.Try(this, () =>
         {
-            if (Dirty) Save();
+            WikiDocument.SaveDirty(node.Path, node.IsFolder);
             var moved = Wiki.Move(node.Path, to.Trim().Trim('/'));
             State.RenameWiki(node.Path, moved);
-            foreach (var list in new[] { _back, _forward })
-                for (var i = 0; i < list.Count; i++)
-                    if (list[i] == node.Path) list[i] = moved;
-                    else if (node.IsFolder && list[i].StartsWith(node.Path + "/", StringComparison.Ordinal)) list[i] = moved + list[i][node.Path.Length..];
-            if (_path == node.Path) { _path = moved; UpdateTitle(); Opened?.Invoke(_path); }
-            else if (_path is not null && node.IsFolder && _path.StartsWith(node.Path + "/", StringComparison.Ordinal)) { _path = moved + _path[node.Path.Length..]; UpdateTitle(); Opened?.Invoke(_path); }
+            // Every tab showing it (here and in other windows) follows.
+            WikiDocument.Move(node.Path, moved, node.IsFolder);
             BuildTree();
         }, "Could not rename");
     }
@@ -1307,9 +874,308 @@ public sealed class WikiPage : UserControl, IPage
         if (!await Ui.ConfirmAsync(Ui.Owner(this), "Delete", $"Delete {what}?")) return;
         Ui.Try(this, () =>
         {
-            if (_path == node.Path || (node.IsFolder && _path?.StartsWith(node.Path + "/", StringComparison.Ordinal) == true)) { _saved = _editor.Text; }
+            WikiDocument.Deleting(node.Path, node.IsFolder);
             Wiki.Delete(node.Path);
             State.ForgetWiki(node.Path);
         }, "Could not delete");
+    }
+}
+
+/// <summary>A node of the layout of a wiki page's tab groups: a group, or two halves split right or down.</summary>
+internal sealed class WikiSplit
+{
+    public WikiGroup? Group { get; set; }
+    public bool Down { get; set; }
+    public double Ratio { get; set; } = 0.5;
+    public WikiSplit? A { get; set; }
+    public WikiSplit? B { get; set; }
+}
+
+/// <summary>A tab: a file, and its view once the tab has been shown (tabs not looked at yet cost nothing).</summary>
+internal sealed class WikiTab
+{
+    public string? Path { get; set; }
+    public WikiView? View { get; set; }
+    /// <summary>Back and forward history to give the view when it is made (a tab moved in from another window).</summary>
+    public (List<string> Back, List<string> Forward)? History { get; set; }
+}
+
+/// <summary>A group of tabs: their strip, and the file of the one in front.</summary>
+internal sealed class WikiGroup : UserControl
+{
+    private readonly WikiPage _page;
+    private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    private readonly Panel _views = new();
+    private readonly TextBlock _empty = new()
+    {
+        Text = "No page open. Pick one in the sidebar, or open a new tab (Ctrl+T).", Foreground = Ui.Dim,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24),
+    };
+    private readonly Button _detach;
+    private bool _holding, _stale;
+
+    private void LetGo()
+    {
+        if (!_holding) return;
+        _holding = false;
+        if (_stale) Refresh();
+    }
+
+    public List<WikiTab> Tabs { get; } = [];
+    public WikiTab? Selected { get; set; }
+    public Button SidebarButton { get; }
+
+    public WikiGroup(WikiPage page)
+    {
+        _page = page;
+        SidebarButton = Ui.IconButton(Icons.Sidebar, "Show the sidebar: folders and tags (Ctrl+Shift+E)", () => _page.ToggleSidebar(true));
+        SidebarButton.Margin = new Thickness(0, 0, 4, 2);
+        SidebarButton.VerticalAlignment = VerticalAlignment.Center;
+        SidebarButton.IsVisible = false;
+        _detach = Ui.IconButton(Icons.OpenInNew, "", Detach);
+        var bar = new Border
+        {
+            Background = Ui.Tk("bgDeep"), BorderBrush = Ui.Tk("lineSoft"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 4, 6, 0),
+            Child = new DockPanel
+            {
+                Children =
+                {
+                    Ui.Row(0,
+                        Ui.IconButton(Icons.Plus, "New tab (Ctrl+T)", () => _page.NewTab(this)),
+                        Ui.IconButton(Icons.SplitRight, "Split right: the page in front, beside it (Ctrl+\\)", () => _page.Split(this, down: false)),
+                        Ui.IconButton(Icons.SplitDown, "Split down: the page in front, below it (Ctrl+Shift+\\)", () => _page.Split(this, down: true)),
+                        _detach).Dock(Dock.Right),
+                    SidebarButton.Dock(Dock.Left),
+                    new ScrollViewer { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, Content = _strip },
+                },
+            },
+        };
+        bar.PointerPressed += (_, _) => _page.Activate(this);
+        _views.Children.Add(_empty);
+        Content = new DockPanel { Children = { bar.Dock(Dock.Top), _views } };
+    }
+
+    public WikiTab? Find(WikiView view) => Tabs.FirstOrDefault(t => ReferenceEquals(t.View, view));
+
+    /// <param name="after">Put the tab right after this one (else <paramref name="index"/>, else at the end).</param>
+    public void Add(WikiTab tab, bool select, WikiTab? after = null, int index = -1)
+    {
+        var at = after is not null && Tabs.IndexOf(after) is >= 0 and var i ? i + 1 : index >= 0 ? Math.Min(index, Tabs.Count) : Tabs.Count;
+        Tabs.Insert(at, tab);
+        if (tab.View is { } view) { _views.Children.Add(view); view.IsVisible = false; view.Host = _page; }
+        if (select) Select(tab);
+        else { Selected ??= tab; Refresh(); } // its view is made when it is shown
+    }
+
+    /// <param name="keepView">The tab's view moves to another group with it (else it is thrown away).</param>
+    public void Remove(WikiTab tab, bool keepView = false)
+    {
+        var index = Tabs.IndexOf(tab);
+        if (index < 0) return;
+        Tabs.RemoveAt(index);
+        if (tab.View is { } view)
+        {
+            _views.Children.Remove(view);
+            if (!keepView) tab.View = null;
+        }
+        if (ReferenceEquals(Selected, tab))
+        {
+            Selected = null;
+            // The neighbour on the right comes to the front, as in a browser; the last tab's left one.
+            if (Tabs.Count > 0) Select(Tabs[Math.Min(index, Tabs.Count - 1)]);
+        }
+        Refresh();
+    }
+
+    public void Reorder(WikiTab tab, int index)
+    {
+        var from = Tabs.IndexOf(tab);
+        if (from < 0) return;
+        if (index < 0 || index > Tabs.Count) index = Tabs.Count;
+        Tabs.RemoveAt(from);
+        if (index > from) index--;
+        Tabs.Insert(index, tab);
+        Refresh();
+    }
+
+    /// <summary>Brings a tab to the front, making its view the first time.</summary>
+    public void Select(WikiTab? tab)
+    {
+        if (tab is null || !Tabs.Contains(tab)) { Refresh(); return; }
+        Selected = tab;
+        if (tab.View is null && tab.Path is { } path)
+        {
+            var view = tab.View = _page.MakeView(this, tab);
+            _views.Children.Add(view);
+            view.Open(path);
+        }
+        foreach (var t in Tabs) if (t.View is { } v) v.IsVisible = ReferenceEquals(t, tab);
+        Refresh();
+        // The tab that had the keyboard may just have been hidden: the one in front takes it (once laid out).
+        if (_page.IsActive(this) && IsKeyboardFocusWithinPage()) Dispatcher.UIThread.Post(() => { if (ReferenceEquals(Selected, tab)) tab.View?.FocusEditor(); }, DispatcherPriority.Background);
+    }
+
+    /// <summary>Whether the keyboard is in this page, or nowhere (a hidden tab had it); not when it is somewhere else in the window.</summary>
+    private bool IsKeyboardFocusWithinPage()
+    {
+        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Visual focused) return true;
+        return !focused.IsEffectivelyVisible || focused.FindAncestorOfType<WikiPage>() is { } p && ReferenceEquals(p, _page);
+    }
+
+    /// <summary>The next (1) or previous (-1) tab, round the end.</summary>
+    public void Step(int by)
+    {
+        if (Tabs.Count < 2 || Selected is null) return;
+        var i = (Tabs.IndexOf(Selected) + by + Tabs.Count) % Tabs.Count;
+        Select(Tabs[i]);
+        _page.Activate(this);
+        Selected?.View?.FocusEditor();
+    }
+
+    /// <summary>The tab a dragged one would go before, from where the pointer is over the strip (the end otherwise).</summary>
+    public int IndexAt(PointerEventArgs e)
+    {
+        var x = e.GetPosition(_strip).X;
+        for (var i = 0; i < _strip.Children.Count; i++)
+        {
+            var c = _strip.Children[i];
+            if (x < c.Bounds.X + c.Bounds.Width / 2) return i;
+        }
+        return Tabs.Count;
+    }
+
+    private void Detach()
+    {
+        if (Selected is not { } tab) return;
+        // In a window with this one tab, the button takes it back to the Wiki page.
+        if (_page.IsWindow && _page.Groups().Sum(g => g.Tabs.Count) == 1)
+        {
+            if (_page.OtherPages().FirstOrDefault(p => !p.Page.IsWindow) is { Page: { } main }) { Ui.Main?.Navigate("wiki"); _page.MoveTabOut(this, tab, main); }
+            return;
+        }
+        _page.MoveTabOut(this, tab, null);
+    }
+
+    private static string TabName(string path)
+    {
+        var name = System.IO.Path.GetFileName(path);
+        return WikiService.IsMarkdown(name) ? System.IO.Path.GetFileNameWithoutExtension(name) : name;
+    }
+
+    /// <summary>Draws the tab strip again (titles, unsaved marks, which one is in front).</summary>
+    public void Refresh()
+    {
+        // Not under the pointer while a tab is held: the tab being pressed (or dragged) would go, and the drag with it.
+        if (_holding) { _stale = true; return; }
+        _stale = false;
+        _strip.Children.Clear();
+        var active = _page.IsActive(this);
+        foreach (var tab in Tabs) _strip.Children.Add(BuildTab(tab, active));
+        _empty.IsVisible = Tabs.Count == 0;
+        var alone = _page.IsWindow && _page.Groups().Sum(g => g.Tabs.Count) == 1;
+        ToolTip.SetTip(_detach, alone ? "Move this tab back to the Wiki page" : "Move this tab to a new window (or drag the tab out of the window)");
+        _detach.IsEnabled = Selected is not null;
+    }
+
+    private Control BuildTab(WikiTab tab, bool groupActive)
+    {
+        var selected = ReferenceEquals(tab, Selected);
+        var dirty = tab.View?.IsDirty == true;
+        var path = tab.Path ?? "";
+        var title = new TextBlock
+        {
+            Text = tab.Path is null ? "No page" : TabName(path), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = selected ? Ui.Strong : Ui.Tk("textMute"), FontSize = 12.5,
+        };
+        var close = new Button
+        {
+            Content = new PathIcon { Data = Icons.Close, Width = 9, Height = 9 }, Classes = { "flat" }, Padding = new Thickness(4), Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center, Opacity = selected ? 0.9 : 0.5,
+        };
+        ToolTip.SetTip(close, "Close (Ctrl+W)");
+        close.Click += (_, _) => _page.CloseTab(this, tab);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { title } };
+        if (dirty) row.Children.Add(new TextBlock { Text = "●", Foreground = Ui.Tk("warn"), FontSize = 10, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(close);
+        var border = new Border
+        {
+            Child = row, Padding = new Thickness(10, 4, 5, 5), CornerRadius = Ui.R(7, 7, 0, 0), Cursor = new Cursor(StandardCursorType.Hand),
+            Background = selected ? Ui.Tk("bgEditor") : Brushes.Transparent,
+            BorderBrush = selected ? (groupActive ? Ui.Tk("accent") : Ui.Tk("lineStrong")) : Brushes.Transparent,
+            BorderThickness = new Thickness(0, 2, 0, 0),
+        };
+        if (selected && groupActive) border.Classes.Add("glow");
+        ToolTip.SetTip(border, (tab.Path is null ? "No page" : WikiPage.DisplayName(path)) + (dirty ? "\nNot saved yet" : "")
+            + "\nDrag to another group or out of the window; middle-click to close");
+
+        // A press picks the tab; dragging it (past a few pixels) moves it, and letting go puts it where the pointer is.
+        Point? pressed = null;
+        var dragging = false;
+        border.PointerPressed += (_, e) =>
+        {
+            var p = e.GetCurrentPoint(border).Properties;
+            if (p.IsMiddleButtonPressed) { e.Handled = true; _page.CloseTab(this, tab); return; }
+            if (!p.IsLeftButtonPressed) return;
+            pressed = e.GetPosition(this);
+            _holding = true; // from here: the strip is drawn again once the button is let go
+            _page.Activate(this);
+            if (!ReferenceEquals(Selected, tab)) { Select(tab); _page.Activate(this); }
+            dragging = false;
+            e.Pointer.Capture(border);
+            e.Handled = true;
+        };
+        border.PointerMoved += (_, e) =>
+        {
+            if (pressed is not { } start) return;
+            var d = e.GetPosition(this) - start;
+            if (!dragging && Math.Abs(d.X) + Math.Abs(d.Y) > 8) { dragging = true; border.Cursor = new Cursor(StandardCursorType.DragMove); border.Opacity = 0.6; }
+        };
+        border.PointerReleased += (_, e) =>
+        {
+            if (pressed is null) return;
+            pressed = null;
+            e.Pointer.Capture(null);
+            border.Opacity = 1;
+            LetGo();
+            if (!dragging) { tab.View?.FocusEditor(); return; }
+            dragging = false;
+            // After this handler: the drop rebuilds the strip this tab is part of.
+            Dispatcher.UIThread.Post(() => _page.DropTab(this, tab, e));
+        };
+        border.PointerCaptureLost += (_, _) =>
+        {
+            // Let go of, or taken away (a menu opening): the drag is over either way.
+            if (pressed is null) return;
+            pressed = null; dragging = false; border.Opacity = 1;
+            Dispatcher.UIThread.Post(LetGo);
+        };
+
+        var menu = new ContextMenu();
+        menu.Items.Add(Ui.Apply(Ui.Item("Close", () => _page.CloseTab(this, tab)), m => m.InputGesture = KeyGesture.Parse("Ctrl+W")));
+        menu.Items.Add(Ui.Item("Close Other Tabs", () => { foreach (var t in Tabs.Where(t => !ReferenceEquals(t, tab)).ToList()) _page.CloseTab(this, t); }, Tabs.Count > 1));
+        menu.Items.Add(Ui.Item("Close Tabs to the Right", () => { foreach (var t in Tabs.Skip(Tabs.IndexOf(tab) + 1).ToList()) _page.CloseTab(this, t); }, Tabs.IndexOf(tab) < Tabs.Count - 1));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Ui.Item("Split Right", () => { Select(tab); _page.Split(this, down: false); }, icon: Icons.SplitRight));
+        menu.Items.Add(Ui.Item("Split Down", () => { Select(tab); _page.Split(this, down: true); }, icon: Icons.SplitDown));
+        var others = _page.Groups().Where(g => !ReferenceEquals(g, this)).ToList();
+        for (var i = 0; i < others.Count; i++)
+        {
+            var target = others[i];
+            var name = target.Selected?.Path is { } p ? $"Move to the Group of \"{TabName(p)}\"" : $"Move to Group {i + 1}";
+            menu.Items.Add(Ui.Item(name, () => _page.MoveTab(this, tab, target)));
+        }
+        if (_page.GroupCount > 1) menu.Items.Add(Ui.Item("Even Out Splits", _page.EvenOut));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Ui.Item("Move to New Window", () => _page.MoveTabOut(this, tab, null), !( _page.IsWindow && _page.Groups().Sum(g => g.Tabs.Count) == 1), Icons.OpenInNew));
+        foreach (var (label, other) in _page.OtherPages())
+            menu.Items.Add(Ui.Item($"Move to {label}", () => { if (!other.IsWindow) Ui.Main?.Navigate("wiki"); _page.MoveTabOut(this, tab, other); }));
+        if (tab.Path is { } file)
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Ui.Item("Copy Path", () => { try { _ = App.Services.Host.SetClipboardAsync(App.Services.Wiki.Resolve(file)); } catch { } }, icon: Icons.ContentCopy));
+            menu.Items.Add(Ui.Item("Show in Folder", () => { try { Shell.ShowInFolder(App.Services.Wiki.Resolve(file)); } catch { } }, icon: Icons.FolderOpen));
+        }
+        border.ContextMenu = menu;
+        return border;
     }
 }

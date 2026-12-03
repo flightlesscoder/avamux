@@ -344,11 +344,13 @@ public sealed partial class CommandRegistry
         Add("wiki delete", "Delete a page or folder.", [P("path", "Path.", true)], a => { s.Wiki.Delete(s.Wiki.FindPage(a.Require("path")) ?? a.Require("path")); return "deleted"; });
         Add("wiki search", "Search page text.", [Rest("query", "Text to find.", true)], a =>
             J(s.Wiki.Search(a.Require("query")).Select(h => new { page = h.Path, line = h.Line, text = h.Text })));
-        Add("wiki open", "Show a page in the Wiki tab.", [P("path", "Page path.", true)], a =>
+        Add("wiki open", "Show a page in the Wiki tab.", [P("path", "Page path.", true), O("in", "Where: here (the tab in front, the default), tab (a new tab), side (a group to the right), below (a group below) or window (a window of its own).")], a =>
         {
             var page = s.Wiki.FindPage(a.Require("path")) ?? throw new FileNotFoundException($"No wiki page '{a.Str("path")}'.");
-            s.Host.Navigate("wiki");
-            s.Host.OpenWikiPage(page);
+            var where = (a.Str("in") ?? "here").ToLowerInvariant();
+            if (where is not ("here" or "tab" or "side" or "below" or "window")) throw new ArgumentException("--in takes here, tab, side, below or window.");
+            if (where != "window") s.Host.Navigate("wiki");
+            if (where == "here") s.Host.OpenWikiPage(page); else s.Host.OpenWikiPageIn(page, where);
             return page;
         });
         Add("wiki today", "Open today's daily note in the Wiki tab, creating it if needed (see wiki.dailyNoteFormat).", [O("date", "Another day instead of today."), F("no-open", "Only create it and print its path.")], a =>
@@ -454,6 +456,12 @@ public sealed partial class CommandRegistry
             if (watch.LastError is { } error) throw new InvalidOperationException(error);
             return J((watch.LastResult?.Items ?? []).Where(i => (a.Flag("all") || i.Active != false) && (!a.Flag("mine") || i.Mine == true))
                 .Select(i => new { title = i.Title, status = i.Status, author = i.Author, mine = i.Mine, link = i.Link }));
+        });
+        Add("repo window", "Open Repositories in a new window, on one repository or all of them.", [P("id", "Repository id, name or path (default: all).")], a =>
+        {
+            var id = a.Str("id") is { } r && !r.Equals("all", StringComparison.OrdinalIgnoreCase) ? s.Repos.Get(r).Id : null;
+            s.Host.OpenRepositoriesWindow(id);
+            return "ok";
         });
         Add("repo select", "Show a repository (or \"all\") in the Repositories tab.", [P("id", "Repository id, name, path, or all.", true)], a =>
         {

@@ -20,6 +20,10 @@ public interface IAppHost
     void ReloadDashboard();
     void OpenDashboardDevTools();
     void OpenWikiPage(string path);
+    /// <summary>Opens a wiki page in the Wiki tab's tab in front ("here"), a new tab ("tab"), a group to the right ("side") or below ("below"), or a window of its own ("window").</summary>
+    void OpenWikiPageIn(string path, string where) => OpenWikiPage(path);
+    /// <summary>Opens Repositories in a new window, on one repository (null: all of them).</summary>
+    void OpenRepositoriesWindow(string? id) { }
     void SelectRepository(string? id);
     /// <summary>Runs a query in the Search tab.</summary>
     void Search(string query);

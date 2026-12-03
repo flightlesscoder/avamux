@@ -54,15 +54,15 @@ public sealed class WikiFormattingTests
     public void A_checkbox_ticked_in_the_preview_ticks_the_task_in_the_page()
     {
         using var h = new WikiHarness(w => w.Wiki.Write("Tasks", "---\ntitle: t\n---\n# Tasks\n\n- [ ] milk\n- [x] bread\n"), open: "Tasks.md");
-        var toggle = typeof(WikiPage).GetMethod("ToggleTask", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var toggle = typeof(WikiView).GetMethod("ToggleTask", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         // Lines as the preview counts them: from 1, front matter included.
-        toggle.Invoke(h.Page, [6, true]);
+        toggle.Invoke(h.Page.ActiveView, [6, true]);
         Assert.Contains("- [x] milk", h.Text);
-        toggle.Invoke(h.Page, [7, false]);
+        toggle.Invoke(h.Page.ActiveView, [7, false]);
         Assert.Contains("- [ ] bread", h.Text);
-        toggle.Invoke(h.Page, [7, false]);   // already so: nothing changes
+        toggle.Invoke(h.Page.ActiveView, [7, false]);   // already so: nothing changes
         Assert.Contains("- [ ] bread", h.Text);
-        toggle.Invoke(h.Page, [4, true]);    // the heading has no box
+        toggle.Invoke(h.Page.ActiveView, [4, true]);    // the heading has no box
         Assert.Contains("# Tasks\n", h.Text);
         h.Keys(PhysicalKey.Z, RawInputModifiers.Control);
         Assert.Contains("- [x] bread", h.Text);
@@ -328,7 +328,7 @@ public sealed class WikiSidebarTests
     }
 
     [AvaloniaFact]
-    public void A_wiki_window_of_its_own_has_no_sidebar_and_the_key_does_nothing()
+    public void A_wiki_window_starts_without_its_sidebar_and_folding_it_there_is_not_remembered()
     {
         using var h = new WikiHarness(w => w.Wiki.Write("Page", "text\n"), open: "Page.md");
         var alone = new WikiPage("Page.md");
@@ -337,6 +337,8 @@ public sealed class WikiSidebarTests
         Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
         Assert.False(alone.SidebarShown);
         alone.ToggleSidebar(true);
+        Assert.True(alone.SidebarShown);
+        alone.ToggleSidebar(false);
         Assert.False(alone.SidebarShown);
         Assert.False(h.Services.Ui.Data.WikiSidebarHidden); // the main page's choice is untouched
         window.Close();

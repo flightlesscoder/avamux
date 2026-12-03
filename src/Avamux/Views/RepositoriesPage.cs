@@ -105,7 +105,8 @@ public sealed class RepositoriesPage : UserControl, IPage
     /// When given, the page works on this repository alone: no repository list to choose from, add to or remove
     /// from, and no pull requests. This is how the wiki gets the same changes, history and branches screen.
     /// </param>
-    public RepositoriesPage(RepoEntry? pinned = null)
+    /// <param name="windowed">The page is a window's of its own (<see cref="RepositoriesWindow"/>), not the main window's page.</param>
+    public RepositoriesPage(RepoEntry? pinned = null, bool windowed = false)
     {
         _pinned = pinned;
         _repoId = pinned?.Id;
@@ -271,7 +272,8 @@ public sealed class RepositoriesPage : UserControl, IPage
             {
                 (_pinned is null
                     ? Ui.Header("Repositories", "Git changes, history, branches and pull requests for one repository or all of them.",
-                        branchRow, _picker, Ui.IconButton(Icons.Plus, "Add a repository", () => _ = AddAsync(), "Add"), _remove, refresh)
+                        [branchRow, _picker, Ui.IconButton(Icons.Plus, "Add a repository", () => _ = AddAsync(), "Add"), _remove, refresh,
+                            .. windowed ? Array.Empty<Control>() : [Ui.IconButton(Icons.OpenInNew, "Open Repositories in a new window", () => RepositoriesWindow.Show(this, _repoId))]])
                     : Ui.Header($"{_pinned.Name} in git", $"Changes, history and branches of {_pinned.Path}", branchRow, refresh)).Dock(Dock.Top),
                 new Panel { Children = { _main, _empty } },
             },
@@ -279,11 +281,15 @@ public sealed class RepositoriesPage : UserControl, IPage
         if (_pinned is not null)
         {
             _tabs[(int)Tab.PullRequests].IsVisible = false;
-            // Pages saved in the wiki are changes here.
-            if (_pinned.Id == Core.Wiki.WikiService.RepoId) App.Services.Wiki.Changed += Ui.Debounced(() => { if (IsEffectivelyVisible) _ = RefreshAsync(); }, 300);
         }
-        Repos.Changed += Ui.Debounced(() => _ = RefreshAsync());
-        Watches.Changed += Ui.Debounced(() => { if (_tab == Tab.PullRequests && IsVisible) _ = RefreshAsync(); }, 250);
+        // The services are listened to while the page is in a window: a window of its own lets go of them when it closes.
+        var wikiChanged = Ui.Debounced(() => { if (IsEffectivelyVisible) _ = RefreshAsync(); }, 300);
+        var reposChanged = Ui.Debounced(() => _ = RefreshAsync());
+        var watchesChanged = Ui.Debounced(() => { if (_tab == Tab.PullRequests && IsVisible) _ = RefreshAsync(); }, 250);
+        // Pages saved in the wiki are changes here.
+        var wiki = _pinned?.Id == Core.Wiki.WikiService.RepoId;
+        AttachedToVisualTree += (_, _) => { if (wiki) App.Services.Wiki.Changed += wikiChanged; Repos.Changed += reposChanged; Watches.Changed += watchesChanged; };
+        DetachedFromVisualTree += (_, _) => { App.Services.Wiki.Changed -= wikiChanged; Repos.Changed -= reposChanged; Watches.Changed -= watchesChanged; };
         _ = RefreshAsync();
     }
 
@@ -1725,5 +1731,44 @@ public sealed class RepositoriesPage : UserControl, IPage
         if (_repoId is null || Repos.Find(_repoId) is not { } repo) return;
         if (!await Ui.ConfirmAsync(Ui.Owner(this), "Remove repository", $"Remove \"{repo.Name}\" from the list? The files stay where they are.", "Remove")) return;
         Ui.Try(this, () => Repos.Remove(repo.Id));
+    }
+}
+
+/// <summary>Repositories in a window of its own, beside the main window (any number of them).</summary>
+public sealed class RepositoriesWindow : AppWindow
+{
+    private static readonly List<RepositoriesWindow> Shown = [];
+
+    /// <summary>The Repositories windows open now.</summary>
+    public static IReadOnlyList<RepositoriesWindow> All => Shown;
+
+    public RepositoriesWindow(string? repoId = null)
+    {
+        Opened += (_, _) => Shown.Add(this);
+        Closed += (_, _) => Shown.Remove(this);
+        Icon = AppIcon.Window;
+        Title = PageTitle.Compose(null, "Repositories");
+        Width = 1240; Height = 780; MinWidth = 720; MinHeight = 420;
+        Page = new RepositoriesPage(windowed: true);
+        if (repoId is not null) Page.SelectRepo(repoId);
+        Body = Page;
+        // The window's title follows what the page shows, as the main window's does.
+        Page.PropertyChanged += (_, e) => { if (e.Property == PageTitle.DetailProperty) Title = PageTitle.Compose(PageTitle.GetDetail(Page), "Repositories"); };
+    }
+
+    public RepositoriesPage Page { get; }
+
+    /// <summary>Opens a new Repositories window, on the repository shown in <paramref name="near"/>'s page (null: all of them).</summary>
+    public static RepositoriesWindow Show(Control? near, string? repoId = null)
+    {
+        var window = new RepositoriesWindow(repoId);
+        if (near is not null && TopLevel.GetTopLevel(near) is Window w)
+        {
+            window.Width = Math.Max(900, w.Width * 0.85);
+            window.Height = Math.Max(520, w.Height * 0.85);
+        }
+        window.Show();
+        window.Activate();
+        return window;
     }
 }

@@ -9,6 +9,22 @@ public sealed class WikiPosition
     public int Caret { get; set; }
 }
 
+/// <summary>
+/// How the Wiki page's tabs were laid out: a leaf is a group of tabs; a split puts <see cref="A"/> left of (or
+/// above, when <see cref="Down"/>) <see cref="B"/>, <see cref="Ratio"/> of the way across.
+/// </summary>
+public sealed class WikiLayoutNode
+{
+    public List<string> Tabs { get; set; } = [];
+    public int Selected { get; set; }
+    /// <summary>The group the sidebar opens pages in.</summary>
+    public bool Active { get; set; }
+    public bool Down { get; set; }
+    public double Ratio { get; set; } = 0.5;
+    public WikiLayoutNode? A { get; set; }
+    public WikiLayoutNode? B { get; set; }
+}
+
 public sealed class UiStateData
 {
     /// <summary>Whether the event dialog shows the rendered description. Applies to the dialog, not to one event.</summary>
@@ -35,6 +51,8 @@ public sealed class UiStateData
     public double WikiSidebarWidth { get; set; } = 250;
     /// <summary>Whether the wiki's left pane is folded away.</summary>
     public bool WikiSidebarHidden { get; set; }
+    /// <summary>The Wiki page's tabs and splits, as last left (null: one tab, the start page).</summary>
+    public WikiLayoutNode? WikiLayout { get; set; }
     /// <summary>Wiki folders the user closed in the tree (folders start open).</summary>
     public List<string> WikiCollapsed { get; set; } = [];
     /// <summary>Big wiki folders the user opened in the tree (they start closed).</summary>
