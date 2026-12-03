@@ -41,9 +41,11 @@ prints where that is.
   the editor, Ctrl+Shift+click or a middle click on a `[[link]]` opens it in a new tab, and its right-click menu has
   both ways too. In the preview, Ctrl+click or a middle click on a link to a page does the same.
 - **Splits**: the split buttons beside a group's tabs (or Ctrl+\ and Ctrl+Shift+\) put the page in front into a new
-  group to the right or below. Splits can be split again, either way; drag a divider to share out the room, or
-  **Even Out Splits** from a tab's menu. The same page in two groups is one document: typing in one shows in the
-  other at once, and Undo works across both.
+  group to the right or below. Splits can be split again, either way, halving the group split, as long as both
+  halves still have room (a group is at least 160 wide and 90 high). Drag a divider to share out the room (a group
+  split further inside keeps room for all its groups), use **Make This Split Bigger / Smaller** (`w +` / `w -` in
+  which-key), or **Even Out Splits** from a tab's menu. The same page in two groups is one document: typing in one
+  shows in the other at once, and Undo works across both.
 - **Moving tabs**: drag a tab along its strip to reorder it, or onto another group to move it there. A tab's
   right-click menu also moves it to another group, closes the tabs beside it, or copies its file's path.
 - **Detaching**: drag a tab out of the window, or press the window button beside the tabs (or **Move to New

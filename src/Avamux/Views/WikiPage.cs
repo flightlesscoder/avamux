@@ -495,6 +495,13 @@ public sealed class WikiPage : UserControl, IPage
     {
         path ??= group.Selected?.Path ?? CurrentPath;
         if (path is null) { Ui.Toast(this, "Open a page first"); return; }
+        // Both halves must still fit (see MinSize); a group not laid out yet has no size to go by.
+        var room = group.Bounds.Size;
+        if (room.Width > 0 && (down ? room.Height < 2 * GroupMinHeight + DividerSize : room.Width < 2 * GroupMinWidth + DividerSize))
+        {
+            Ui.Toast(this, down ? "Not enough room to split this group down" : "Not enough room to split this group again");
+            return;
+        }
         var added = new WikiGroup(this);
         Restructure(() =>
         {
@@ -688,26 +695,46 @@ public sealed class WikiPage : UserControl, IPage
         _workspace.Child = Build(_root);
     }
 
+    /// <summary>The narrowest a tab group may get, and the lowest.</summary>
+    private const double GroupMinWidth = 160, GroupMinHeight = 90;
+    /// <summary>How wide (or tall) a divider between groups is: GridSplitter.divider in App.axaml.</summary>
+    private const double DividerSize = 7;
+
+    /// <summary>The least room a part of the layout needs: side by side the groups' widths add up, one above the other the widest counts.</summary>
+    private static Size MinSize(WikiSplit n)
+    {
+        if (n.Group is not null) return new Size(GroupMinWidth, GroupMinHeight);
+        var (a, b) = (MinSize(n.A!), MinSize(n.B!));
+        return n.Down
+            ? new Size(Math.Max(a.Width, b.Width), a.Height + DividerSize + b.Height)
+            : new Size(a.Width + DividerSize + b.Width, Math.Max(a.Height, b.Height));
+    }
+
     private Control Build(WikiSplit node)
     {
         if (node.Group is { } group) return group;
         var grid = new Grid();
         _grids.Add(grid);
         _gridOf[node] = grid;
-        var a = Build(node.A!);
+        // Every child is placed afresh: a group keeps the row and column it had in the grid it was in before, so
+        // one split again would otherwise sit in its old cell of the new grid and leave its own cell empty.
+        var a = Build(node.A!).At(0, 0);
         var b = Build(node.B!);
         var splitter = new GridSplitter { Classes = { "divider" }, ResizeDirection = node.Down ? GridResizeDirection.Rows : GridResizeDirection.Columns };
         var ratio = Math.Clamp(node.Ratio, 0.05, 0.95);
+        // A half holding further splits needs room for all of them, or the groups at its far edge are cut off.
+        var (minA, minB) = (MinSize(node.A!), MinSize(node.B!));
         if (node.Down)
         {
-            grid.RowDefinitions = new RowDefinitions { new(ratio, GridUnitType.Star) { MinHeight = 90 }, new(GridLength.Auto), new(1 - ratio, GridUnitType.Star) { MinHeight = 90 } };
+            splitter.Classes.Add("rows");
+            grid.RowDefinitions = new RowDefinitions { new(ratio, GridUnitType.Star) { MinHeight = minA.Height }, new(GridLength.Auto), new(1 - ratio, GridUnitType.Star) { MinHeight = minB.Height } };
             grid.Children.Add(a);
             grid.Children.Add(splitter.At(1, 0));
             grid.Children.Add(b.At(2, 0));
         }
         else
         {
-            grid.ColumnDefinitions = new ColumnDefinitions { new(ratio, GridUnitType.Star) { MinWidth = 160 }, new(GridLength.Auto), new(1 - ratio, GridUnitType.Star) { MinWidth = 160 } };
+            grid.ColumnDefinitions = new ColumnDefinitions { new(ratio, GridUnitType.Star) { MinWidth = minA.Width }, new(GridLength.Auto), new(1 - ratio, GridUnitType.Star) { MinWidth = minB.Width } };
             grid.Children.Add(a);
             grid.Children.Add(splitter.At(0, 1));
             grid.Children.Add(b.At(0, 2));
@@ -733,6 +760,9 @@ public sealed class WikiPage : UserControl, IPage
     }
 
     internal int GroupCount => Groups().Count();
+
+    /// <summary>Where the groups are laid out (for tests).</summary>
+    internal Control Workspace => _workspace;
 
     // ---- remembered between runs (the Wiki page's own, not a window's) ----
 

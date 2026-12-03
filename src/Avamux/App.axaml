@@ -145,5 +145,26 @@
       <Setter Property="Width" Value="3" />
       <Setter Property="Background" Value="{DynamicResource Tk.accent}" />
     </Style>
+    <!-- The same between panes one above the other: a line across. -->
+    <Style Selector="GridSplitter.divider.rows">
+      <Setter Property="Width" Value="NaN" />
+      <Setter Property="Height" Value="7" />
+      <Setter Property="Cursor" Value="SizeNorthSouth" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}">
+            <Border Name="PART_Line" Height="1" VerticalAlignment="Center" Background="{DynamicResource Tk.line}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="GridSplitter.divider.rows:pointerover /template/ Border#PART_Line">
+      <Setter Property="Width" Value="NaN" />
+      <Setter Property="Height" Value="3" />
+    </Style>
+    <Style Selector="GridSplitter.divider.rows:pressed /template/ Border#PART_Line">
+      <Setter Property="Width" Value="NaN" />
+      <Setter Property="Height" Value="3" />
+    </Style>
   </Application.Styles>
 </Application>
