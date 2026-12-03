@@ -32,7 +32,9 @@ public class HelpChatTests(ITestOutputHelper output)
         Assert.Contains("`logs.maxAgeDays` = 30", logs.Text);
         var ai = Assert.Single(settings, s => s.Title == "ai");
         Assert.Contains("`ai.helpModel` = \"\": The chat model Help chats", ai.Text);
-        Assert.Contains("`ai.tts.voice` = \"af_nova\"", ai.Text);
+        var speech = Assert.Single(settings, s => s.Title == "speech");
+        Assert.Contains("`speech.engine` = \"kokoro\"", speech.Text);
+        Assert.Contains("`speech.kokoro.idleMinutes` = 10", speech.Text);
 
         using var box = new Sandbox();
         await using var app = new AppServices(box.Paths);

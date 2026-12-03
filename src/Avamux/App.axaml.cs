@@ -40,10 +40,11 @@ public partial class App : Application
                 e.Handled = true;
             };
             Services.Plugins.Ui = new Views.AppPluginUi();
-            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.AiActions.AiActionsPlugin());
-            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Startup.StartupPlugin());
-            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Dock.DockPlugin());
-            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Ports.PortsPlugin());
+            // They ship switched off; Settings → Plugins (or `avamux plugin enable <id>`) switches them on.
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.AiActions.AiActionsPlugin(), startsOff: true);
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Startup.StartupPlugin(), startsOff: true);
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Dock.DockPlugin(), startsOff: true);
+            Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Ports.PortsPlugin(), startsOff: true);
             // The web server must be listening before any web view navigates to it.
             Services.StartAsync().GetAwaiter().GetResult();
             Timeline.Note("services started");

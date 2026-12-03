@@ -21,7 +21,7 @@ public sealed class PluginEntry
     /// <summary>The DLL (or for a folder plugin, the folder) it comes from; empty for built-in plugins.</summary>
     public string Location { get; set; } = "";
     public bool Enabled { get; set; } = true;
-    /// <summary>Starts switched off until switched on (<c>"enabledByDefault": false</c> in its plugin.json).</summary>
+    /// <summary>Starts switched off until switched on (<c>"enabledByDefault": false</c> in its plugin.json; the plugins that ship with avamux).</summary>
     public bool StartsOff { get; init; }
     /// <summary>Whether its code has been loaded. A plugin whose plugin.json names it is loaded only once it is switched on.</summary>
     public bool Loaded => Factory is not null || WatchOnly.Count > 0 || Source == PluginSource.Page;
@@ -87,7 +87,7 @@ public sealed class PluginService
     private readonly string _stateFile;
     private readonly object _gate = new();
     private readonly List<PluginEntry> _entries = [];
-    private readonly List<Func<IAvamuxPlugin>> _builtIn = [];
+    private readonly List<(Func<IAvamuxPlugin> Factory, bool StartsOff)> _builtIn = [];
     private PluginState _state;
     private bool _started;
 
@@ -115,19 +115,20 @@ public sealed class PluginService
     public PluginEntry Get(string idOrName) => Find(idOrName) ?? throw new KeyNotFoundException($"No plugin '{idOrName}'. See `avamux plugin list`.");
 
     /// <summary>A plugin that comes with avamux (registered before <see cref="Start"/>).</summary>
-    public void AddBuiltIn(Func<IAvamuxPlugin> factory) { lock (_gate) _builtIn.Add(factory); }
+    /// <param name="startsOff">Off until the user switches it on (Settings → Plugins, <c>avamux plugin enable</c>).</param>
+    public void AddBuiltIn(Func<IAvamuxPlugin> factory, bool startsOff = false) { lock (_gate) _builtIn.Add((factory, startsOff)); }
 
     /// <summary>Finds every plugin and switches on those not switched off.</summary>
     public void Start()
     {
         if (_started) return;
         _started = true;
-        foreach (var factory in _builtIn)
+        foreach (var (factory, startsOff) in _builtIn)
         {
             try
             {
                 var probe = factory();
-                Add(new PluginEntry { Id = probe.Id, Name = probe.Name, Description = probe.Description, Version = VersionOf(probe.GetType().Assembly), Source = PluginSource.BuiltIn, Factory = factory, Instance = probe });
+                Add(new PluginEntry { Id = probe.Id, Name = probe.Name, Description = probe.Description, Version = VersionOf(probe.GetType().Assembly), Source = PluginSource.BuiltIn, StartsOff = startsOff, Factory = factory, Instance = probe });
             }
             catch (Exception ex) { Log.Error("plugin", "A built-in plugin could not be created", ex); }
         }

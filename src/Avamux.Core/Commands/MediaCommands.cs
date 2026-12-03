@@ -28,7 +28,7 @@ public sealed partial class CommandRegistry
             new JsonArray(MediaModes.All.Select(m => (JsonNode)new JsonObject
             {
                 ["id"] = m.Id, ["name"] = m.Name, ["needs"] = m.Capability, ["settings"] = string.Join(", ", m.Settings.Select(x => x.Key)), ["description"] = m.Description,
-                ["workloads"] = string.Join(", ", s.Workloads.ProfilesFor(m.Capability).Select(p => p.Name).DefaultIfEmpty(m.Id == MediaModes.Speech && s.Speech.Configured ? "Kokoro" : "(none)")),
+                ["workloads"] = string.Join(", ", s.Workloads.ProfilesFor(m.Capability).Select(p => p.Name).DefaultIfEmpty(m.Id == MediaModes.Speech && s.Speech.ProblemsOf(Ai.SpeechEngine.KokoroId).Count == 0 ? "Kokoro" : "(none)")),
             }).ToArray()));
         Add("media presets", "The media presets (modes with saved settings: their own name, workload and settings), the plain modes first.",
             [O("mode", "Only those of this mode.")], a =>

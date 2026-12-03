@@ -52,7 +52,7 @@ public sealed class ConfigService : IDisposable
                 if (!File.Exists(file)) continue;
                 try
                 {
-                    if (JsonUtil.Parse(File.ReadAllText(file)) is JsonObject o) layers[scope] = o;
+                    if (JsonUtil.Parse(File.ReadAllText(file)) is JsonObject o) { Migrate(o); layers[scope] = o; }
                 }
                 catch (Exception ex) { Log.Error("config", $"Ignoring {file}: {ex.Message}"); }
             }
@@ -107,9 +107,48 @@ public sealed class ConfigService : IDisposable
         }
     }
 
-    /// <summary>Canonical (camelCase) spelling of a setting path, or null if unknown.</summary>
-    public static string? Canonical(string path) =>
-        JsonUtil.Flatten(Defaults()).Select(x => x.Path).FirstOrDefault(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+    /// <summary>Canonical (camelCase) spelling of a setting path, or null if unknown. An old name gives the setting's new one.</summary>
+    public static string? Canonical(string path)
+    {
+        if (Renamed.FirstOrDefault(r => string.Equals(r.Old, path, StringComparison.OrdinalIgnoreCase)) is { New: { } renamed }) path = renamed;
+        return JsonUtil.Flatten(Defaults()).Select(x => x.Path).FirstOrDefault(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Settings that moved: old path → new. Files keep the old names until a setting in them is saved.</summary>
+    public static readonly (string Old, string New)[] Renamed =
+    [
+        ("ai.tts.enabled", "speech.enabled"), ("ai.tts.voice", "speech.voice"), ("ai.tts.speed", "speech.speed"), ("ai.tts.volume", "speech.volume"),
+        ("ai.tts.autoSpeak", "speech.autoSpeak"), ("ai.tts.python", "speech.kokoro.python"), ("ai.tts.model", "speech.kokoro.model"),
+        ("ai.tts.voices", "speech.kokoro.voices"), ("ai.tts.idleMinutes", "speech.kokoro.idleMinutes"),
+    ];
+
+    /// <summary>Moves settings under their old names to their new ones (a value already under the new name wins). True if anything moved.</summary>
+    internal static bool Migrate(JsonObject root)
+    {
+        var moved = false;
+        foreach (var (old, @new) in Renamed)
+        {
+            if (JsonUtil.GetPath(root, old) is not { } value) continue;
+            RemovePath(root, old);
+            if (JsonUtil.GetPath(root, @new) is null) JsonUtil.SetPath(root, @new, value.DeepClone());
+            moved = true;
+        }
+        if (moved) Prune(root);
+        return moved;
+    }
+
+    private static void RemovePath(JsonObject root, string path)
+    {
+        var parts = path.Split('.');
+        var cur = root;
+        foreach (var part in parts[..^1])
+        {
+            var key = cur.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, part, StringComparison.OrdinalIgnoreCase));
+            if (key is null || cur[key] is not JsonObject next) return;
+            cur = next;
+        }
+        if (cur.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, parts[^1], StringComparison.OrdinalIgnoreCase)) is { } leaf) cur.Remove(leaf);
+    }
 
     /// <summary>Converts text to the JSON type of the setting's default value.</summary>
     public static JsonNode? Coerce(string path, string text)
@@ -141,6 +180,8 @@ public sealed class ConfigService : IDisposable
             try { root = JsonUtil.Parse(File.ReadAllText(file)) as JsonObject ?? new JsonObject(); }
             catch (Exception ex) { throw new InvalidOperationException($"{file} is not valid JSON ({ex.Message}); fix it before saving settings."); }
         }
+        // Saving into a file that still has old names moves them, so the file says each setting once.
+        if (Migrate(root)) Log.Info("config", $"Moved renamed settings in {file} to their new names");
         JsonUtil.SetPath(root, canonical, value?.DeepClone());
         Prune(root);
         File.WriteAllText(file, JsonUtil.Pretty(root) + Environment.NewLine);

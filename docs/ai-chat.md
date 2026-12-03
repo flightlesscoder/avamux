@@ -234,7 +234,7 @@ The button at the top of a chat says what it runs on ("pi · Qwen3.6 35B · high
   pictures; other files are saved with the chat and named by path for the agent to read.
 - **Keeping**: chats are kept in `ai/chats/` in the data folder and carry on after a restart.
 
-Each message can be copied, inserted into the wiki, or [spoken](#speaking-replies-kokoro).
+Each message can be copied, inserted into the wiki, or [spoken](#speaking-replies).
 
 ## Private chats
 
@@ -274,45 +274,13 @@ pictures in its folder as any chat's are, and an agent that is told to may still
 | Ctrl+N | New chat |
 | Ctrl+Enter / Esc | While editing a message or reply: send or save it / cancel |
 
-## Speaking replies (Kokoro)
+## Speaking replies
 
-The speaker button on a reply reads it aloud with [Kokoro](https://github.com/thewh1teagle/kokoro-onnx), sentence by
-sentence. Code blocks are skipped, and so is anything after a line that is only `---`.
-
-It is **off by default**. The first time something is to be spoken, avamux asks whether to switch it on, or says what
-is missing if it is not set up. To set it up, point avamux at a Python with `kokoro_onnx` installed and at the model
-and voices files, for example in `~/avamux.local.json`:
-
-```json
-{ "ai": { "tts": {
-  "python": "/path/to/venv/bin/python",
-  "model": "/path/to/kokoro-v1.0.onnx",
-  "voices": "/path/to/voices-v1.0.bin"
-} } }
-```
-
-A small helper keeps the model loaded and unloads it after `ai.tts.idleMinutes` without speaking. Switching
-`ai.tts.enabled` off, or quitting, ends it and anything playing.
-
-| Setting | Default | What it does |
-|---|---|---|
-| `ai.tts.enabled` | false | Speech at all. Nothing starts until it is on. |
-| `ai.tts.python` | empty | The Python that has `kokoro_onnx` (and onnxruntime). |
-| `ai.tts.model` | empty | `kokoro-v1.0.int8.onnx` or `kokoro-v1.0.onnx`. |
-| `ai.tts.voices` | empty | `voices-v1.0.bin`. |
-| `ai.tts.voice` | `af_nova` | The voice. |
-| `ai.tts.speed` | 1.05 | |
-| `ai.tts.volume` | 0.85 | 0 to 1. |
-| `ai.tts.autoSpeak` | false | Read every reply as it is written. |
-| `ai.tts.idleMinutes` | 10 | Unload the model after this long without speaking; 0 keeps it loaded. |
-
-```sh
-avamux ai tts status                   # on or off, set up or not, and the voices
-avamux ai tts on && avamux ai tts say "Build finished"
-avamux ai tts stop && avamux ai tts off
-```
-
-Speech is also open to plugins (`context.SpeakAsync`), and AI Actions' Summarize window has a Speak button.
+The speaker button on a reply reads it aloud, sentence by sentence, and `speech.autoSpeak` reads every reply as it is
+written. Which engine speaks (Kokoro, or one found on the computer: the Mac's `say` with its Premium voices, Windows'
+voices, speech-dispatcher, eSpeak NG, Piper …) and in which voice is set under **Settings → Speech**: see
+[Speech](speech.md). Speech is also open to plugins (`context.SpeakAsync`), and AI Actions' Summarize window has a
+Speak button.
 
 ## From the command line
 

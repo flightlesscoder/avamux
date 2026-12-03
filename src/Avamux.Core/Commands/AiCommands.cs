@@ -114,20 +114,7 @@ public sealed partial class CommandRegistry
             return r.Text;
         });
 
-        Add("ai tts status", "Whether Kokoro is on and set up, and its voices.", [], _ => new JsonObject
-        {
-            ["enabled"] = s.Speech.Enabled, ["state"] = s.Speech.State.ToString().ToLowerInvariant(), ["problems"] = new JsonArray(s.Speech.Problems().Select(p => (JsonNode)p).ToArray()),
-            ["voices"] = new JsonArray(s.Speech.Voices.Select(v => (JsonNode)v).ToArray()), ["lastError"] = s.Speech.LastError,
-        });
-        Add("ai tts on", "Switch Kokoro speech on (it starts when something is spoken).", [], _ => { s.Config.Set("ai.tts.enabled", JsonValue.Create(true)); return "on"; });
-        Add("ai tts off", "Switch Kokoro speech off, ending it and anything playing.", [], async _ => { s.Config.Set("ai.tts.enabled", JsonValue.Create(false)); await s.Speech.ShutdownAsync(); return "off"; });
-        Add("ai tts stop", "Stop speaking.", [], _ => { s.Speech.Stop(); return "stopped"; });
-        Add("ai tts say", "Speak text with Kokoro (it must be switched on).", [Rest("text", "What to say.", true)], async a =>
-        {
-            var error = await s.Speech.SpeakAsync(a.Require("text"));
-            if (error is not null) throw new InvalidOperationException(error);
-            return "speaking";
-        });
+        AddSpeechCommands(s);
         Add("ai chat list", "List AI Chat's conversations (private ones only with --private).", [F("private", "Private chats too.")], a =>
             new JsonArray(s.Ai.Chats.List().Where(c => !c.Private || a.Flag("private")).Select(c => (JsonNode)Chat(c, false)).ToArray()));
         Add("ai chat private", "Makes a chat private, or not (on or off): not titled from what is in it, left out of `ai chat` unless asked for, pictures hidden until shown.",
@@ -236,4 +223,63 @@ public sealed partial class CommandRegistry
         ["stateText"] = m.StateText, ["startProfile"] = m.StartProfile, ["stopWorkload"] = m.StopWorkload, ["description"] = m.Description, ["hints"] = m.Hints,
         ["facts"] = m.Facts.Count == 0 ? null : new JsonObject(m.Facts.GroupBy(f => f.Key).Select(g => KeyValuePair.Create(g.Key, (JsonNode?)string.Join("; ", g.Select(x => x.Value))))),
     };
+
+    /// <summary>`avamux speech …`: speaking text aloud, and the engine and voice that do it (and the old `ai tts …` names).</summary>
+    private void AddSpeechCommands(AppServices s)
+    {
+        JsonObject Status() => new()
+        {
+            ["enabled"] = s.Speech.Enabled, ["engine"] = s.Speech.Engine.Id, ["engineName"] = s.Speech.Engine.Name, ["voice"] = s.Config.Settings.Speech.Voice,
+            ["state"] = s.Speech.State.ToString().ToLowerInvariant(), ["problems"] = new JsonArray(s.Speech.Problems().Select(p => (JsonNode)p).ToArray()),
+            ["voices"] = new JsonArray(s.Speech.Voices.Select(v => (JsonNode)v).ToArray()), ["lastError"] = s.Speech.LastError,
+        };
+        JsonNode On() { s.Config.Set("speech.enabled", JsonValue.Create(true)); return "on"; }
+        async Task<JsonNode?> Off() { s.Config.Set("speech.enabled", JsonValue.Create(false)); await s.Speech.ShutdownAsync(); return "off"; }
+        JsonNode Stop() { s.Speech.Stop(); return "stopped"; }
+        async Task<JsonNode?> Say(Args a)
+        {
+            var error = await s.Speech.SpeakAsync(a.Require("text"));
+            if (error is not null) throw new InvalidOperationException(error);
+            return "speaking";
+        }
+        var text = Rest("text", "What to say.", true);
+
+        Add("speech status", "Whether speech is on, the engine and voice, what is missing, and the voices.", [], _ => Status());
+        Add("speech on", "Switch speech on (the engine starts when something is spoken).", [], _ => On());
+        Add("speech off", "Switch speech off, ending the engine and anything playing.", [], _ => Off());
+        Add("speech stop", "Stop speaking.", [], _ => Stop());
+        Add("speech say", "Speak text with the engine set (speech must be switched on).", [text], Say);
+        Add("speech engines", "The speech engines: Kokoro, those found on this computer (say, SAPI, speech-dispatcher, eSpeak NG, Piper, Flite, Pico, Festival), and the speech servers under AI Workloads.", [], _ =>
+            new JsonArray(s.Speech.Engines(s.Config.Settings.Speech.Engine, again: true).Select(e => (JsonNode)new JsonObject
+            {
+                ["id"] = e.Id, ["name"] = e.Name, ["chosen"] = e.Id == s.Speech.Engine.Id, ["program"] = e.IsKokoro ? s.Config.Settings.Speech.Kokoro.Python : e.Where ?? "",
+                ["server"] = e.Server,
+                ["problems"] = string.Join(" ", s.Speech.ProblemsOf(e.Id)), ["about"] = e.About,
+            }).ToArray()));
+        Add("speech engine", "The engine that speaks; giving one switches to it (and back to its own voice, when the voice set is not one of its).",
+            [P("engine", "kokoro, or an id from speech engines (a speech server's is workload:<profile id>; leave out to see).")], async a =>
+            {
+                if (a.Str("engine") is { } id)
+                {
+                    var engine = s.Speech.EngineOf(id) is { Missing: false } e ? e : throw new ArgumentException($"There is no speech engine '{id}'. See `avamux speech engines`.");
+                    s.Config.Set("speech.engine", JsonValue.Create(engine.Id));
+                    var voice = s.Config.Settings.Speech.Voice;
+                    if (voice.Length > 0 && !(await s.Speech.VoicesAsync(engine.Id)).Any(v => string.Equals(v.Id, voice, StringComparison.OrdinalIgnoreCase) || string.Equals(v.Name, voice, StringComparison.OrdinalIgnoreCase)))
+                        s.Config.Set("speech.voice", JsonValue.Create(""));
+                }
+                return Status();
+            });
+        Add("speech voices", "The voices of an engine (the one set unless named).", [P("engine", "An engine id (default: the one set)."), F("again", "List them anew (after installing voices).")], async a =>
+            new JsonArray((await s.Speech.VoicesAsync(a.Str("engine"), a.Flag("again"))).Select(v => (JsonNode)new JsonObject
+            {
+                ["id"] = v.Id, ["name"] = v.Name, ["language"] = v.Language, ["note"] = v.Note,
+            }).ToArray()));
+
+        // The old names, from when speech was Kokoro's alone under AI Chat.
+        Add("ai tts status", "Old name of `speech status`.", [], _ => Status());
+        Add("ai tts on", "Old name of `speech on`.", [], _ => On());
+        Add("ai tts off", "Old name of `speech off`.", [], _ => Off());
+        Add("ai tts stop", "Old name of `speech stop`.", [], _ => Stop());
+        Add("ai tts say", "Old name of `speech say`.", [text], Say);
+    }
 }

@@ -238,7 +238,7 @@ pictures). `generate_video` takes `seconds` (its length) and the media tools tak
 | whisper-server | `/inference` (or the path it was given), after ffmpeg makes the recording 16 kHz mono WAV. |
 | Audio chat models | The recording as an `input_audio` part before the words, which are not "Transcribe this audio" (models trained on that refuse it). |
 | Speech servers | `/v1/audio/speech` (OpenAI style), with a voice name or a reference clip. |
-| Kokoro | avamux's own voice ([AI Chat](ai-chat.md#speaking-replies-kokoro)), into a file. |
+| Kokoro | avamux's own voice ([Speech](speech.md#kokoro)), into a file. |
 | Vision models | `/v1/chat/completions` with the pictures, streamed. |
 
 Audio plays through `ffplay`; video in a window with a web player (webm, mp4), or ffplay's own for other formats.

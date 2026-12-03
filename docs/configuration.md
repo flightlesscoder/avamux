@@ -138,10 +138,12 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `ai.chatProvider`, `ai.chatFolder` | empty | |
 | `ai.expandThinking` | false | |
 | `ai.actionsProvider`, `ai.actionsModel`, `ai.actionsEffort` | `claude-code`, `haiku`, `low` | |
-| `ai.tts.enabled` | false | [Speaking replies](ai-chat.md#speaking-replies-kokoro) |
-| `ai.tts.python`, `ai.tts.model`, `ai.tts.voices` | empty | |
-| `ai.tts.voice`, `ai.tts.speed`, `ai.tts.volume` | `af_nova`, 1.05, 0.85 | |
-| `ai.tts.autoSpeak`, `ai.tts.idleMinutes` | false, 10 | |
+| **speech** | | [Speech](speech.md) |
+| `speech.enabled`, `speech.engine` | false, `kokoro` | |
+| `speech.voice`, `speech.speed`, `speech.volume` | empty (the engine's own), 1.05, 0.85 | |
+| `speech.autoSpeak` | false | |
+| `speech.kokoro.python`, `speech.kokoro.model`, `speech.kokoro.voices` | empty | |
+| `speech.kokoro.idleMinutes` | 10 | |
 
 Git Activity keeps its own settings in `git-activity.json`: see [Git Activity](git-activity.md#the-settings-file).
 

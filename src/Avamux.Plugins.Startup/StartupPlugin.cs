@@ -32,6 +32,7 @@ public sealed class StartupPlugin : IAvamuxPlugin
             Id = "startup", Name = "Startup", Icon = PathIcons.Rocket, Tip = "What runs when you log in",
             CreateView = () => new StartupPage(look, Catalog, snapshots, daily),
         });
+        context.AddSettingsView(() => new DailyCheckSettings(look, daily));
         foreach (var c in Commands()) context.AddCommand(c);
     }
 

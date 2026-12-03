@@ -214,7 +214,7 @@ public sealed partial class ChatMessageView : UserControl
                 ActionButton(Icons.ContentCopy, "Copy (markdown)", () => Copy(m.Text)),
                 ActionButton(Icons.TextBoxOutline, "Copy as plain text", () => Copy(SpeechService.Speakable(m.Text).Trim())),
                 edit,
-                ActionButton(speaking ? Icons.Stop : Icons.VolumeHigh, speaking ? "Stop speaking" : "Speak (Kokoro)", () => _ = SpeechUi.ToggleAsync(this, m.Text, m.Id)),
+                ActionButton(speaking ? Icons.Stop : Icons.VolumeHigh, speaking ? "Stop speaking" : $"Speak ({App.Services.Speech.Engine.Name})", () => _ = SpeechUi.ToggleAsync(this, m.Text, m.Id)),
                 retry,
                 ActionButton(Icons.BookOpenVariant, "Insert into a wiki page…", () => _ = InsertIntoWikiAsync(m.Text)));
             // A reply that is only files (a picture, a recording) has no text to copy, edit, speak or put in the wiki.

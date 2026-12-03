@@ -125,7 +125,7 @@ Use **Media → Speech**. Write what to say; punctuation sets the pauses.
 - **Kokoro** voices are named by language and voice: `af_heart`, `af_nova`, `am_adam`, `bf_emma`, `bm_george` ….
 - **Chatterbox and XTTS** copy a voice from a clip you attach: 5–15 seconds of one person speaking clearly.
 
-AI Chat can also read replies aloud with Kokoro: see [AI Chat](ai-chat.md#speaking-replies-kokoro).
+AI Chat can also read replies aloud, with Kokoro or another engine: see [Speech](speech.md).
 
 ### Make music
 

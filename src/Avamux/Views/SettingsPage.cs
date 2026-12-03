@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Avamux.Core;
+using Avamux.Core.Ai;
 using Avamux.Core.Commands;
 using Avamux.Core.Config;
 using Avamux.Core.Theming;
@@ -90,15 +91,16 @@ public sealed class SettingsPage : UserControl, IPage
         ["ai.actionsProvider"] = ("AI Actions provider", "Which of the providers above AI Actions use, unless an action names another. Picking another one sets the model and effort below back to its own when it does not offer them."),
         ["ai.actionsModel"] = ("AI Actions model", "The model AI Actions use with that provider: pick one, or type its name."),
         ["ai.actionsEffort"] = ("AI Actions effort", "How hard the model thinks for AI Actions (the levels that provider offers)."),
-        ["ai.tts.enabled"] = ("Speak with Kokoro", "Off by default. When something is to be spoken avamux asks to switch it on. Switching it off ends Kokoro and anything it is playing."),
-        ["ai.tts.python"] = ("Kokoro: Python", "A Python with kokoro_onnx installed, e.g. ~/.venvs/kokoro/bin/python."),
-        ["ai.tts.model"] = ("Kokoro: model file", "kokoro-v1.0.int8.onnx (or kokoro-v1.0.onnx)."),
-        ["ai.tts.voices"] = ("Kokoro: voices file", "voices-v1.0.bin."),
-        ["ai.tts.voice"] = ("Kokoro: voice", "af_nova, af_heart, af_bella, bm_george … (English voices; the Test Voice button lists them once Kokoro is on)."),
-        ["ai.tts.speed"] = ("Kokoro: speed", "1 is normal."),
-        ["ai.tts.volume"] = ("Kokoro: volume", "0 to 1."),
-        ["ai.tts.autoSpeak"] = ("Speak replies as they are written", "Every reply in the chat open is spoken as it comes (Kokoro must be on)."),
-        ["ai.tts.idleMinutes"] = ("Kokoro: unload after", "Minutes without speaking before the model is unloaded. 0 keeps it loaded until switched off."),
+        ["speech.enabled"] = ("Speak", "Off by default. When something is to be spoken avamux asks to switch it on. Switching it off ends the engine and anything it is playing."),
+        ["speech.engine"] = ("Engine", "What speaks: Kokoro (avamux's own, set up below), one found on this computer (the Mac's say, Windows' voices, speech-dispatcher, eSpeak NG, Piper, Flite, Pico or Festival), or a speech server under AI Workloads (started when something is to be spoken, unless that would stop another workload)."),
+        ["speech.voice"] = ("Voice", "One of the engine's voices (the list follows the engine). Empty, or one it does not have, is the engine's own. A speech server's voices are clips of the voice to copy: audio files in avamux's voices folder, or a voices folder beside its model; or type a clip's path."),
+        ["speech.speed"] = ("Speed", "1 is normal."),
+        ["speech.volume"] = ("Volume", "0 to 1. speech-dispatcher sets its own."),
+        ["speech.autoSpeak"] = ("Speak replies as they are written", "Every reply in the chat open is spoken as it comes (speech must be on)."),
+        ["speech.kokoro.python"] = ("Kokoro: Python", "A Python with kokoro_onnx installed, e.g. ~/.venvs/kokoro/bin/python."),
+        ["speech.kokoro.model"] = ("Kokoro: model file", "kokoro-v1.0.int8.onnx (or kokoro-v1.0.onnx)."),
+        ["speech.kokoro.voices"] = ("Kokoro: voices file", "voices-v1.0.bin."),
+        ["speech.kokoro.idleMinutes"] = ("Kokoro: unload after", "Minutes without speaking before the model is unloaded. 0 keeps it loaded until switched off."),
         ["watching.enabled"] = ("Watching enabled", "Turn all periodic checks on or off."),
         ["watching.defaultIntervalMinutes"] = ("Minutes between checks", "Used by watches that do not set their own interval."),
         ["watching.timeoutSeconds"] = ("Check timeout (seconds)", "A check that runs longer is stopped and reported as an error."),
@@ -157,7 +159,7 @@ public sealed class SettingsPage : UserControl, IPage
     private static readonly (string Key, string Title)[] Sections =
     [
         ("ui", "Window"), ("theme", "Themes"), ("caffeine", "Caffeine"), ("terminal", "Terminals"), ("browser", "Browser panes"), ("watching", "Watching"), ("events", "Events"), ("wiki", "Wiki"),
-        ("logs", "Logs"), ("dashboard", "Dashboard"), ("repositories", "Repositories"), ("ai", "AI Chat"),
+        ("logs", "Logs"), ("dashboard", "Dashboard"), ("repositories", "Repositories"), ("ai", "AI Chat"), ("speech", "Speech"),
     ];
 
     private readonly ComboBox _scope = new() { MinWidth = 250 };
@@ -230,12 +232,16 @@ public sealed class SettingsPage : UserControl, IPage
                 _filterHidden.Add(_themeProblems);
                 rows.Children.Add(_themeTiles);
             }
-            if (prefix == "ai")
+            if (prefix == "ai") rows.Children.Add(_aiProviders);
+            if (prefix == "speech")
             {
-                rows.Children.Add(_aiProviders);
-                rows.Children.Add(Ui.Apply(Ui.Row(8,
-                    Ui.IconButton(Icons.VolumeHigh, "Speak a sentence with the voice set below (asks to switch Kokoro on if it is off)", () => _ = SpeechUi.ToggleAsync(this, "Hello! This is how replies will sound.", "settings-test"), "Test Voice"),
-                    Ui.IconButton(Icons.Stop, "Stop speaking", () => App.Services.Speech.Stop(), "Stop")), c => _filterHidden.Add(c)));
+                // Shown while the search finds Speech settings: "Settings → Speech" from the not-set-up question lands here.
+                _speechTools.Children.Add(Ui.Row(8,
+                    Ui.IconButton(Icons.VolumeHigh, "Speak a sentence with the engine and voice set below (asks to switch speech on if it is off)", () => _ = SpeechUi.ToggleAsync(this, "Hello! This is how replies will sound.", "settings-test"), "Test Voice"),
+                    Ui.IconButton(Icons.Stop, "Stop speaking", () => App.Services.Speech.Stop(), "Stop"),
+                    Ui.IconButton(Icons.Refresh, "Look again for speech engines and their voices (after installing one)", () => _ = DetectSpeechAsync(), "Detect Again")));
+                _speechTools.Children.Add(_speechStatus);
+                rows.Children.Add(_speechTools);
             }
             if (prefix == "terminal") rows.Children.Add(_terminalProfiles);
             // The profiles are a list of their own, edited by the card above.
@@ -327,6 +333,7 @@ public sealed class SettingsPage : UserControl, IPage
             card.IsVisible = any || providersMatch && _aiProviders.GetVisualAncestors().Contains(card) || profilesMatch && _terminalProfiles.GetVisualAncestors().Contains(card);
         }
         foreach (var c in _filterHidden) c.IsVisible = hits is null;
+        _speechTools.IsVisible = hits is null || hits.Any(k => k.StartsWith("speech.", StringComparison.Ordinal));
         _customPages.IsVisible = hits is null || _customPages.Matches(query);
         _plugins.IsVisible = hits is null || _plugins.Matches(query);
         _aiProviders.IsVisible = providersMatch;
@@ -495,6 +502,8 @@ public sealed class SettingsPage : UserControl, IPage
         }
         else if (key is "ai.chatProvider" or "ai.actionsProvider" or "ai.actionsModel" or "ai.actionsEffort")
             editor = AiChoice(key, out show);
+        else if (key is "speech.engine" or "speech.voice")
+            editor = SpeechChoice(key, out show);
         else if (Choices.TryGetValue(key, out var options))
         {
             var combo = new ComboBox { MinWidth = 180 };
@@ -715,6 +724,133 @@ public sealed class SettingsPage : UserControl, IPage
         return combo;
     }
 
+    private readonly TextBlock _speechStatus = new() { Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel _speechTools = new() { Spacing = 8 };
+
+    /// <summary>
+    /// The speech engine (Kokoro, and those found on this computer) and the voice (that engine's voices, listed when
+    /// shown). Choosing another engine sets the voice back to its own when the voice set is not one of its. A typed
+    /// voice is kept as it is (a Piper .onnx file, say).
+    /// </summary>
+    private Control SpeechChoice(string key, out Action<JsonNode?> show)
+    {
+        var speech = App.Services.Speech;
+        var isVoice = key == "speech.voice";
+        var combo = new ComboBox { MinWidth = 280, MaxDropDownHeight = 420, IsEditable = isVoice };
+        var shown = "";
+        var filling = false;
+        var generation = 0;
+
+        void Fill(IEnumerable<(string Label, string Value, string? Tip)> items, string current, string missing)
+        {
+            filling = true;
+            try
+            {
+                combo.Items.Clear();
+                foreach (var (label, value, tip) in items)
+                    combo.Items.Add(Ui.Apply(new ComboBoxItem { Content = label, Tag = value }, i => { if (tip is not null) ToolTip.SetTip(i, tip); }));
+                if (combo.Items.OfType<ComboBoxItem>().All(i => !string.Equals((string)i.Tag!, current, StringComparison.OrdinalIgnoreCase)))
+                    combo.Items.Add(new ComboBoxItem { Content = current + missing, Tag = current });
+                combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().First(i => string.Equals((string)i.Tag!, current, StringComparison.OrdinalIgnoreCase));
+            }
+            finally { filling = false; }
+        }
+
+        void Choose(string value)
+        {
+            if (value == shown) return;
+            if (!Commit(key, value)) return;
+            shown = value;
+            if (!isVoice) _ = FitVoiceAsync(value);
+        }
+
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (_loading || filling || combo.SelectedItem is not ComboBoxItem { Tag: string v }) return;
+            Choose(v);
+        };
+        if (isVoice)
+        {
+            void Typed()
+            {
+                var text = (combo.Text ?? "").Trim();
+                var item = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => string.Equals(i.Content as string, text, StringComparison.OrdinalIgnoreCase));
+                Choose(item is { Tag: string v } ? v : text);
+            }
+            combo.LostFocus += (_, _) => Typed();
+            combo.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Typed(); } };
+        }
+
+        show = v =>
+        {
+            var current = v is JsonValue jv && jv.TryGetValue<string>(out var str) ? str : "";
+            shown = current;
+            if (!isVoice)
+            {
+                Fill(speech.Engines(current).Select(e =>
+                {
+                    var problems = speech.ProblemsOf(e.Id);
+                    var note = problems.Count == 0 ? "" : e.IsKokoro ? "  (not set up)" : e.Missing ? "  (gone)" : e.Path is null && !e.IsServer ? "  (not found here)" : "  (no voices)";
+                    var label = e.IsServer && !e.Missing ? e.Name + "  ·  AI Workloads" : e.Name;
+                    return (label + note, e.Id, (string?)(e.About + (e.Where is { } where ? $"\n{where}" : "")));
+                }), current, "  (not known)");
+                return;
+            }
+            var engine = speech.Engine;
+            var own = engine.DefaultVoice.Length > 0 ? $"{engine.Name}'s own ({engine.DefaultVoice})" : $"{engine.Name}'s own";
+            Fill([(own, "", null)], current, "");
+            var run = ++generation;
+            _ = Load();
+            async Task Load()
+            {
+                var voices = await speech.VoicesAsync(engine.Id);
+                if (run != generation) return;
+                Fill([(own, "", null), .. voices.Select(x => (VoiceLabel(x), x.Id, (string?)(x.Id != x.Name ? x.Id : null)))], shown, voices.Count > 0 ? $"  (not one of {engine.Name}'s)" : "");
+            }
+        };
+        return combo;
+    }
+
+    private static string VoiceLabel(SpeechVoiceInfo v)
+    {
+        var extra = string.Join(", ", new[] { v.Language, v.Note }.Where(x => x.Length > 0 && !v.Name.Contains(x, StringComparison.OrdinalIgnoreCase)));
+        return extra.Length > 0 ? $"{v.Name}  ·  {extra}" : v.Name;
+    }
+
+    /// <summary>After the engine changes: a voice the new engine does not have would not be used, so it goes back to the engine's own.</summary>
+    private async Task FitVoiceAsync(string engineId)
+    {
+        var voice = Config.Settings.Speech.Voice;
+        if (voice.Length == 0 || App.Services.Speech.EngineOf(engineId) is not { Missing: false } engine) return;
+        var voices = await App.Services.Speech.VoicesAsync(engine.Id);
+        if (engine.IsServer && File.Exists(AiService.ExpandHome(voice))) return; // a clip of the voice to copy
+        if (voices.Any(v => string.Equals(v.Id, voice, StringComparison.OrdinalIgnoreCase) || string.Equals(v.Name, voice, StringComparison.OrdinalIgnoreCase))) return;
+        if (Commit("speech.voice", "")) Ui.Toast(this, "Speech", $"{engine.Name} has no voice {voice}, so it uses its own.");
+    }
+
+    /// <summary>The line under the Speech buttons: what was found, and what the engine set still needs.</summary>
+    private void ShowSpeechStatus()
+    {
+        var speech = App.Services.Speech;
+        var found = SpeechEngines.Found().Where(e => !e.IsKokoro).Select(e => e.Name).ToList();
+        var servers = speech.Servers().Select(e => e.Name).ToList();
+        var problems = speech.Problems();
+        _speechStatus.Text = (found.Count > 0 ? "Found on this computer: " + string.Join(", ", found) + ". " : "No other speech engines were found on this computer. ") +
+                             (servers.Count > 0 ? "Speech servers under AI Workloads: " + string.Join(", ", servers) + ". " : "") +
+                             (problems.Count > 0 ? $"{speech.Engine.Name} needs: " + string.Join(" ", problems) : $"{speech.Engine.Name}: " + speech.Engine.About);
+        _speechStatus.Foreground = problems.Count > 0 ? Ui.Tk("warn") : Ui.Dim;
+    }
+
+    /// <summary>Looks again for engines and the voices of the one set (after installing one).</summary>
+    private async Task DetectSpeechAsync()
+    {
+        var speech = App.Services.Speech;
+        var engines = speech.Engines(Config.Settings.Speech.Engine, again: true).Where(e => !e.Missing).ToList();
+        await Task.WhenAll(engines.Select(e => speech.VoicesAsync(e.Id, again: true)));
+        Refresh();
+        Ui.Toast(this, "Speech", "Found: " + string.Join(", ", engines.Select(e => e.Name)) + ".");
+    }
+
     /// <summary>A provider's name in a list, with its kind when another provider has the same name, and whether it is off.</summary>
     private static string ProviderLabel(AiProviderConfig c, IReadOnlyList<AiProviderConfig> all)
     {
@@ -768,6 +904,7 @@ public sealed class SettingsPage : UserControl, IPage
             foreach (var v in Config.Describe())
                 if (_updaters.TryGetValue(v.Path, out var update)) update(v);
             BuildThemeTiles();
+            ShowSpeechStatus();
             BuildHotkeys(); // the boss key and the terminal link click come from settings
             _themeProblems.Children.Clear();
             foreach (var (file, problems) in App.Services.ThemeFiles.Problems)

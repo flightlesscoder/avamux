@@ -288,7 +288,9 @@ public sealed class StartupPluginTests : IDisposable
         var told = new List<(string Title, string Message)>();
         var stateFile = Path.Combine(_box.Root, "startup-state.json");
         using var check = new DailyCheck(stateFile, () => catalog, store, (t, m) => told.Add((t, m)));
-        Assert.True(check.State.Daily);                                        // on unless switched off
+        Assert.False(check.State.Daily);                                       // off until switched on
+        Assert.False(check.Due(DateTime.Now));
+        check.SetDaily(true);
         Assert.True(check.Due(DateTime.Now));
 
         var r = await check.CheckAsync();                                      // the first: a baseline, quietly

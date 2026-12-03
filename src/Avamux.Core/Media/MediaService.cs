@@ -792,7 +792,7 @@ public sealed partial class MediaService
         if (r.Prompt.Trim().Length == 0) throw new ArgumentException("Write what to say.");
         progress(new MediaProgress("Speaking with Kokoro…"));
         var file = NewFile(r.OutDir, "speech", "wav");
-        await _app.Speech.SynthesizeAsync(r.Prompt, file, new Ai.SpeechVoice(S(r.Settings, "voice"), D(r.Settings, "speed")), ct);
+        await _app.Speech.SynthesizeAsync(r.Prompt, file, new Ai.SpeechVoice(S(r.Settings, "voice"), D(r.Settings, "speed")) { Engine = Ai.SpeechEngine.KokoroId }, ct);
         var result = new MediaResult { RanOn = "Kokoro", Text = $"{Wav.Seconds(file):0.0} s." };
         result.Files.Add(Saved(file));
         return result;
