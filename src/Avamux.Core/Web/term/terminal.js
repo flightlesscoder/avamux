@@ -276,6 +276,8 @@
     if (ev.ctrlKey && ev.shiftKey && !ev.altKey && /^Digit[1-9]$/.test(ev.code || '')) { post({ t: 'new', profile: ev.code.slice(5) }); ev.preventDefault(); return false; }
     if (ev.ctrlKey && ev.shiftKey && (k === 't' || k === 'w')) { post({ t: k === 't' ? 'new' : 'close' }); ev.preventDefault(); return false; }
     if (isBossKey(ev)) { post({ t: 'boss' }); ev.preventDefault(); return false; }
+    // F6 and Shift+F6 move between the window's regions (avamux sees them); the program doesn't get them.
+    if (ev.key === 'F6' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) { post({ t: 'region', back: ev.shiftKey }); ev.preventDefault(); return false; }
     // Ctrl+Shift+L: the browser beside this tab (open one, or show / hide it).
     if (ev.ctrlKey && ev.shiftKey && k === 'l') { post({ t: 'browser' }); ev.preventDefault(); return false; }
     if (ev.ctrlKey && (ev.key === 'PageUp' || ev.key === 'PageDown')) { post({ t: ev.key === 'PageUp' ? 'prev' : 'next' }); ev.preventDefault(); return false; }

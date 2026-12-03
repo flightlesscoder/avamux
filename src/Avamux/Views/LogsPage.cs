@@ -118,7 +118,26 @@ public sealed class LogsPage : UserControl, IPage
         LoadSelected();
     }
 
-    public void OnShown() { RebuildFiles(); LoadSelected(); }
+    public void OnShown()
+    {
+        RebuildFiles();
+        LoadSelected();
+        if (ListKeys.Get(_files) is null)
+        {
+            ListKeys.Attach(_files, new ListActions
+            {
+                Selected = () => (_files.SelectedItem as Control)?.Tag,
+                Open = o => { if (o is string path && path != Live) Shell.Open(path); }, OpenLabel = "Open with the default app",
+                Delete = _ => _ = DeleteSelectedAsync(),
+                Applies = (o, key) => o is string path && path != Live,
+                Name = o => o is string path && path != Live ? Path.GetFileName(path) : "Live app log",
+            });
+            Regions.Mark(_files, "Files");
+            Regions.Mark(_viewer, "Log");
+        }
+    }
+    /// <summary>Reads the file shown again.</summary>
+    public void ReloadShown() => LoadSelected();
 
     /// <summary>Shows a log file, optionally filtered to the lines containing some text (used by Search).</summary>
     public void OpenFile(string path, string? filter = null)

@@ -45,8 +45,18 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
 
     private ConnectionStore Store => _plugin.Store;
 
+    /// <summary>The page last made (there is one at a time), for the palette's and which-key's actions.</summary>
+    internal static DataPage? Last { get; private set; }
+
+    internal Task AddConnection() => EditAsync(null);
+    internal Task RunQuery() => RunAsync();
+    internal void StopQuery() => Stop();
+    internal Task SaveToWiki() => SaveAsync();
+    internal Task ReloadSchema() => LoadSchemaAsync();
+
     public DataPage(Look look, DataPlugin plugin)
     {
+        Last = this;
         _look = look;
         _plugin = plugin;
         _title = look.Text("No connection", 15, bold: true, wrap: false);

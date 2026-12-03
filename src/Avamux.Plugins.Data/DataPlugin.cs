@@ -52,8 +52,20 @@ public sealed class DataPlugin : IAvamuxPlugin
         });
         context.AddSettingsView(() => SettingsView(look));
         foreach (var c in Commands()) context.AddCommand(c);
+        context.AddAction(new PluginAction { Id = "new-connection", Title = "Add a Connection…", Keys = "d n", Icon = "plus", Page = "data", Run = () => On(context, p => p.AddConnection()) });
+        context.AddAction(new PluginAction { Id = "run", Title = "Run the Query", Keys = "d r", Icon = "play", Page = "data", Run = () => On(context, p => p.RunQuery()) });
+        context.AddAction(new PluginAction { Id = "stop", Title = "Stop the Query", Keys = "d x", Icon = "stop", Page = "data", Run = () => On(context, p => { p.StopQuery(); return Task.CompletedTask; }) });
+        context.AddAction(new PluginAction { Id = "save", Title = "Save the Query to the Wiki", Keys = "d s", Icon = "content-save", Page = "data", Run = () => On(context, p => p.SaveToWiki()) });
+        context.AddAction(new PluginAction { Id = "schema", Title = "Read the Schema Again", Keys = "d R", Icon = "refresh", Page = "data", Run = () => On(context, p => p.ReloadSchema()) });
         // The first time: ask whether commands may use the databases (soon, once the window is there).
         if (State.CommandsAllowed is null) _ = Task.Delay(1500).ContinueWith(_ => context.Post(() => _ = AskAboutCommandsAsync()));
+    }
+
+    /// <summary>Shows the page, then does something on it (an action of the palette or which-key).</summary>
+    private static Task On(IPluginContext context, Func<DataPage, Task> act)
+    {
+        context.Navigate("data");
+        return DataPage.Last is { } page ? act(page) : Task.CompletedTask;
     }
 
     public void Deactivate() => _context = null;

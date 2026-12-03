@@ -125,6 +125,10 @@ public sealed class SettingsPage : UserControl, IPage
         ["ui.taskbarAlert"] = ("Taskbar alerts", "Flash or badge the taskbar icon when something needs attention while avamux is in the background."),
         ["ui.bossKey"] = ("Boss key", "Swaps the window for the boss screen and back (Esc also brings avamux back). Written like Ctrl+Shift+B or F12; empty turns it off."),
         ["ui.commandPaletteKey"] = ("Command palette key", "Opens the command palette from anywhere, terminals included: Shift Shift (press Shift twice quickly), Ctrl Ctrl, Alt Alt, Cmd Cmd, or a shortcut such as Ctrl+Shift+P (Cmd+Shift+P on a Mac). Empty turns it off."),
+        ["ui.commandPaletteMode"] = ("Command palette key opens", "palette: type to find a page or an action. whichKey: a menu of keys at the bottom of the window, one level at a time (w, then v, splits the wiki right); Space in it searches instead."),
+        ["ui.commandPaletteOtherKey"] = ("Second palette key", "Opens the other one: the palette when the key above opens which-key, and the other way round. Written the same way (Ctrl+Shift+P, Alt Alt); empty for none."),
+        ["ui.whichKeyDelayMs"] = ("Which-key delay (ms)", "How long the which-key panel waits before showing itself. Keys typed before then work all the same, so a quick w v never flickers. 0 shows it at once."),
+        ["ui.whichKeyShake"] = ("Which-key shake", "The which-key panel gives a little shake when a key does nothing."),
         ["ui.bossScreen"] = ("Boss screen", "What it pretends to be: a budget spreadsheet, or a build that never quite finishes."),
         ["ui.bossHidesWindows"] = ("Boss screen minimizes other windows", "Also minimize avamux's other windows (detached terminals, the theme editor, …) while it is up."),
         ["browser.agentControl"] = ("Let agents drive the browser", "`avamux browser` commands (and the AI agents in terminal tabs that run them) can open panes, read pages, click and type. Off, only listing works."),
@@ -144,6 +148,7 @@ public sealed class SettingsPage : UserControl, IPage
         ["logs.level"] = ["debug", "info", "warn", "error"],
         ["ui.startPage"] = CommandRegistry.Pages,
         ["ui.navStyle"] = ["standard", "mini"],
+        ["ui.commandPaletteMode"] = ["palette", "whichKey"],
         ["ui.bossScreen"] = BossScreen.Kinds,
         ["theme.name"] = Themes.All.Select(t => t.Id).ToArray(),
         ["theme.windowChrome"] = ["auto", "system", "custom"],
@@ -291,7 +296,14 @@ public sealed class SettingsPage : UserControl, IPage
         Refresh();
     }
 
-    public void OnShown() => Refresh();
+    public bool FocusDefault() => _find.Focus();
+
+    public void OnShown()
+    {
+        Regions.Mark(_find, "Search box");
+        Regions.Mark(_scroll, "Settings");
+        Refresh();
+    }
 
     /// <summary>Narrows the page to what matches <paramref name="query"/>, as typing it in the search box does.</summary>
     public void Find(string query) => _find.Text = query;
@@ -455,6 +467,7 @@ public sealed class SettingsPage : UserControl, IPage
             };
             if (selected) tile.Classes.Add("glow");
             tile.PointerPressed += (_, _) => Commit("theme.name", t.Id);
+            Clickable.Make(tile, () => Commit("theme.name", t.Id), "Use the theme " + t.Name);
             _themeTiles.Children.Add(tile);
         }
     }
@@ -582,6 +595,7 @@ public sealed class SettingsPage : UserControl, IPage
                         var dot = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 6, 4), Background = Ui.Raw(hex), Cursor = new Cursor(StandardCursorType.Hand), BorderBrush = Ui.Tk("lineStrong"), BorderThickness = new Thickness(1) };
                         ToolTip.SetTip(dot, hex);
                         dot.PointerPressed += (_, _) => Commit(key, hex);
+                        Clickable.Make(dot, () => Commit(key, hex), "Accent colour " + hex);
                         presets.Children.Add(dot);
                     }
                     editor = Ui.Column(0, line, presets);

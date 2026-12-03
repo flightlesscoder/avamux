@@ -171,6 +171,14 @@ public sealed class UiSettings
     public string BossKey { get; set; } = "Ctrl+Shift+B";
     /// <summary>Opens the command palette from anywhere: a modifier pressed twice ("Shift Shift", "Ctrl Ctrl", "Alt Alt", "Cmd Cmd") or a shortcut such as Ctrl+Shift+P. Empty turns it off.</summary>
     public string CommandPaletteKey { get; set; } = "Shift Shift";
+    /// <summary>What the palette key opens: palette (type to search) or whichKey (a menu of keys, one level at a time).</summary>
+    public string CommandPaletteMode { get; set; } = "palette";
+    /// <summary>A second key that opens the other one of the two (written like the palette key). Empty: none.</summary>
+    public string CommandPaletteOtherKey { get; set; } = "";
+    /// <summary>How long the which-key panel waits before it shows itself, in milliseconds. Keys typed before then work all the same.</summary>
+    public int WhichKeyDelayMs { get; set; } = 250;
+    /// <summary>The which-key panel gives a little shake when a key does nothing.</summary>
+    public bool WhichKeyShake { get; set; } = true;
     /// <summary>What the boss screen pretends to be: spreadsheet or build.</summary>
     public string BossScreen { get; set; } = "spreadsheet";
     /// <summary>Minimize avamux's other windows while the boss screen is up.</summary>

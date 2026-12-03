@@ -53,7 +53,9 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 
 | Group | What it covers | More |
 |---|---|---|
-| `app` | The window: activate, nav, notify, status, paths, screenshot, timeline, boss, quit. | [The window](window.md) |
+| `app` | The window: activate, nav, notify, status, paths, screenshot, timeline, palette, boss, quit. | [The window](window.md) |
+| `action` | What the command palette and which-key run: list, run. | [Which-key](command-palette.md#your-own-keys) |
+| `key` | Which-key's keys: list, set, disable, unset, reset, conflicts, files. | [Which-key](command-palette.md#your-own-keys) |
 | `terminal` | Tabs and panes: new (from a profile, too), profiles, split, send, read, list, select, rename, move, resize, stats, close. | [Terminals](terminals.md#from-the-command-line) |
 | `browser` | Browser panes, for you and for agents. | [Browser panes](browser-panes.md#for-agents) |
 | `wiki` | Pages: list, read, write, render, search, open, import, mkdir, move, delete, tags, today. | [Wiki](wiki.md#from-the-command-line) |

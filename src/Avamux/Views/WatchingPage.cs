@@ -54,7 +54,28 @@ public sealed class WatchingPage : UserControl, IPage
         Rebuild();
     }
 
-    public void OnShown() => Rebuild();
+    public void OnShown()
+    {
+        if (ListKeys.Get(_list) is null)
+        {
+            ListKeys.Attach(_list, new ListActions
+            {
+                Selected = () => (_list.SelectedItem as ListBoxItem)?.Tag is string id ? Watches.Items.FirstOrDefault(w => w.Id == id) : null,
+                Open = o => { if (o is WatchItem w) _ = Ui.TryAsync(this, () => Watches.CheckAsync(w)); }, OpenLabel = "Check it now",
+                Rename = o => { if (o is WatchItem w) _ = EditAsync(w); }, RenameLabel = "Edit",
+                Toggle = o => { if (o is WatchItem w) { w.Enabled = !w.Enabled; Watches.Save(); } },
+                Label = (o, key) => o is not WatchItem w ? null : key switch
+                {
+                    "Enter" => "Check it now", "F2" => "Edit", "Space" => w.Enabled ? "Switch it off" : "Switch it on", "Delete" => "Delete", _ => null,
+                },
+                Delete = o => { if (o is WatchItem w) _ = DeleteAsync(w); },
+                Name = o => (o as WatchItem)?.Name,
+            });
+            Regions.Mark(_list, "Watches");
+            Regions.Mark(_detail, "Watch");
+        }
+        Rebuild();
+    }
 
     /// <summary>Shows one watch (used by Search and by the Repositories page).</summary>
     public void Select(string id)
@@ -221,6 +242,12 @@ public sealed class WatchingPage : UserControl, IPage
         "draft" => "unknown",
         _ => "info",
     };
+
+    /// <summary>The "Add watch" dialog.</summary>
+    public Task AddWatch() => EditAsync(null);
+
+    /// <summary>The edit dialog of the watch shown.</summary>
+    public Task EditSelected() => _selectedId is { } id && Watches.Items.FirstOrDefault(w => w.Id == id) is { } w ? EditAsync(w) : Task.CompletedTask;
 
     private async Task DeleteAsync(WatchItem w)
     {

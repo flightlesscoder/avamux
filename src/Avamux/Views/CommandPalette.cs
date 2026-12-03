@@ -103,7 +103,18 @@ public sealed class PaletteKey
 }
 
 /// <summary>One thing the palette can do.</summary>
-public sealed record PaletteCommand(string Title, string Group, Geometry? Icon, Action Run, string? Detail = null);
+public sealed record PaletteCommand(string Title, string Group, Geometry? Icon, Action Run, string? Detail = null)
+{
+    /// <summary>Its which-key path, shown beside it.</summary>
+    public string? Keys { get; init; }
+    /// <summary>More words it is found by.</summary>
+    public string[] Words { get; init; } = [];
+    /// <summary>Why it can't run now; null when it can.</summary>
+    public string? Disabled { get; init; }
+    /// <summary>The choices it needs (shown in the palette's list in its place), or null when it runs straight away.</summary>
+    public Func<IReadOnlyList<PaletteCommand>?>? Pick { get; init; }
+    public string? PickTitle { get; init; }
+}
 
 /// <summary>Typing narrows the list: every word typed has to be found in the title, in order, as one piece or letter by letter.</summary>
 public static class PaletteMatch
@@ -155,16 +166,17 @@ public static class PaletteMatch
 }
 
 /// <summary>
-/// The command palette (a preview of what is to come): pressed from anywhere, the terminals and the wiki's preview
-/// included, it lists pages to go to, a few actions and the wiki's pages, narrows them as you type, and runs the one
-/// picked. Keys typed into a web view never reach the window, so they are watched where they can be seen: on macOS
-/// an AppKit monitor sees every key of the app (<see cref="MacKeyMonitor"/>); elsewhere a class handler sees every
+/// The command palette and the which-key panel, opened with the palette key from anywhere, the terminals and the wiki's
+/// preview included. Keys typed into a web view never reach the window, so they are watched where they can be seen: on
+/// macOS an AppKit monitor sees every key of the app (<see cref="MacKeyMonitor"/>); elsewhere a class handler sees every
 /// window's keys and, on Linux, each web view's GTK key events are watched too (<see cref="FromWebView"/>).
+/// <c>ui.commandPaletteMode</c> says which of the two the key opens; <c>ui.commandPaletteOtherKey</c> opens the other.
 /// </summary>
 public static class CommandPalette
 {
     private static readonly PaletteKey Key = new();
-    private static CommandPaletteWindow? _open;
+    private static readonly PaletteKey OtherKey = new();
+    private static Window? _open;
     private static bool _installed;
 
     /// <summary>Starts listening to every window's keys. Call once.</summary>
@@ -178,50 +190,63 @@ public static class CommandPalette
         InputElement.KeyUpEvent.AddClassHandler<Window>((w, e) => OnKey(w, e, down: false), RoutingStrategies.Tunnel, handledEventsToo: true);
     }
 
-    private static PaletteKey Current
+    /// <summary>The two keys, set up from the settings.</summary>
+    private static (PaletteKey Main, PaletteKey Other) Keys
     {
         get
         {
-            Key.Configure(App.Services.Config.Settings.Ui.CommandPaletteKey);
-            return Key;
+            var ui = App.Services.Config.Settings.Ui;
+            Key.Configure(ui.CommandPaletteKey);
+            OtherKey.Configure(ui.CommandPaletteOtherKey);
+            return (Key, OtherKey);
         }
     }
 
+    /// <summary>Whether the palette key opens the which-key panel (otherwise the palette).</summary>
+    public static bool WhichKeyMode => string.Equals(App.Services.Config.Settings.Ui.CommandPaletteMode?.Trim(), "whichKey", StringComparison.OrdinalIgnoreCase)
+                                       || string.Equals(App.Services.Config.Settings.Ui.CommandPaletteMode?.Trim(), "which-key", StringComparison.OrdinalIgnoreCase);
+
     private static void OnKey(Window window, KeyEventArgs e, bool down)
     {
-        var key = Current;
+        var (main, other) = Keys;
         var now = Environment.TickCount64;
-        if (down && key.Matches(e.Key, e.KeyModifiers)) { e.Handled = true; Toggle(window, null); return; }
         var mod = PaletteKey.ModOf(e.Key);
-        if (down ? key.Down(mod, now) : key.Up(mod, now)) Toggle(window, null);
+        foreach (var (key, whichKey) in new[] { (main, WhichKeyMode), (other, !WhichKeyMode) })
+        {
+            if (down && key.Matches(e.Key, e.KeyModifiers)) { e.Handled = true; Toggle(window, null, whichKey); return; }
+            if (down ? key.Down(mod, now) : key.Up(mod, now)) { Toggle(window, null, whichKey); return; }
+        }
     }
 
     /// <summary>A key anywhere in the app on macOS (on the main thread). True swallows it: the shortcut that opens the palette.</summary>
     private static bool OnMacKey(MacKeyMonitor.KeyEvent e)
     {
-        var key = Current;
+        var (main, other) = Keys;
         var now = Environment.TickCount64;
-        if (e.IsKey)
+        foreach (var (key, whichKey) in new[] { (main, WhichKeyMode), (other, !WhichKeyMode) })
         {
-            if (!e.Down) return false;
-            if (key.Gesture is not null && key.Matches(e.Name, e.Ctrl, e.Shift, e.Alt, e.Meta))
+            if (e.IsKey)
             {
-                Dispatcher.UIThread.Post(() => ToggleOverActive());
-                return true;
+                if (!e.Down) continue;
+                if (key.Gesture is not null && key.Matches(e.Name, e.Ctrl, e.Shift, e.Alt, e.Meta))
+                {
+                    Dispatcher.UIThread.Post(() => ToggleOverActive(whichKey));
+                    return true;
+                }
+                key.Down(PaletteKey.Mod.None, now);
+                continue;
             }
-            key.Down(PaletteKey.Mod.None, now);
-            return false;
+            if (e.Down ? key.Down(e.Mod, now) : key.Up(e.Mod, now)) { Dispatcher.UIThread.Post(() => ToggleOverActive(whichKey)); return false; }
         }
-        if (e.Down ? key.Down(e.Mod, now) : key.Up(e.Mod, now)) Dispatcher.UIThread.Post(() => ToggleOverActive());
         return false;
     }
 
     /// <summary>Opens the palette over the window in front (the main one when none of ours is).</summary>
-    private static void ToggleOverActive()
+    private static void ToggleOverActive(bool whichKey)
     {
         var windows = (Avalonia.Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Windows ?? [];
-        var owner = windows.FirstOrDefault(w => w.IsActive && w is not CommandPaletteWindow) ?? Ui.Main;
-        if (owner is not null) Toggle(owner, null); else _open?.Close();
+        var owner = windows.FirstOrDefault(w => w.IsActive && w is not CommandPaletteWindow && w is not WhichKeyWindow) ?? Ui.Main;
+        if (owner is not null) Toggle(owner, null, whichKey); else _open?.Close();
     }
 
     /// <summary>
@@ -233,13 +258,14 @@ public static class CommandPalette
         var now = Environment.TickCount64;
         Dispatcher.UIThread.Post(() =>
         {
-            var key = Current;
+            var (main, other) = Keys;
             var window = TopLevel.GetTopLevel(web) as Window;
             if (window is null) return;
             const uint shiftMask = 1, ctrlMask = 4, altMask = 8, superMask = 1 << 26;
-            if (down && key.Gesture is not null && key.Matches(keyName, (state & ctrlMask) != 0, (state & shiftMask) != 0, (state & altMask) != 0, (state & superMask) != 0))
+            // F6 and Shift+F6 move between the window's regions from inside a web view too (a terminal, the preview).
+            if (down && keyName == "F6" && (state & (ctrlMask | altMask | superMask)) == 0)
             {
-                Toggle(window, web);
+                Regions.Step(window, (state & shiftMask) != 0 ? -1 : 1, web);
                 return;
             }
             var mod = keyval switch
@@ -247,62 +273,93 @@ public static class CommandPalette
                 0xffe1 or 0xffe2 => PaletteKey.Mod.Shift, 0xffe3 or 0xffe4 => PaletteKey.Mod.Ctrl, 0xffe9 or 0xffea => PaletteKey.Mod.Alt,
                 0xffeb or 0xffec => PaletteKey.Mod.Meta, _ => PaletteKey.Mod.None,
             };
-            if (down ? key.Down(mod, now) : key.Up(mod, now)) Toggle(window, web);
+            foreach (var (key, whichKey) in new[] { (main, WhichKeyMode), (other, !WhichKeyMode) })
+            {
+                if (down && key.Gesture is not null && key.Matches(keyName, (state & ctrlMask) != 0, (state & shiftMask) != 0, (state & altMask) != 0, (state & superMask) != 0))
+                {
+                    Toggle(window, web, whichKey);
+                    return;
+                }
+                if (down ? key.Down(mod, now) : key.Up(mod, now)) { Toggle(window, web, whichKey); return; }
+            }
         });
     }
 
-    /// <summary>Opens the palette over <paramref name="owner"/>, or closes it when it is open.</summary>
-    public static void Toggle(Window owner, Avalonia.Controls.NativeWebView? from)
+    /// <summary>Opens the palette (or which-key panel) over <paramref name="owner"/>, or closes the one that is open.</summary>
+    public static void Toggle(Window owner, Avalonia.Controls.NativeWebView? from) => Toggle(owner, from, WhichKeyMode);
+
+    public static void Toggle(Window owner, Avalonia.Controls.NativeWebView? from, bool whichKey)
     {
         if (_open is { } open) { open.Close(); return; }
-        if (owner is CommandPaletteWindow) return;
-        var palette = new CommandPaletteWindow(Commands(), owner, from);
-        _open = palette;
-        palette.Closed += (_, _) => { if (ReferenceEquals(_open, palette)) _open = null; };
-        palette.ShowOver(owner);
+        if (owner is CommandPaletteWindow or WhichKeyWindow) return;
+        var ctx = new CommandContext(owner, TopLevel.GetTopLevel(owner)?.FocusManager?.GetFocusedElement(), from);
+        if (whichKey) Show(new WhichKeyWindow(ctx), w => w.ShowOver(owner));
+        else Show(new CommandPaletteWindow(Commands(ctx), owner, from), w => w.ShowOver(owner));
+    }
+
+    private static void Show<T>(T window, Action<T> show) where T : Window
+    {
+        _open = window;
+        window.Closed += (_, _) => { if (ReferenceEquals(_open, window)) _open = null; };
+        show(window);
     }
 
     public static bool IsOpen => _open is not null;
+    /// <summary>The palette or panel that is open, if any.</summary>
+    public static Window? Current => _open;
 
-    /// <summary>What the palette offers (for now a sample: pages, a few actions, the wiki's pages).</summary>
-    public static List<PaletteCommand> Commands()
+    /// <summary>Opens the palette over the window a command came from (Space in the which-key panel).</summary>
+    public static void OpenPalette(CommandContext ctx, string text = "")
+    {
+        // The new window first, then the old one goes: closed first, the keyboard would not follow to the new one.
+        var before = _open;
+        var palette = new CommandPaletteWindow(Commands(ctx), ctx.Window, ctx.WebView);
+        Show(palette, w => w.ShowOver(ctx.Window));
+        if (text.Length > 0) palette.Filter.Text = text;
+        before?.Close();
+    }
+
+    /// <summary>Opens the list of every key path, searchable by keys or name.</summary>
+    public static void OpenKeys(CommandContext ctx)
+    {
+        var before = _open;
+        var all = CommandCatalog.All();
+        var map = CommandCatalog.Map(all);
+        var byId = all.ToDictionary(c => c.Id);
+        var rows = map.Root.Leaves()
+            .Where(n => byId.ContainsKey(n.CommandId!))
+            .Select(n => Row(byId[n.CommandId!], ctx, n.Path))
+            .ToList();
+        var palette = new CommandPaletteWindow(rows, ctx.Window, ctx.WebView, keysMode: true);
+        Show(palette, w => w.ShowOver(ctx.Window));
+        before?.Close();
+    }
+
+    /// <summary>A command as a row of the palette: running it asks for its choice first, when it needs one.</summary>
+    private static PaletteCommand Row(AppCommand c, CommandContext ctx, string? keys) =>
+        new(c.Title, c.Topic, c.Icon, () => _ = CommandCatalog.RunAsync(c, ctx))
+        {
+            Keys = keys, Words = c.Words, Disabled = c.Disabled?.Invoke(ctx), PickTitle = c.PickTitle,
+            Pick = c.Pick is null ? null : () => c.Pick(ctx)?.Select(item => new PaletteCommand(item.Title, item.Detail ?? "", item.Icon ?? c.Icon, () =>
+            {
+                ctx.Picked = item;
+                _ = CommandCatalog.RunAsync(c, ctx);
+            })).ToList(),
+        };
+
+    /// <summary>What the palette offers: every command, then terminal profiles and the wiki's pages (as soon as you type).</summary>
+    public static List<PaletteCommand> Commands(CommandContext? ctx = null)
     {
         var list = new List<PaletteCommand>();
         if (Ui.Main is not { } main) return list;
-        foreach (var (key, label, icon) in main.Destinations())
-            list.Add(new PaletteCommand(label, "Go to", icon, () => { main.Activate(); main.Navigate(key); }));
-        list.Add(new PaletteCommand("New Terminal", "Terminal", Icons.Console, () => { main.Activate(); main.Navigate("terminals"); main.Terminals.NewTerminal(); }));
+        ctx ??= new CommandContext(main);
+        var all = CommandCatalog.All();
+        var map = CommandCatalog.Map(all);
+        foreach (var c in all.Where(c => !c.HiddenInPalette)) list.Add(Row(c, ctx, map.PathOf(c.Id)));
         foreach (var profile in App.Services.Terminals.Profiles().Where(p => p != Core.Terminal.TerminalProfiles.Fallback))
-            list.Add(new PaletteCommand("New Terminal: " + profile.Name, "Terminal", Icons.Console, () => { main.Activate(); main.Navigate("terminals"); main.Terminals.NewTerminal(profile); }));
-        if (App.Services.Config.Settings.Ai.Chat)
-            list.Add(new PaletteCommand("New AI Chat", "AI Chat", Icons.Forum, () => { main.Activate(); main.Navigate("chat"); main.Page<ChatPage>("chat")?.NewChat(); }));
-        if (App.Services.Config.Settings.Ai.Chat)
-            list.Add(new PaletteCommand("Ask about avamux…", "Help", Icons.HelpCircle, async () =>
-            {
-                main.Activate();
-                main.Navigate("chat");
-                if (main.Page<ChatPage>("chat") is { } page) await page.NewHelpChatAsync();
-            }));
-        list.Add(new PaletteCommand("Edit a Picture…", "Media", Icons.Pencil, async () =>
-        {
-            var files = await main.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions { Title = "Edit a picture", FileTypeFilter = [Avalonia.Platform.Storage.FilePickerFileTypes.ImageAll] });
-            if (files.Count > 0 && Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(files[0]) is { } p) ImageEditor.Open(p, owner: main);
-        }));
-        list.Add(new PaletteCommand("Open Today's Note", "Wiki", Icons.CalendarToday, () => { main.Activate(); main.OpenToday(); }));
-        list.Add(new PaletteCommand("Boss Screen", "Window", Icons.Monitor, () => main.ToggleBoss(null)));
-        list.Add(new PaletteCommand("Change the Command Palette Key", "Settings", Icons.Cog, () =>
-        {
-            main.Activate();
-            main.Navigate("settings");
-            main.Page<SettingsPage>("settings")?.Find("command palette");
-        }));
+            list.Add(new PaletteCommand("New Terminal: " + profile.Name, "Terminal", Icons.Console, () => (ctx.Terminals() ?? main.Terminals).NewTerminal(profile)));
         foreach (var page in App.Services.Wiki.Pages())
-            list.Add(new PaletteCommand(page, "Wiki page", Icons.File, () =>
-            {
-                main.Activate();
-                main.Navigate("wiki");
-                main.Page<WikiPage>("wiki")?.Open(page);
-            }));
+            list.Add(new PaletteCommand(page, "Wiki page", Icons.File, () => ctx.Wiki()?.Open(page)));
         return list;
     }
 }
@@ -313,7 +370,9 @@ public sealed class CommandPaletteWindow : Window
     /// <summary>The most rows shown; typing narrows the rest down.</summary>
     public const int MaxRows = 200;
 
-    private readonly List<PaletteCommand> _commands;
+    private List<PaletteCommand> _commands;
+    private readonly List<PaletteCommand> _all;
+    private readonly bool _keysMode;
     private readonly Window _owner;
     private readonly Avalonia.Controls.NativeWebView? _from;
     private readonly IInputElement? _focusBefore;
@@ -324,15 +383,18 @@ public sealed class CommandPaletteWindow : Window
     };
     private readonly ListBox _list = new() { Classes = { "plain" }, MaxHeight = 380, Background = Brushes.Transparent };
     private readonly TextBlock _count = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+    private string? _picking;
     private bool _ran;
 
-    public CommandPaletteWindow(List<PaletteCommand> commands, Window owner, Avalonia.Controls.NativeWebView? from)
+    public CommandPaletteWindow(List<PaletteCommand> commands, Window owner, Avalonia.Controls.NativeWebView? from, bool keysMode = false)
     {
-        _commands = commands;
+        _commands = _all = commands;
+        _keysMode = keysMode;
         _owner = owner;
         _from = from;
         _focusBefore = TopLevel.GetTopLevel(owner)?.FocusManager?.GetFocusedElement();
-        Title = PageTitle.Compose(null, "Command palette");
+        if (keysMode) _filter.PlaceholderText = "Type keys (w v) or a name…";
+        Title = PageTitle.Compose(null, keysMode ? "Keys" : "Command palette");
         Icon = AppIcon.Window;
         Width = 640;
         SizeToContent = SizeToContent.Height;
@@ -342,12 +404,6 @@ public sealed class CommandPaletteWindow : Window
         Background = Brushes.Transparent;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
         _count.Foreground = Ui.Dim;
-        var preview = new Border
-        {
-            Background = Ui.Tk("bgDeep"), CornerRadius = Ui.R(4), Padding = new Thickness(6, 2), VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "preview", FontSize = 10.5, Foreground = Ui.Dim },
-        };
-        ToolTip.SetTip(preview, "The command palette is a first look: more commands are coming.");
         Content = new Border
         {
             Background = Ui.Tk("panel"), BorderBrush = Ui.Tk("lineStrong"), BorderThickness = new Thickness(1), CornerRadius = Ui.R(10),
@@ -361,8 +417,7 @@ public sealed class CommandPaletteWindow : Window
                     {
                         Children =
                         {
-                            new PathIcon { Data = Icons.Magnify, Width = 16, Height = 16, Foreground = Ui.Dim, Margin = new Thickness(4, 0, 6, 0) }.Dock(Dock.Left),
-                            preview.Dock(Dock.Right),
+                            new PathIcon { Data = keysMode ? Icons.Key : Icons.Magnify, Width = 16, Height = 16, Foreground = Ui.Dim, Margin = new Thickness(4, 0, 6, 0) }.Dock(Dock.Left),
                             _filter,
                         },
                     },
@@ -382,6 +437,10 @@ public sealed class CommandPaletteWindow : Window
         };
         _filter.TextChanged += (_, _) => Fill();
         _filter.AddHandler(KeyDownEvent, OnFilterKey, RoutingStrategies.Tunnel);
+        // Esc closes it wherever the keyboard is in it.
+        AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Avalonia.Input.Key.Escape && !e.Handled) { e.Handled = true; Close(); } }, RoutingStrategies.Bubble);
+        // Typing goes to the filter even when the window itself has the keyboard.
+        Activated += (_, _) => { if (!_filter.IsFocused) _filter.Focus(); };
         _list.AddHandler(PointerReleasedEvent, (_, e) =>
         {
             if (e.InitialPressMouseButton == MouseButton.Left && (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(true) is { Tag: PaletteCommand c }) Run(c);
@@ -397,6 +456,8 @@ public sealed class CommandPaletteWindow : Window
     public IReadOnlyList<PaletteCommand> Shown => _list.Items.OfType<ListBoxItem>().Select(i => (PaletteCommand)i.Tag!).ToList();
     public PaletteCommand? Selected => (_list.SelectedItem as ListBoxItem)?.Tag as PaletteCommand;
     public TextBox Filter => _filter;
+    /// <summary>What the list of choices asks, while it shows a command's choices.</summary>
+    public string? Picking => _picking;
 
     /// <summary>Shows the palette near the top of <paramref name="owner"/>, in the middle.</summary>
     public void ShowOver(Window owner)
@@ -412,6 +473,17 @@ public sealed class CommandPaletteWindow : Window
         _filter.Focus();
     }
 
+    /// <summary>How well a command matches what is typed: its title first, then its topic and other words, or its keys.</summary>
+    private static (int Score, List<int> Hits)? Score(string query, PaletteCommand c)
+    {
+        var keys = c.Keys?.Replace(" ", "");
+        if (keys is { Length: > 0 } && string.Equals(query.Replace(" ", ""), keys, StringComparison.Ordinal)) return (5000, []);
+        if (PaletteMatch.Match(query, c.Title) is { } m) return m;
+        var more = c.Title + " · " + c.Group + (c.Words.Length > 0 ? " " + string.Join(' ', c.Words) : "");
+        if (PaletteMatch.Match(query, more) is { } w) return (w.Score - 400, w.Hits.Where(h => h < c.Title.Length).ToList());
+        return null;
+    }
+
     private void Fill()
     {
         var query = (_filter.Text ?? "").Trim();
@@ -424,11 +496,11 @@ public sealed class CommandPaletteWindow : Window
             total = top.Count;
             matches = top.Select(c => (c, new List<int>()));
             var pages = _commands.Count - top.Count;
-            _count.Text = pages > 0 ? $"type to search {pages:N0} wiki pages too" : "";
+            _count.Text = _picking is not null ? $"{_commands.Count:N0} to choose from" : pages > 0 ? $"type to search {pages:N0} wiki pages too" : "";
         }
         else
         {
-            var scored = _commands.Select(c => (Command: c, M: PaletteMatch.Match(query, c.Title)))
+            var scored = _commands.Select(c => (Command: c, M: Score(query, c)))
                 .Where(x => x.M is not null)
                 .OrderByDescending(x => x.M!.Value.Score).ThenBy(x => x.Command.Group == "Wiki page").ThenBy(x => x.Command.Title, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -437,14 +509,28 @@ public sealed class CommandPaletteWindow : Window
             _count.Text = total == 0 ? "nothing matches" : total > MaxRows ? $"{MaxRows} of {total:N0}" : $"{total:N0} of {_commands.Count:N0}";
         }
         _list.Items.Clear();
-        foreach (var (command, hits) in matches.Take(MaxRows)) _list.Items.Add(Row(command, hits));
+        foreach (var (command, hits) in matches.Take(MaxRows)) _list.Items.Add(Row(command, hits, _keysMode));
         _list.SelectedIndex = _list.Items.Count > 0 ? 0 : -1;
         _list.IsVisible = _list.Items.Count > 0;
     }
 
-    private static ListBoxItem Row(PaletteCommand c, List<int> hits)
+    /// <summary>Keys drawn as key caps: "w v" as two small boxes.</summary>
+    internal static Control KeyCaps(string path, double size = 11)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var k in path.Split(' '))
+            row.Children.Add(new Border
+            {
+                Background = Ui.Tk("bgDeep"), BorderBrush = Ui.Tk("lineSoft"), BorderThickness = new Thickness(1), CornerRadius = Ui.R(4), Padding = new Thickness(5, 0), MinWidth = 18,
+                Child = new TextBlock { Text = Core.Keys.KeyPath.Show(k), FontFamily = Ui.Mono, FontSize = size, Foreground = Ui.Tk("textMute"), HorizontalAlignment = HorizontalAlignment.Center },
+            });
+        return row;
+    }
+
+    private static ListBoxItem Row(PaletteCommand c, List<int> hits, bool keysFirst)
     {
         var title = new TextBlock { FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        if (c.Disabled is not null) title.Opacity = 0.5;
         // The letters that matched stand out.
         var hit = new HashSet<int>(hits);
         var i = 0;
@@ -458,19 +544,15 @@ public sealed class CommandPaletteWindow : Window
             title.Inlines!.Add(run);
             i = j;
         }
-        return new ListBoxItem
-        {
-            Tag = c, Padding = new Thickness(8, 5),
-            Content = new DockPanel
-            {
-                Children =
-                {
-                    new PathIcon { Data = c.Icon ?? Icons.ChevronRight, Width = 14, Height = 14, Foreground = Ui.Dim, Margin = new Thickness(0, 0, 10, 0) }.Dock(Dock.Left),
-                    new TextBlock { Text = c.Group, FontSize = 11.5, Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) }.Dock(Dock.Right),
-                    title,
-                },
-            },
-        };
+        var row = new DockPanel();
+        row.Children.Add(new PathIcon { Data = c.Icon ?? Icons.ChevronRight, Width = 14, Height = 14, Foreground = Ui.Dim, Margin = new Thickness(0, 0, 10, 0) }.Dock(Dock.Left));
+        if (keysFirst && c.Keys is { } first) row.Children.Add(Ui.Apply(new Border { Width = 92, Child = KeyCaps(first) }, b => b.Margin = new Thickness(0, 0, 8, 0)).Dock(Dock.Left));
+        row.Children.Add(new TextBlock { Text = c.Group, FontSize = 11.5, Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) }.Dock(Dock.Right));
+        if (!keysFirst && c.Keys is { } keys) row.Children.Add(Ui.Apply(KeyCaps(keys), k => k.Margin = new Thickness(10, 0, 0, 0)).Dock(Dock.Right));
+        row.Children.Add(title);
+        var item = new ListBoxItem { Tag = c, Padding = new Thickness(8, 5), Content = row };
+        if (c.Disabled is { } why) ToolTip.SetTip(item, why);
+        return item;
     }
 
     private void OnFilterKey(object? sender, KeyEventArgs e)
@@ -484,6 +566,14 @@ public sealed class CommandPaletteWindow : Window
             case Avalonia.Input.Key.Up when count > 0: e.Handled = true; Move(-1); break;
             case Avalonia.Input.Key.PageDown when count > 0: e.Handled = true; Move(8); break;
             case Avalonia.Input.Key.PageUp when count > 0: e.Handled = true; Move(-8); break;
+            // Backspace with nothing typed, while choosing: back to every command.
+            case Avalonia.Input.Key.Back when _picking is not null && string.IsNullOrEmpty(_filter.Text):
+                e.Handled = true;
+                _picking = null;
+                _commands = _all;
+                _filter.PlaceholderText = "Type a page, an action or a wiki page…";
+                Fill();
+                break;
         }
     }
 
@@ -497,9 +587,21 @@ public sealed class CommandPaletteWindow : Window
 
     public void Run(PaletteCommand command)
     {
+        if (command.Disabled is { } why) { _count.Text = why; return; }
+        // A command that needs a choice shows its choices in the same list.
+        if (command.Pick?.Invoke() is { } choices)
+        {
+            if (choices.Count == 0) { _count.Text = "nothing to choose from"; return; }
+            _picking = command.PickTitle ?? command.Title;
+            _commands = [.. choices];
+            _filter.PlaceholderText = _picking + "  (Backspace: back)";
+            _filter.Text = "";
+            Fill();
+            _filter.Focus();
+            return;
+        }
         _ran = true;
-        Close();
-        Dispatcher.UIThread.Post(() =>
+        CommandCatalog.WhenActive(_owner, Close, () =>
         {
             try { command.Run(); }
             catch (Exception ex) { Ui.Toast(_owner, "Command palette", ex.Message); }

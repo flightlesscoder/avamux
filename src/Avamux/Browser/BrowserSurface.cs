@@ -608,6 +608,20 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
         }
     }
 
+    /// <summary>
+    /// Does what a key of the page would (for commands: which-key, the palette): devtools, address, reload, hardreload,
+    /// back, forward, zoomin, zoomout, zoomreset, pick, copyaddress, external.
+    /// </summary>
+    public void Act(string action)
+    {
+        switch (action)
+        {
+            case "copyaddress": _ = App.Services.Host.SetClipboardAsync(Url); Ui.Toast(this, "Copied", Url); break;
+            case "external": if (Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) Avamux.Core.Shell.Open(Url); break;
+            default: OnPageKey(action); break;
+        }
+    }
+
     private void OnPageKey(string action)
     {
         switch (action)

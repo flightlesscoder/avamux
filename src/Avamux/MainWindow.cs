@@ -81,6 +81,31 @@ public sealed class MainWindow : AppWindow
             if (BossKey() is { } key && key.Matches(e) || _boss.IsVisible && e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; ToggleBoss(null); }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         App.Services.Caffeine.Changed += () => Dispatcher.UIThread.Post(BuildNav);
+        // The keyboard in the navigation bar: ↑ ↓ Home End move through the pages without opening each one on the
+        // way; Enter or Space opens the one with the keyboard and gives the keyboard to it.
+        _nav.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            var entries = _nav.Items.OfType<ListBoxItem>().Where(i => i.IsVisible).ToList();
+            if (entries.Count == 0 || e.KeyModifiers != Avalonia.Input.KeyModifiers.None) return;
+            var at = entries.FindIndex(i => i.IsFocused);
+            if (at < 0) at = Math.Max(0, entries.FindIndex(i => i.IsSelected));
+            var to = e.Key switch
+            {
+                Avalonia.Input.Key.Down => (at + 1) % entries.Count, Avalonia.Input.Key.Up => (at - 1 + entries.Count) % entries.Count,
+                Avalonia.Input.Key.Home => 0, Avalonia.Input.Key.End => entries.Count - 1, _ => -1,
+            };
+            if (to >= 0) { e.Handled = true; entries[to].Focus(Avalonia.Input.NavigationMethod.Directional); return; }
+            if (e.Key is Avalonia.Input.Key.Enter or Avalonia.Input.Key.Space)
+            {
+                e.Handled = true;
+                var chosen = entries[at];
+                if (ReferenceEquals(_nav.SelectedItem, chosen)) { if (chosen.Tag is string k) Show(k); }
+                else _nav.SelectedItem = chosen;
+                FocusPage();
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Regions.Mark(_nav, "Navigation", FocusNav);
+        Regions.Mark(_pageHost, "Page", () => _pages.GetValueOrDefault(CurrentPage) is { } p && Regions.FocusFirst(p));
         _nav.SelectionChanged += (_, _) =>
         {
             if (_buildingNav || _nav.SelectedItem is not ListBoxItem { Tag: string key }) return;
@@ -157,6 +182,8 @@ public sealed class MainWindow : AppWindow
         }
     }
     public string CurrentPage { get; private set; } = "terminals";
+    /// <summary>The page shown before the current one (for "go back to the last page").</summary>
+    public string? PreviousPage { get; private set; }
 
     public T? Page<T>(string key) where T : Control => GetOrCreate(key) as T;
 
@@ -229,6 +256,7 @@ public sealed class MainWindow : AppWindow
                 content.Children.Add(icon);
                 if (!mini) content.Children.Add(new TextBlock { Text = item.Label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 76, TextTrimming = TextTrimming.CharacterEllipsis });
                 var entry = new ListBoxItem { Tag = item.Key, Content = content, HorizontalContentAlignment = HorizontalAlignment.Center };
+                Avalonia.Automation.AutomationProperties.SetName(entry, item.Label);
                 ToolTip.SetTip(entry, tip);
                 ToolTip.SetPlacement(entry, PlacementMode.Right);
                 if (mini) ToolTip.SetShowDelay(entry, 200);
@@ -383,6 +411,38 @@ public sealed class MainWindow : AppWindow
         Destinations().FirstOrDefault(d => d.Key == key).Label
         ?? NavItems.FirstOrDefault(i => i.Key == key)?.Tip.Split(':')[0];
 
+    /// <summary>Moves the keyboard to the navigation bar, as F6 does (and shows where it went).</summary>
+    public void EnterNav() => Regions.Enter(_nav);
+
+    /// <summary>Gives the keyboard to the navigation bar's entry for the page shown.</summary>
+    public bool FocusNav()
+    {
+        var entry = _nav.SelectedItem as ListBoxItem ?? _nav.Items.OfType<ListBoxItem>().FirstOrDefault();
+        return entry?.Focus(Avalonia.Input.NavigationMethod.Directional) ?? false;
+    }
+
+    /// <summary>
+    /// Gives the keyboard to the page shown: what it is for (<see cref="IPage.FocusDefault"/>), else its first region,
+    /// else the first thing in it. Done once the window is really the active one: going to a page from the which-key
+    /// panel or the palette brings the window back first, and focus given before that never reaches a web view.
+    /// </summary>
+    public void FocusPage()
+    {
+        void Give()
+        {
+            if (_pages.GetValueOrDefault(CurrentPage) is not { IsVisible: true } page) return;
+            if (page is IPage p && p.FocusDefault()) return;
+            var inner = Regions.In(this).Where(r => Avalonia.VisualTree.VisualExtensions.GetVisualAncestors(r).Contains(page) || ReferenceEquals(r, page)).ToList();
+            if (inner.Count > 0) Regions.Enter(inner[0]); else Regions.FocusFirst(page);
+        }
+        Dispatcher.UIThread.Post(Give, DispatcherPriority.Background);
+        if (IsActive) return;
+        // Again when the window comes back to the front, as the desktop then hands the keyboard to the window itself.
+        void OnActivated(object? s, EventArgs e) { Activated -= OnActivated; Dispatcher.UIThread.Post(Give, DispatcherPriority.Background); }
+        Activated += OnActivated;
+        DispatcherTimer.RunOnce(() => Activated -= OnActivated, TimeSpan.FromSeconds(2));
+    }
+
     public void Navigate(string key)
     {
         // "page:part": the page, then the part of it (a tab, an item) for pages that have parts.
@@ -419,6 +479,7 @@ public sealed class MainWindow : AppWindow
         foreach (var p in _pages.Values) p.IsVisible = ReferenceEquals(p, page);
         // Before the hidden pages' web views are taken off screen: browser panes kept alive move to the parking layer.
         Avamux.Browser.BrowserHost.Instance.Sync();
+        if (CurrentPage != key) PreviousPage = CurrentPage;
         CurrentPage = key;
         UpdateTitle();
         leaving?.OnHidden();
@@ -429,6 +490,20 @@ public sealed class MainWindow : AppWindow
     }
 
     public void Toast(string title, string message) => Toast(title, message, null);
+
+    /// <summary>A notification shown recently: what it said, its button (if it had one), and a way to take it away.</summary>
+    public sealed record Notice(string Title, string Message, (string Label, Action Run)? Action, DateTime At, Action Remove)
+    {
+        public bool Done { get; set; }
+    }
+
+    private readonly List<Notice> _notices = [];
+
+    /// <summary>The notifications of this run, newest first (the last 30).</summary>
+    public IReadOnlyList<Notice> Notices => Enumerable.Reverse(_notices).ToList();
+
+    /// <summary>Takes every notification off the screen.</summary>
+    public void DismissNotices() { foreach (var n in _notices.ToList()) n.Remove(); }
 
     /// <summary>A toast with a button (Force the swap …): it stays until clicked or closed, rather than going by itself.</summary>
     public void Toast(string title, string message, (string Label, Action Run)? action)
@@ -452,11 +527,15 @@ public sealed class MainWindow : AppWindow
             _toasts.Children.Remove(toast);
             if (_toasts.Children.Count == 0) _toastPopup.IsOpen = false;
         }
+        Notice? notice = null;
+        notice = new Notice(title, message, action is { } act ? (act.Label, () => { Remove(); notice!.Done = true; act.Run(); }) : null, DateTime.Now, Remove);
+        _notices.Add(notice);
+        if (_notices.Count > 30) _notices.RemoveAt(0);
         if (action is { } a)
         {
             var button = new Button { Content = a.Label, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
             button.Classes.Add("accent");
-            button.Click += (_, e) => { e.Handled = true; Remove(); a.Run(); };
+            button.Click += (_, e) => { e.Handled = true; Remove(); notice.Done = true; a.Run(); };
             var close = new Button { Content = "Close", Margin = new Thickness(8, 8, 0, 0) };
             close.Click += (_, e) => { e.Handled = true; Remove(); };
             body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { button, close } });
@@ -514,6 +593,12 @@ public sealed class MainWindow : AppWindow
 public interface IPage
 {
     void OnShown();
+
+    /// <summary>
+    /// Gives the keyboard to what the page is for (the terminal, the open document, the prompt) when it is gone to
+    /// from the keyboard. False leaves it to the window: the page's first region, or the first thing that takes it.
+    /// </summary>
+    bool FocusDefault() => false;
 }
 
 /// <summary>A page with parts (tabs, items) that navigation can open: <c>avamux app nav page:part</c>.</summary>

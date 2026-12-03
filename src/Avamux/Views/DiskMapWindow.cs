@@ -77,6 +77,8 @@ public sealed class DiskMapWindow : AppWindow
 
     private DiskMapWindow(DiskScan scan)
     {
+
+        CloseOnEscape = true;
         _scan = scan;
         Title = "Disk map — " + scan.Title;
         Icon = AppIcon.Window;

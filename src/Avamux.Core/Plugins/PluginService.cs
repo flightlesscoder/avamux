@@ -590,6 +590,10 @@ public sealed class PluginService
     public List<IWorkloadLeaseProvider> LeaseProviders() => Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.LeaseProviders).ToList();
 
     /// <summary>The pages switched-on plugins add to the navigation, in the order the plugins were found.</summary>
+    /// <summary>The palette and which-key actions of the plugins that are on.</summary>
+    public List<(PluginEntry Plugin, PluginAction Action)> Actions() =>
+        Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Actions.Select(a => (e, a))).ToList();
+
     public List<(PluginEntry Plugin, PluginPage Page)> Pages() =>
         Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Pages.Select(p => (e, p))).ToList();
 
@@ -647,6 +651,7 @@ internal sealed class PluginContext : IPluginContext
     public List<Func<object>> SettingsViews { get; } = [];
     public List<PluginPage> Pages { get; } = [];
     public List<PluginCommand> Commands { get; } = [];
+    public List<PluginAction> Actions { get; } = [];
     public List<AiToolPack> Packs { get; } = [];
     public IAiToolHost? Host { get; private set; }
 
@@ -654,6 +659,7 @@ internal sealed class PluginContext : IPluginContext
     {
         if (Pages.Count > 0) yield return (Pages.Count == 1 ? "a page: " : "pages: ") + string.Join(", ", Pages.Select(p => p.Name));
         if (Commands.Count > 0) yield return "commands: " + string.Join(", ", Commands.Select(c => c.Name.Split(' ')[0]).Distinct().Select(g => "avamux " + g));
+        if (Actions.Count > 0) yield return "palette actions";
         if (MenuContributors.Count > 0) yield return "menu items";
         if (WatchProviders.Count > 0) yield return "watch kinds: " + string.Join(", ", WatchProviders.Select(w => w.Kind));
         if (AiProviders.Count > 0) yield return "AI providers: " + string.Join(", ", AiProviders.Select(p => p.DisplayName));
@@ -669,7 +675,7 @@ internal sealed class PluginContext : IPluginContext
     {
         foreach (var w in WatchProviders) _app.Watches.RemoveProvider(w);
         foreach (var c in Commands) _app.Commands.RemovePlugin(c.Name);
-        Commands.Clear(); Pages.Clear();
+        Commands.Clear(); Pages.Clear(); Actions.Clear();
         MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear();
         if (AiSetups.Count > 0) { _app.Ai.Unprovide("plugin:" + _entry.Id); AiSetups.Clear(); }
         var tools = Packs.Count > 0 || Host is not null;
@@ -735,6 +741,16 @@ internal sealed class PluginContext : IPluginContext
         if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))) throw new ArgumentException($"A page id is lower case letters, digits and dashes, not '{page.Id}'.");
         if (_owner.Pages().Any(p => p.Page.Id == id)) throw new InvalidOperationException($"Another plugin already has a page '{id}'.");
         Pages.Add(new PluginPage { Id = id, Name = page.Name, Icon = page.Icon, Tip = page.Tip, CreateView = page.CreateView });
+        _owner.ContributionsChanged();
+    }
+
+    public void AddAction(PluginAction action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var id = action.Id.Trim().ToLowerInvariant();
+        if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.'))) throw new ArgumentException($"An action id is lower case letters, digits, dashes and dots, not '{action.Id}'.");
+        if (Actions.Any(a => a.Id == id)) throw new InvalidOperationException($"The plugin already has an action '{id}'.");
+        Actions.Add(new PluginAction { Id = id, Title = action.Title, Topic = action.Topic, Icon = action.Icon, Keys = action.Keys, Page = action.Page, Words = action.Words, Run = action.Run });
         _owner.ContributionsChanged();
     }
 

@@ -146,6 +146,12 @@ public sealed partial class CommandRegistry
             return page;
         });
         Add("app commands", "Every command the running app has, its plugins' included, with their parameters (what the command line uses to know plugin commands).", [], _ => s.Commands.Describe());
+        Add("app palette", "Open the command palette over the window in front, as the palette key does (for a desktop-wide shortcut, say).",
+            [F("which-key", "The which-key panel instead."), F("palette", "The palette, whatever the palette key opens.")], a =>
+        {
+            s.Host.OpenPalette(a.Flag("which-key") ? true : a.Flag("palette") ? false : null);
+            return "ok";
+        });
         Add("app boss", "Show the boss screen (or hide it again).", [F("off", "Hide it."), F("on", "Show it.")], a =>
         {
             s.Host.BossScreen(a.Flag("off") ? false : a.Flag("on") ? true : null);

@@ -370,6 +370,7 @@ public sealed class MergeView : UserControl
             b.PointerEntered += (_, _) => b.Background = Ui.Tk("lineSoft");
             b.PointerExited += (_, _) => b.Background = Brushes.Transparent;
             b.PointerPressed += (_, e) => { if (e.GetCurrentPoint(b).Properties.IsLeftButtonPressed) { e.Handled = true; click(b); } };
+            Clickable.Make(b, () => click(b), tip);
         }
         return b;
     }
@@ -854,6 +855,35 @@ public sealed class MergeView : UserControl
                 && container.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(x => x.Tag as string == "number") is { } number)
                 number.Text = ResultNumber(row);
         UpdateStatus();
+    }
+
+    // ---- for commands (which-key, the palette) ----
+
+    /// <summary>Whether a file is being merged here now.</summary>
+    public bool Active => IsEffectivelyVisible && _doc is not null;
+    public void Next() => Jump(1);
+    public void Previous() => Jump(-1);
+
+    /// <summary>Takes a side for the change in front (the next conflict, when none is): yours, theirs, both-yours, both-theirs, neither, edit, reset, menu.</summary>
+    public void Take(string what)
+    {
+        if (_doc is not { } doc) return;
+        if (_current < 0 || _current >= doc.Chunks.Count) Jump(1);
+        if (_current < 0 || _current >= doc.Chunks.Count) return;
+        var index = _current;
+        var chunk = doc.Chunks[index];
+        switch (what)
+        {
+            case "yours" when chunk.Has(false): Act(index, d => { d.Reject(chunk, true); d.Apply(chunk, false); }); break;
+            case "theirs" when chunk.Has(true) && chunk.Kind != MergeChunkKind.Same: Act(index, d => { d.Reject(chunk, false); d.Apply(chunk, true); }); break;
+            case "both-yours" when chunk.IsConflict: Act(index, d => d.ApplyBoth(chunk, false)); break;
+            case "both-theirs" when chunk.IsConflict: Act(index, d => d.ApplyBoth(chunk, true)); break;
+            case "neither" when chunk.Kind != MergeChunkKind.Stable: Act(index, d => { d.Reject(chunk, false); d.Reject(chunk, true); }); break;
+            case "edit": _ = EditChunkAsync(chunk, index); break;
+            case "reset": Act(index, d => d.Reset(chunk)); break;
+            case "menu": OpenChunkMenu(chunk, index, this); break;
+            default: Ui.Toast(this, "That doesn't apply to this change"); break;
+        }
     }
 
     private void Act(int index, Action<MergeDoc> change)

@@ -34,6 +34,15 @@ public sealed class StartupPlugin : IAvamuxPlugin
         });
         context.AddSettingsView(() => new DailyCheckSettings(look, daily));
         foreach (var c in Commands()) context.AddCommand(c);
+        context.AddAction(new PluginAction { Id = "add", Title = "Run Something at Login…", Keys = "u n", Icon = "plus", Page = "startup", Run = () => On(context, p => p.Add()) });
+        context.AddAction(new PluginAction { Id = "reload", Title = "Read Them Again", Keys = "u r", Icon = "refresh", Page = "startup", Run = () => On(context, p => p.Reload()) });
+    }
+
+    /// <summary>Shows the page, then does something on it (an action of the palette or which-key).</summary>
+    private static Task On(IPluginContext context, Func<StartupPage, Task> act)
+    {
+        context.Navigate("startup");
+        return StartupPage.Last is { } page ? act(page) : Task.CompletedTask;
     }
 
     public void Deactivate()

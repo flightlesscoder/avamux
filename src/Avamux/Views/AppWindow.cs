@@ -26,9 +26,20 @@ public class AppWindow : Window
     private readonly PathIcon _maxIcon = new() { Width = 10, Height = 10 };
     private bool _custom;
 
+    /// <summary>Esc closes the window (when nothing in it used the key): for windows that show something, not workspaces.</summary>
+    public bool CloseOnEscape { get; set; }
+    /// <summary>What Esc does instead of closing (a window kept for later is hidden).</summary>
+    public Action? OnEscape { get; set; }
+
     public AppWindow()
     {
         Background = Ui.Tk("bg");
+        KeyDown += (_, e) =>
+        {
+            if (!CloseOnEscape || e.Handled || e.Key != Avalonia.Input.Key.Escape || e.KeyModifiers != Avalonia.Input.KeyModifiers.None) return;
+            e.Handled = true;
+            if (OnEscape is { } act) act(); else Close();
+        };
         _min = ChromeButton(Icons.WindowMinimize, "Minimize", () => WindowState = WindowState.Minimized);
         _max = ChromeButton(Icons.WindowMaximize, "Maximize", ToggleMaximize);
         _max.Content = _maxIcon;
@@ -72,6 +83,13 @@ public class AppWindow : Window
             if (e.Source is Button || e.Source is Visual v && (v is NativeWebView || v.FindAncestorOfType<NativeWebView>() is not null)) return;
             WebViews.FocusWindow(this);
         }, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        // Coming back to the window, the desktop hands the keyboard to the window itself, and X then sends the keys to
+        // a web view if the pointer rests over one (see WebViews.FocusWindow). Unless a web view is what has the
+        // focus, take them for the window. (Pages that put a web view first, the terminals, do so after this.)
+        Activated += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (IsActive && WebViews.KeysBelongToWindow(this)) WebViews.FocusWindow(this);
+        });
         Ui.ThemeChanged += ApplyChrome;
         Closed += (_, _) => Ui.ThemeChanged -= ApplyChrome;
         PropertyChanged += (_, e) =>

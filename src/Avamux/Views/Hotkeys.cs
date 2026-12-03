@@ -24,6 +24,8 @@ public static class Hotkeys
         string[] Cmd(params string[] keys) => mac ? keys : [];
         var boss = settings.Ui.BossKey?.Trim() ?? "";
         var palette = settings.Ui.CommandPaletteKey?.Trim() ?? "";
+        var other = settings.Ui.CommandPaletteOtherKey?.Trim() ?? "";
+        var whichKey = (settings.Ui.CommandPaletteMode ?? "").Trim().Replace("-", "").Equals("whichkey", StringComparison.OrdinalIgnoreCase);
         var linksInPane = settings.Browser.TerminalLinksInPane;
 
         return
@@ -35,9 +37,36 @@ public static class Hotkeys
                     : E("Boss key: switched off; set one under Settings → Window", "—"),
                 E("Leave the boss screen", "Esc"),
                 palette.Length > 0
-                    ? E("Command palette (a preview): go to a page, run an action, open a wiki page (Settings → Window)", palette)
+                    ? E(whichKey ? "Which-key: run actions by keys one after another, shown as you go (Settings → Window)" : "Command palette: go to a page, run an action, open a wiki page (Settings → Window)", palette)
                     : E("Command palette: switched off; set a key under Settings → Window", "—"),
+                .. other.Length > 0 ? [E(whichKey ? "Command palette (the second palette key)" : "Which-key (the second palette key)", other)] : Array.Empty<Entry>(),
                 E("Command palette: choose, run, close", "↑ ↓", "Enter", "Esc"),
+                E("Which-key: search every action instead, back up a level, close", "Space", "Backspace", "Esc"),
+                E("Which-key: the actions of the page in front", "."),
+                E("Which-key, when it asks for a choice: take one (or type to narrow, then Enter)", "1…9"),
+                E("Which-key: every key (and avamux key list)", "?"),
+                E("Which-key, opened over a list or tab: act on its selected entry", "Del", "F2", "Enter", "Shift+F10"),
+            ]),
+            new("Without the mouse", "A tooltip shows when the keyboard reaches a control.",
+            [
+                E("Next / previous region of the window (navigation bar, sidebar, tabs, list, editor, preview, terminal)", "F6", "Shift+F6"),
+                E("The right-click menu of what has the keyboard", "Shift+F10", "Menu key"),
+                E("Leave an editor where Tab indents", "Ctrl+Tab", "Ctrl+Shift+Tab"),
+                E("Navigation bar: move without opening, then open", "↑ ↓", "Home", "End", "Enter"),
+                E("Lists: open (what a double-click does), switch (stage, on/off), rename, delete", "Enter", "Space", "F2", "Del"),
+                E("Lists: jump to the first entry starting with what is typed", "Letters"),
+                E("Tabs: move between them, show, close, rename", "← →", "Enter", "Del", "F2"),
+                E("Cards, tiles and swatches: click", "Enter", "Space"),
+                E("Close a window that shows something (wiki history, disk map, theme editor)", "Esc"),
+            ]),
+            new("Events", "While the calendar has the keyboard.",
+            [
+                E("A day back / forward", "←", "→"),
+                E("A week back / forward", "↑", "↓"),
+                E("A month back / forward (a week or day in those views)", "Page Up", "Page Down"),
+                E("Today", "Home"),
+                E("Add an event on the selected day", "Enter"),
+                E("Edit one of the selected day's events", "Space"),
             ]),
             new("Terminals", "Every other key goes to the program running in the tab.",
             [

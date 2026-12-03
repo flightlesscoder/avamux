@@ -80,6 +80,57 @@ public sealed class AppHost(MainWindow window, IClassicDesktopStyleApplicationLi
         window.Page<Views.WikiPage>("wiki")?.OpenIn(path, place);
     });
     public void OpenRepositoriesWindow(string? id) => Ui(() => Views.RepositoriesWindow.Show(window, id));
+
+    public void OpenPalette(bool? whichKey) => Ui(() =>
+    {
+        var owner = lifetime.Windows.FirstOrDefault(w => w.IsActive && w is not Views.CommandPaletteWindow && w is not Views.WhichKeyWindow) ?? window;
+        if (Views.CommandPalette.IsOpen) Views.CommandPalette.Current?.Close();
+        owner.Activate();
+        Views.CommandPalette.Toggle(owner, null, whichKey ?? Views.CommandPalette.WhichKeyMode);
+    });
+
+    public System.Text.Json.Nodes.JsonNode? Actions() => Dispatcher.UIThread.Invoke(() =>
+    {
+        var all = Views.CommandCatalog.All();
+        var map = Views.CommandCatalog.Map(all);
+        var ctx = new Views.CommandContext(window);
+        return (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonArray(all.Select(c => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+        {
+            ["id"] = c.Id, ["title"] = c.Title, ["topic"] = c.Topic, ["keys"] = map.PathOf(c.Id), ["page"] = c.Page,
+            ["choice"] = c.Pick is not null ? (c.PickTitle ?? true.ToString()) : null, ["disabled"] = c.Disabled?.Invoke(ctx),
+        }).ToArray());
+    });
+
+    public Task<string> RunActionAsync(string id, string? pick) => Dispatcher.UIThread.InvokeAsync(async () =>
+    {
+        var command = Views.CommandCatalog.Find(id) ?? throw new ArgumentException($"There is no action \"{id}\". See avamux action list.");
+        var ctx = new Views.CommandContext(window);
+        if (command.Pick?.Invoke(ctx) is { } choices)
+        {
+            if (string.IsNullOrWhiteSpace(pick)) throw new ArgumentException($"{command.Title} asks: {command.PickTitle ?? "which one?"} Give --pick with one of: {string.Join(", ", choices.Take(20).Select(c => c.Title))}{(choices.Count > 20 ? ", …" : "")}");
+            ctx.Picked = choices.FirstOrDefault(c => string.Equals(c.Title, pick, StringComparison.OrdinalIgnoreCase))
+                ?? choices.FirstOrDefault(c => c.Title.Contains(pick, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ArgumentException($"No choice matches \"{pick}\".");
+        }
+        if (command.Disabled?.Invoke(ctx) is { } why) throw new InvalidOperationException(why);
+        await command.Run(ctx);
+        return command.Title + (ctx.Picked is { } p ? ": " + p.Title : "");
+    });
+
+    public System.Text.Json.Nodes.JsonNode? KeyMap() => Dispatcher.UIThread.Invoke(() =>
+    {
+        var all = Views.CommandCatalog.All();
+        var titles = all.ToDictionary(c => c.Id, c => c.Title);
+        var map = Views.CommandCatalog.Map(all);
+        var keys = new System.Text.Json.Nodes.JsonArray(map.Root.Leaves().Select(n => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+        {
+            ["keys"] = n.Path, ["action"] = n.CommandId, ["title"] = titles.GetValueOrDefault(n.CommandId!), ["source"] = n.Source.ToString().ToLowerInvariant(),
+        }).ToArray());
+        return (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+        {
+            ["keys"] = keys, ["conflicts"] = new System.Text.Json.Nodes.JsonArray(map.Conflicts.Select(c => (System.Text.Json.Nodes.JsonNode)c).ToArray()),
+        };
+    });
     public void BossScreen(bool? show) => Ui(() => window.ToggleBoss(show));
     public void OpenThemeEditor(string? theme) => Ui(() => Views.ThemeEditorWindow.Open(window, theme));
     public void Search(string query) => Ui(() => window.Page<Views.SearchPage>("search")?.Run(query));

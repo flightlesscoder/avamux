@@ -10,8 +10,46 @@ for copy, paste, cut, select all and save, and in browser panes.
 |---|---|
 | Ctrl+Shift+B | The boss screen, and back (`ui.bossKey`; see [The window](window.md#the-boss-screen)) |
 | Esc | Leave the boss screen |
-| Shift Shift (pressed twice) | The command palette (`ui.commandPaletteKey`; see [The window](window.md#the-command-palette)) |
+| Shift Shift (pressed twice) | The command palette, or which-key (`ui.commandPaletteKey`, `ui.commandPaletteMode`; see [The command palette and which-key](command-palette.md)) |
 | ↑ ↓, Enter, Esc | Command palette: choose, run, close |
+| Space, Backspace, Esc | Which-key: search instead (the palette), back up a level, close |
+| `.` | Which-key: the actions of the page in front |
+| 1–9 | Which-key, when it asks for a choice: take that one (or type to narrow, Enter takes the first) |
+| Del, F2, Enter, Shift+F10 | Which-key, opened over a list or a tab: act on its selected entry (the panel's bottom row says what each does) |
+
+## Without the mouse
+
+These work across the app. A tooltip shows when the keyboard (rather than the pointer) reaches a control.
+
+| Keys | What they do |
+|---|---|
+| F6, Shift+F6 | Move the keyboard to the next or previous region of the window: the navigation bar, a sidebar, tabs, a list, an editor, a preview, a terminal. The region gets a brief outline. Works from inside terminals and web pages too. |
+| Shift+F10, Menu key | Open the right-click menu of what has the keyboard |
+| Ctrl+Tab, Ctrl+Shift+Tab | Leave an editor where Tab indents (the wiki editor, C# Interactive, Data) for the next or previous control |
+| Esc | Close a window that shows something (wiki history, disk map, theme editor), as well as dialogs |
+
+**Navigation bar** (F6 to it, or `f n` in which-key): ↑ ↓ Home End move without opening each page; Enter or Space opens
+the one with the keyboard and gives the page the keyboard (the terminal, the open document, the prompt), as going to a
+page from which-key does.
+
+**Lists and trees** (the wiki explorer, repository changes, history and branches, chats, watches, logs, the model
+picker, Git Activity's commits):
+
+| Keys | What they do |
+|---|---|
+| Enter | What a double-click does: open, view the commit, switch to the branch |
+| Space | Switch something about the entry: stage or unstage a change, switch a watch on or off, open a page in a new tab |
+| F2 | Rename (a page, a chat) or edit (a watch) |
+| Del | Delete or discard, asking first where it can't be undone |
+| Letters | Jump to the first entry starting with what was typed; the same letter again moves on to the next |
+
+In the wiki explorer, the arrows move without opening each page on the way; Enter opens.
+
+**Tabs** (terminal, wiki and browser tabs): ← → Home End move between them, Enter or Space shows the one with the
+keyboard, Del closes it, F2 renames it (a terminal tab, or the wiki page), Shift+F10 opens its menu.
+
+**Cards, tiles and swatches** (System's cards, theme tiles, accent colours, event colours, the merge tool's buttons):
+Tab reaches them, Enter or Space clicks.
 
 ## Terminals
 
@@ -154,6 +192,19 @@ The window opened from [System](system.md).
 | Esc | Clear the settings search |
 | Enter | Text setting: save it |
 | Esc | Text setting: put it back |
+
+## Events
+
+While the calendar has the keyboard (F6 to it, or Tab):
+
+| Keys | What they do |
+|---|---|
+| ← → | A day back or forward |
+| ↑ ↓ | A week back or forward |
+| Page Up, Page Down | A month back or forward (a week or a day in those views) |
+| Home | Today |
+| Enter | Add an event on the selected day |
+| Space | Edit one of the selected day's events (a menu when there are several) |
 
 ## Other pages
 

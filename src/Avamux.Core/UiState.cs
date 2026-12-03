@@ -53,6 +53,8 @@ public sealed class UiStateData
     public bool WikiSidebarHidden { get; set; }
     /// <summary>The Wiki page's tabs and splits, as last left (null: one tab, the start page).</summary>
     public WikiLayoutNode? WikiLayout { get; set; }
+    /// <summary>The which-key letters given to custom pages, plugin pages and plugin commands: command id → path, so they stay put.</summary>
+    public Dictionary<string, string> WhichKeyAuto { get; set; } = new();
     /// <summary>Wiki folders the user closed in the tree (folders start open).</summary>
     public List<string> WikiCollapsed { get; set; } = [];
     /// <summary>Big wiki folders the user opened in the tree (they start closed).</summary>

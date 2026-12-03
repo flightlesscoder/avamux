@@ -144,6 +144,48 @@ public sealed class RepositoriesPage : UserControl, IPage
             Select(tag);
             _ = ShowAsync();
         };
+        ListKeys.Attach(_list, new ListActions
+        {
+            Selected = () => (_list.SelectedItem as Control)?.Tag,
+            Label = (o, key) => (o, key) switch
+            {
+                (ChangeRef, "Enter") or (CommitFileRef, "Enter") => "Open in the editor",
+                (ChangeRef c, "Space") => c.Staged ? "Unstage" : "Stage",
+                (ChangeRef c, "Delete") => c.Change.Untracked ? "Delete the file" : c.Staged ? null : "Discard the changes",
+                (CommitRef, "Enter") => "View the commit",
+                (BranchRef b, "Enter") => b.Branch.IsCurrent ? null : "Switch to it",
+                (BranchRef b, "Delete") => b.Branch.IsRemote || b.Branch.IsCurrent ? null : "Delete the branch",
+                (PrRef p, "Enter") => p.Item.Link is { Length: > 0 } ? "Open in the browser" : null,
+                _ => null,
+            },
+            Open = o =>
+            {
+                switch (o)
+                {
+                    case ChangeRef or CommitFileRef: EditFile(); break;
+                    case CommitRef c when Repos.Find(c.RepoId) is { } repo: _ = ViewCommitAsync(repo, c.Commit.Hash); break;
+                    case BranchRef b when Repos.Find(b.RepoId) is { } repo: _ = Ui.TryAsync(this, () => SwitchAsync(repo, b.Branch), "Could not switch branch"); break;
+                    case PrRef p when p.Item.Link is { Length: > 0 } link: Shell.Open(link); break;
+                }
+            },
+            Toggle = _ => _ = StageSelectedAsync(),
+            Delete = o =>
+            {
+                switch (o)
+                {
+                    case ChangeRef c when Repos.Find(c.Change.RepoId) is { } repo: _ = Ui.TryAsync(this, () => DiscardAsync(repo, c.Change), "Could not discard"); break;
+                    case BranchRef b when Repos.Find(b.RepoId) is { } repo:
+                        _ = Ui.TryAsync(this, async () =>
+                        {
+                            if (!await Ui.ConfirmAsync(Ui.Owner(this), "Delete branch", $"Delete the local branch {b.Branch.Name} of {repo.Name}? Git refuses if it has work that is not merged.")) return;
+                            await Repos.DeleteBranchAsync(repo, b.Branch.Name);
+                        }, "Could not delete the branch");
+                        break;
+                }
+            },
+            Name = o => o switch { ChangeRef c => c.Change.Path, CommitRef c => c.Commit.Subject, BranchRef b => b.Branch.Name, PrRef p => p.Item.Title, CommitFileRef f => f.File.Path, _ => null },
+        });
+        Regions.Mark(_list, "List");
         _diff.ItemTemplate = new FuncDataTemplate<Row>((row, _) => row is null ? new Panel() : BuildRow(row), false);
         _diff.AddHandler(ContextRequestedEvent, OnDiffContext, Avalonia.Interactivity.RoutingStrategies.Bubble);
         _diff.DoubleTapped += (_, _) =>
@@ -222,7 +264,7 @@ public sealed class RepositoriesPage : UserControl, IPage
         _merge.ContinueMerge = ContinueMergeAsync;
         _merge.AbortMerge = AbortMergeAsync;
         _merge.ResolveNext = repo => SelectConflict(repo.Id, null);
-        var right = _right = new DockPanel
+        var right = _right = Regions.Mark(new DockPanel
         {
             Children =
             {
@@ -242,7 +284,7 @@ public sealed class RepositoriesPage : UserControl, IPage
                 }.Dock(Dock.Top),
                 _diff,
             },
-        };
+        }, "Details");
         _main = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("500,*"),
@@ -1071,6 +1113,53 @@ public sealed class RepositoriesPage : UserControl, IPage
         menu.Items.Add(Ui.Item("Show Only This Repository", () => SelectRepo(repo.Id), _repoId != repo.Id));
         menu.Items.Add(Ui.Item("Copy Path", () => { _ = App.Services.Host.SetClipboardAsync(repo.Path); }));
         return menu;
+    }
+
+    // ---- for commands (which-key, the palette) ----
+
+    /// <summary>The repository the page is showing or has selected, if there is one.</summary>
+    public RepoEntry? Current => CurrentRepo;
+    internal MergeView Merge => _merge;
+
+    /// <summary>Folds the list of the repository shown away, or back (changes or history, whichever is shown).</summary>
+    public void ToggleFold()
+    {
+        if (CurrentRepo is not { } repo) return;
+        if (_tab == Tab.History) ToggleHistory(repo.Id); else ToggleChanges(repo.Id);
+    }
+
+    /// <summary>The next (or previous) entry of the list.</summary>
+    public void Step(int by)
+    {
+        var rows = _list.Items.OfType<ListBoxItem>().Where(i => i.Tag is not HeaderRef and not null && i.Focusable).ToList();
+        if (rows.Count == 0) return;
+        var at = rows.FindIndex(r => ReferenceEquals(r, _list.SelectedItem));
+        var next = rows[at < 0 ? 0 : ((at + by) % rows.Count + rows.Count) % rows.Count];
+        _list.SelectedItem = next;
+        _list.ScrollIntoView(next);
+    }
+
+    /// <summary>Does one of the page's repository actions: commit, pull, push, fetch, stage, unstage, branch, newBranch, terminal, folder, remote.</summary>
+    public async Task ActAsync(RepoEntry repo, string action)
+    {
+        switch (action)
+        {
+            case "commit": await CommitAsync(repo); break;
+            case "pull": await Network(repo, "Pulled", Repos.PullAsync); break;
+            case "push": await Network(repo, "Pushed", Repos.PushAsync); break;
+            case "fetch": await Network(repo, "Fetched", Repos.FetchAsync); break;
+            case "stage": await Repos.StageAllAsync(repo); Ui.Toast(this, "Staged everything", repo.Name); break;
+            case "unstage": await Repos.UnstageAllAsync(repo); Ui.Toast(this, "Unstaged everything", repo.Name); break;
+            case "branch": await ChangeBranchAsync(repo); break;
+            case "newBranch": await NewBranchAsync(repo, (await Repos.StatusAsync(repo)).Branch ?? "HEAD"); break;
+            case "terminal": OpenTerminalIn(repo); break;
+            case "folder": Shell.Open(repo.Path); break;
+            case "remote":
+                var url = RepoService.ToWebUrl(await Repos.RemoteUrlAsync(repo));
+                if (url is null) Ui.Toast(this, "No remote", $"{repo.Name} has no remote to open."); else Shell.Open(url);
+                break;
+            default: throw new ArgumentException($"No repository action \"{action}\".");
+        }
     }
 
     private async Task Network(RepoEntry repo, string done, Func<RepoEntry, Task> action)

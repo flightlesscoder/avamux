@@ -137,6 +137,17 @@ public sealed partial class ChatPage : UserControl, IPage
             };
             menu.Open(entry);
         };
+        ListKeys.Attach(_chats, new ListActions
+        {
+            Open = _ => _input.Focus(NavigationMethod.Tab), OpenLabel = "Write in it",
+            Rename = o => { if (o is AiChat c) _ = RenameAsync(c.Id); },
+            Delete = o => { if (o is AiChat c) _ = DeleteAsync(c.Id); },
+            Name = o => (o as AiChat)?.Title,
+        });
+        Regions.Mark(_chats, "Chats");
+        Regions.Mark(_scroll, "Messages", () => _scroll.Focus(NavigationMethod.Tab));
+        Regions.Mark(_input, "Message box");
+        _scroll.Focusable = true;
         _search.TextChanged += (_, _) => RefreshList();
         var left = new DockPanel
         {
@@ -310,8 +321,8 @@ public sealed partial class ChatPage : UserControl, IPage
 
     public void OnShown() { RefreshList(); _input.Focus(); }
 
-    /// <summary>The chat shown, if any.</summary>
-    public string? CurrentChat => _chatId;
+    public bool FocusDefault() => _input.Focus();
+
 
     // ---- the list ----
 
@@ -510,6 +521,16 @@ public sealed partial class ChatPage : UserControl, IPage
     }
 
     /// <summary>Stops the reply; what was waiting to be sent goes back into the message box.</summary>
+    // ---- for commands (which-key, the palette) ----
+
+    /// <summary>The chat shown, if any.</summary>
+    public string? CurrentChat => _chatId;
+    /// <summary>Chooses the model (agent, preset) of the chat shown, as Ctrl+M does.</summary>
+    public Task ChooseModel() => _choice.IsEffectivelyVisible ? ChooseAsync() : Task.CompletedTask;
+    public Task StopReply() => _chatId is { } id ? StopAsync(id) : Task.CompletedTask;
+    public Task RenameCurrent() => RenameAsync(_chatId);
+    public Task AttachFiles() => PickFilesAsync();
+
     private Task StopAsync(string id)
     {
         var waiting = Chats.TakeQueued(id);

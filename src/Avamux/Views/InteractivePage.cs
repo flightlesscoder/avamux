@@ -268,7 +268,14 @@ public sealed class InteractivePage : UserControl, IPage
     public StackPanel Screen { get; }
     public Control? XamlView => _xamlHost.Content as Control;
 
-    public void OnShown() => Dispatcher.UIThread.Post(() => { if (_xamlView.IsVisible) _xaml.Focus(); else _input.Focus(); }, DispatcherPriority.Background);
+    public void OnShown()
+    {
+        Avamux.Views.Regions.Mark(_input, "Prompt");
+        Dispatcher.UIThread.Post(() => FocusDefault(), DispatcherPriority.Background);
+    }
+
+    /// <summary>The prompt (or the XAML being edited): its text area, where the caret is.</summary>
+    public bool FocusDefault() => _xamlView.IsVisible ? _xaml.TextArea.Focus() : _input.TextArea.Focus();
 
     internal void ShowScreen() { if (!_screenView.IsVisible) ShowTab(0); }
 
@@ -324,6 +331,12 @@ public sealed class InteractivePage : UserControl, IPage
         Append(ReplOutputKind.Info, "C# Interactive. Code runs inside this avamux, on its UI thread. Help() lists what is here. The examples below built the screen on the right:");
         foreach (var example in Examples) _ = Submit(example, remember: false);
     }
+
+    // ---- for commands (which-key, the palette) ----
+    public void ClearScreen() => ClearTerminal();
+    public void ResetSession() => Reset();
+    public void StopRunning() => _session.Stop();
+    public Task CopyAll() => App.Services.Host.SetClipboardAsync(_transcript.ToString());
 
     private void Reset()
     {

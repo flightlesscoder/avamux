@@ -27,21 +27,12 @@ raises a notification of your own.
 
 ## The command palette
 
-The command palette opens from anywhere, terminals and the wiki preview included, with `ui.commandPaletteKey`: by
-default **Shift pressed twice** quickly. A tap only counts when nothing else was pressed while the key was down, so
-holding Shift for capitals never opens it. Other double taps (`Ctrl Ctrl`, `Alt Alt`, `Cmd Cmd`) or an ordinary
-shortcut (`Ctrl+Shift+P`) work too; empty switches it off.
-
-It lists:
-
-- every page, to go to;
-- New Terminal, New AI Chat, Ask about avamux… (a [Help chat](ai-chat.md#help-chats)), Edit a Picture…, Open Today's Note, Boss Screen;
-- the wiki's pages, to open.
-
-Type to narrow the list: every word typed has to be found in the title, in order, either as one piece or letter by
-letter (`nt` finds New Terminal). ↑ ↓ choose, Enter runs, Esc closes.
-
-The palette is a preview; more is to come.
+The palette key (`ui.commandPaletteKey`: by default **Shift pressed twice** quickly) opens the command palette from
+anywhere, terminals and the wiki preview included: type to find a page, an action or a wiki page. With
+`ui.commandPaletteMode` set to `whichKey` it opens which-key instead, a panel along the bottom of the window that runs
+actions by keys typed one after another (`w` then `v` splits the wiki to the right) and shows at every step what each
+next key does. See [The command palette and which-key](command-palette.md), which also covers changing the keys in
+`~/avamux.keys.json`.
 
 ## The boss screen
 
@@ -63,7 +54,11 @@ that scrolls forever.
 | `ui.startPage` | `terminals` | The page avamux opens on. |
 | `ui.navStyle` | `standard` | `standard` or `mini`. |
 | `ui.taskbarAlert` | true | Flash or badge the taskbar icon when something needs attention. |
-| `ui.commandPaletteKey` | `Shift Shift` | Opens the command palette. Empty turns it off. |
+| `ui.commandPaletteKey` | `Shift Shift` | Opens the command palette (or which-key). Empty turns it off. |
+| `ui.commandPaletteMode` | `palette` | What the palette key opens: `palette` or `whichKey`. See [which-key](command-palette.md). |
+| `ui.commandPaletteOtherKey` | (none) | A second key that opens the other one. |
+| `ui.whichKeyDelayMs` | 250 | How long the which-key panel waits before showing itself. |
+| `ui.whichKeyShake` | true | The which-key panel shakes when a key does nothing. |
 | `ui.bossKey` | `Ctrl+Shift+B` | Shows and hides the boss screen. Empty turns it off. |
 | `ui.bossScreen` | `spreadsheet` | `spreadsheet` or `build`. |
 | `ui.bossHidesWindows` | true | Minimize avamux's other windows behind the boss screen. |

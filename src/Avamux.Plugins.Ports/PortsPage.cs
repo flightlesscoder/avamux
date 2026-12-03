@@ -30,8 +30,16 @@ internal sealed class PortsPage : UserControl, IPageVisibility
     private string _shown = "";
     private bool _visible, _loading;
 
+    /// <summary>The page last made, for the palette's and which-key's actions.</summary>
+    internal static PortsPage? Last { get; private set; }
+
+    internal Task Reload() => LoadAsync();
+    internal Task FindOwners() => OwnersAsync();
+    internal void FocusFilter() { _filter.Focus(); _filter.SelectAll(); }
+
     public PortsPage(Look look, PortCatalog catalog, PortsActions actions)
     {
+        Last = this;
         _look = look;
         _catalog = catalog;
         _actions = actions;

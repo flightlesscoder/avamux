@@ -75,6 +75,8 @@ public sealed class ThemeEditorWindow : AppWindow
 
     private ThemeEditorWindow()
     {
+
+        CloseOnEscape = true;
         Icon = AppIcon.Window;
         Title = PageTitle.Compose(null, "Theme Editor");
         Width = 1280; Height = 820; MinWidth = 900; MinHeight = 560;
@@ -387,6 +389,7 @@ public sealed class ThemeEditorWindow : AppWindow
             ToolTip.SetTip(b, string.Join(", ", tokens) + " (click to edit)");
             b.Cursor = new Cursor(StandardCursorType.Hand);
             b.PointerPressed += (_, e) => { e.Handled = true; Reveal(tokens[0]); };
+            Clickable.Make(b, () => Reveal(tokens[0]), string.Join(", ", tokens));
             return b;
         }
         TextBlock T(string text, string token, double size = 13, FontWeight? weight = null) =>

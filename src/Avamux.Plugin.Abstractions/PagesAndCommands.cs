@@ -24,6 +24,31 @@ public sealed class PluginPage
     public required Func<object> CreateView { get; init; }
 }
 
+/// <summary>
+/// An action a plugin adds with <see cref="IPluginContext.AddAction"/>: offered by the command palette and the which-key
+/// panel (the palette key), as avamux's own are. It can ask for a which-key path; it gets it when nothing else has it,
+/// and the user's ~/avamux.keys.json can give it any other.
+/// </summary>
+public sealed class PluginAction
+{
+    /// <summary>Unique within the plugin: lower case letters, digits, dashes and dots ("new-connection"). Its full id is plugin.&lt;plugin id&gt;.&lt;this&gt;.</summary>
+    public required string Id { get; init; }
+    /// <summary>What it is called in the palette and the panel ("New Connection…": end with … when it asks for more).</summary>
+    public required string Title { get; init; }
+    /// <summary>What it belongs to, shown beside it in the palette. Empty: the plugin's name.</summary>
+    public string Topic { get; init; } = "";
+    /// <summary>An icon name (as for pages) or SVG path data drawn in a 24x24 box.</summary>
+    public string Icon { get; init; } = "";
+    /// <summary>The which-key path it would like ("d n"): keys with spaces between them, used when free.</summary>
+    public string? Keys { get; init; }
+    /// <summary>The id of the plugin's page it is an action of: the "." key on that page offers it.</summary>
+    public string? Page { get; init; }
+    /// <summary>More words the palette finds it by.</summary>
+    public IReadOnlyList<string> Words { get; init; } = [];
+    /// <summary>Does it, on the UI thread.</summary>
+    public required Func<Task> Run { get; init; }
+}
+
 /// <summary>One parameter of a <see cref="PluginCommand"/>, as <c>avamux &lt;command&gt; /?</c> shows it.</summary>
 /// <param name="Positional">Filled from bare arguments, in order.</param>
 /// <param name="Rest">A positional that takes all the remaining arguments.</param>

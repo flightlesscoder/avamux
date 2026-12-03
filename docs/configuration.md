@@ -21,6 +21,9 @@ Layers are merged key by key, so a file only needs the keys it changes:
 Comments and trailing commas are allowed, but saving a setting from the app or with `avamux settings set` rewrites
 that file without its comments. The files are watched, and a change on disk applies straight away.
 
+Which-key's keys (and later other shortcuts) have a file of their own, `~/avamux.keys.json` with
+`~/avamux.keys.local.json` over it: see [The command palette and which-key](command-palette.md#your-own-keys).
+
 A common split: shared preferences in `~/avamux.json`, and anything specific to one machine (paths to a Python, model
 files, folders of scripts) in `~/avamux.local.json`, which you keep out of any dotfiles repository.
 
@@ -120,6 +123,10 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `ui.taskbarAlert` | true | |
 | `ui.bossKey` | `Ctrl+Shift+B` | |
 | `ui.commandPaletteKey` | `Shift Shift` | |
+| `ui.commandPaletteMode` | `palette` | [Which-key](command-palette.md) |
+| `ui.commandPaletteOtherKey` | empty | |
+| `ui.whichKeyDelayMs` | 250 | |
+| `ui.whichKeyShake` | true | |
 | `ui.bossScreen` | `spreadsheet` | |
 | `ui.bossHidesWindows` | true | |
 | **theme** | | [Themes](themes.md#settings) |

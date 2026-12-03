@@ -51,6 +51,7 @@ public partial class App : Application
             Views.ThemeManager.Initialize(this);
             Services.Config.Changed += () => Dispatcher.UIThread.Post(() => Views.ThemeManager.Apply(this));
             Views.CommandPalette.Install();
+            Views.AppKeys.Install();
             var window = new MainWindow();
             Timeline.Note("window created");
             window.Opened += (_, _) =>

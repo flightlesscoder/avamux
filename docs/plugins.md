@@ -67,6 +67,7 @@ adds there:
 | `SetToolHost(IAiToolHost)` | Becomes what hands tools to models. MCP tools does this; one plugin at a time. |
 | `AddPage(PluginPage)` | A page in the navigation, after avamux's own. [More below](#pages-and-commands). |
 | `AddCommand(PluginCommand)` | A command for the command line, the dashboard and other plugins: `avamux <group> …`. |
+| `AddAction(PluginAction)` | An action for the command palette and which-key, with the keys it would like. [More below](#actions). |
 
 `Deactivate()` is called when the plugin is switched off, reloaded, or avamux quits. avamux takes every registration
 back itself, so `Deactivate` only has to stop what the plugin started on its own: timers, processes.
@@ -119,6 +120,23 @@ A command's first word is its group, and a plugin cannot use one of avamux's own
 command line learns a plugin's commands from the running app, so `avamux startup /?` explains them like any other.
 `Run` is called on a thread pool thread; an `ArgumentException`, `InvalidOperationException` or `KeyNotFoundException`
 it throws is shown to the user as the command's error.
+
+### Actions
+
+An action is something the [command palette and which-key](command-palette.md) offer, as they offer avamux's own. It
+can ask for a which-key path; it gets it when nothing else has it, or else a free letter beside it, and the user's
+`~/avamux.keys.json` can give it any other. `Page` ties it to one of the plugin's pages: `.` in which-key offers it
+while that page is in front. `Run` is called on the UI thread.
+
+```csharp
+context.AddAction(new PluginAction
+{
+    Id = "new-connection", Title = "New Connection…", Icon = "database", Keys = "d n", Page = "data",
+    Run = () => { ShowNewConnectionDialog(); return Task.CompletedTask; },
+});
+```
+
+Its full id, for the key file and `avamux action run`, is `plugin.<plugin id>.<action id>`.
 
 ### What the context offers
 

@@ -24,8 +24,17 @@ internal sealed class DockPage : UserControl, IPageVisibility
     private List<DockArea> _read = [], _work = [];
     private List<AppInfo>? _apps;
 
+    /// <summary>The page last made, for the palette's and which-key's actions.</summary>
+    internal static DockPage? Last { get; private set; }
+
+    internal Task Reload() => LoadAsync();
+    internal Task Apply() => ApplyAsync();
+    internal void Discard() { _work = _read.Select(a => a.Clone()).ToList(); BuildAreas(); }
+    internal Task PinApp() => _work.FirstOrDefault(a => a.AllowsApps) is { } area ? PickAppAsync(area) : Task.CompletedTask;
+
     public DockPage(Look look, DockService service)
     {
+        Last = this;
         _look = look;
         _service = service;
         _status = look.Text("", 12, "dim");
