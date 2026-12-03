@@ -67,6 +67,7 @@ public static class WebViews
             if (s_display == IntPtr.Zero) return;
             XSetInputFocus(s_display, handle.Handle, RevertToParent, CurrentTime);
             XFlush(s_display);
+            SettleLater((Window)TopLevel.GetTopLevel(web)!);
         }
         catch (Exception ex) { Log.Warn("web", "Could not focus the web view: " + ex.Message); }
     }
@@ -114,6 +115,7 @@ public static class WebViews
             if (s_display == IntPtr.Zero) return;
             XSetInputFocus(s_display, X11KeyProxy.For(handle.Handle) ?? handle.Handle, RevertToParent, CurrentTime);
             XFlush(s_display);
+            SettleLater(window);
         }
         catch (Exception ex) { Log.Warn("web", "Could not take the keyboard back from a web view: " + ex.Message); }
     }
@@ -125,12 +127,44 @@ public static class WebViews
     public static bool KeysBelongToWindow(Window window) =>
         window.FocusManager?.GetFocusedElement() is not Avalonia.Visual v || v is not NativeWebView && v.FindAncestorOfType<NativeWebView>() is null;
 
+    /// <summary>
+    /// The desktop finishes bringing a window to the front by giving the keyboard to the window itself, and that can
+    /// arrive after we have handed it on (to a terminal, or to <see cref="X11KeyProxy"/>): the later one wins, and a
+    /// terminal's cursor stays hollow. So look again shortly after, and hand it on again if the window itself has it.
+    /// </summary>
+    private static void SettleLater(Window window)
+    {
+        foreach (var ms in new[] { 200, 600 })
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => Settle(window), TimeSpan.FromMilliseconds(ms));
+    }
+
+    private static void Settle(Window window)
+    {
+        if (!window.IsActive || s_display == IntPtr.Zero) return;
+        try
+        {
+            if (window.TryGetPlatformHandle() is not { HandleDescriptor: "XID" } top || top.Handle == IntPtr.Zero) return;
+            XGetInputFocus(s_display, out var focus, out _);
+            if (focus != top.Handle) return; // where we put it, or somewhere the user chose since
+            var focused = window.FocusManager?.GetFocusedElement() as Avalonia.Visual;
+            var web = focused as NativeWebView ?? focused?.FindAncestorOfType<NativeWebView>();
+            var target = web is { IsEffectivelyVisible: true } && web.TryGetPlatformHandle() is { HandleDescriptor: "XID" } w && w.Handle != IntPtr.Zero
+                ? w.Handle
+                : X11KeyProxy.For(top.Handle) ?? IntPtr.Zero;
+            if (target == IntPtr.Zero) return;
+            XSetInputFocus(s_display, target, RevertToParent, CurrentTime);
+            XFlush(s_display);
+        }
+        catch (Exception ex) { Log.Warn("web", "Could not settle the keyboard focus: " + ex.Message); }
+    }
+
     private static IntPtr s_display;
     private const int RevertToParent = 2;
     private static readonly IntPtr CurrentTime = IntPtr.Zero;
     [DllImport("libX11.so.6")] private static extern IntPtr XOpenDisplay(IntPtr name);
     [DllImport("libX11.so.6")] private static extern int XSetInputFocus(IntPtr display, IntPtr window, int revertTo, IntPtr time);
     [DllImport("libX11.so.6")] private static extern int XFlush(IntPtr display);
+    [DllImport("libX11.so.6")] private static extern int XGetInputFocus(IntPtr display, out IntPtr focus, out int revertTo);
 
     /// <summary>Opens the web inspector for a view. Returns false when it has to be opened by hand (right-click → Inspect Element).</summary>
     public static bool OpenDevTools(NativeWebView web)
