@@ -34,6 +34,7 @@ public sealed class AppServices : IAsyncDisposable
         Logs = new LogStore(Paths, Config);
         ThemeFiles = new ThemeStore(Paths.ThemesDir, publish: true);
         Ui = new UiStateStore(Paths, () => Config.Settings.Wiki.RememberedPositions);
+        Keys = new Keys.KeyFileStore(Paths);
         Sounds = new SoundService(Paths, Config);
         Terminals = new TerminalManager(Paths, Config);
         Caffeine = new CaffeineService(Terminals, () => Config.Settings.Caffeine);
@@ -84,6 +85,8 @@ public sealed class AppServices : IAsyncDisposable
     public ConfigService Config { get; }
     public LogStore Logs { get; }
     public UiStateStore Ui { get; }
+    /// <summary>The user's key file (which-key paths now, shortcuts later).</summary>
+    public Keys.KeyFileStore Keys { get; }
     public SoundService Sounds { get; }
     /// <summary>Themes loaded from JSON / YAML files in the themes folder.</summary>
     public ThemeStore ThemeFiles { get; }
@@ -136,6 +139,7 @@ public sealed class AppServices : IAsyncDisposable
     {
         await Web.StartAsync();
         Config.Watch();
+        Keys.Watch();
         Activity.Watch();
         ThemeFiles.Watch();
         Caffeine.Start();
@@ -169,6 +173,7 @@ public sealed class AppServices : IAsyncDisposable
         await Web.DisposeAsync();
         Diagnostics.Timeline.Note("closed: web server");
         Step("config", Config.Dispose);
+        Step("keys", Keys.Dispose);
         Step("themes", ThemeFiles.Dispose);
     }
 }

@@ -51,7 +51,7 @@ to use the CLI as `avamux`. The load tests, the startup suite and the other opt-
 | [Custom pages](docs/custom-pages.md) | Your own entries in the navigation: a terminal running one command, a web page, or a .NET plugin. |
 | [Themes](docs/themes.md) | Built-in themes, theme files in YAML or JSON, a live theme editor, a neon glow and sounds. |
 
-When something goes wrong: [Troubleshooting](docs/troubleshooting.md). Also: the [window itself](docs/window.md) (navigation, the command palette, the boss screen) and every
+When something goes wrong: [Troubleshooting](docs/troubleshooting.md). Also: the [window itself](docs/window.md) (navigation, the boss screen), [the command palette and which-key](docs/command-palette.md) and every
 [keyboard shortcut](docs/keyboard-shortcuts.md).
 
 ## The CLI

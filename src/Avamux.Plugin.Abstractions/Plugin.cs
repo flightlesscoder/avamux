@@ -63,6 +63,8 @@ public interface IPluginContext
     void AddPage(PluginPage page);
     /// <summary>Adds a command to the command line, the dashboard and other plugins (see <see cref="PluginCommand"/>).</summary>
     void AddCommand(PluginCommand command);
+    /// <summary>Adds an action to the command palette and the which-key panel (see <see cref="PluginAction"/>).</summary>
+    void AddAction(PluginAction action);
     /// <summary>Adds a panel of the plugin's own settings, shown under the plugin in Settings → Plugins. The factory runs on the UI thread and returns an Avalonia Control.</summary>
     void AddSettingsView(Func<object> createView);
     /// <summary>

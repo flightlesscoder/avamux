@@ -167,6 +167,43 @@ internal sealed class WikiGitMenu
         menu.Open(Button);
     }
 
+    // ---- the same, for commands (which-key, the palette) ----
+
+    /// <summary>Whether the wiki keeps its history with git.</summary>
+    public static Task<bool> TrackedAsync() => Repos.IsRepositoryAsync(Repo);
+
+    public async Task CommitAllAsync()
+    {
+        _save();
+        if (!await Repos.IsRepositoryAsync(Repo)) { await StartAsync(); return; }
+        var status = await Repos.StatusAsync(Repo);
+        if (status.Changes.Count == 0) { Ui.Toast(_owner, "Nothing to commit", "The wiki has no changes since the last commit."); return; }
+        if (await RepositoriesPage.CommitDialogAsync(_owner, Repo, everything: true)) Ui.Toast(_owner, "Committed", $"The wiki's changes are recorded on {status.Branch}.");
+    }
+
+    public async Task ShowAsync(string part)
+    {
+        _save();
+        if (!await Repos.IsRepositoryAsync(Repo)) { await StartAsync(); return; }
+        WikiGitWindow.Show(_owner, part);
+    }
+
+    public async Task NewBranchCommandAsync()
+    {
+        if (!await Repos.IsRepositoryAsync(Repo)) { await StartAsync(); return; }
+        await NewBranchAsync();
+    }
+
+    /// <summary>Starts keeping the wiki's history with git, after asking; nothing happens when it already does.</summary>
+    public async Task StartAsync()
+    {
+        if (await Repos.IsRepositoryAsync(Repo)) { Ui.Toast(_owner, "The wiki already keeps its history with git"); return; }
+        if (!await Ui.ConfirmAsync(Ui.Owner(_owner), "Keep history with git", $"Run git init in {Repo.Path} (and write a .gitignore if there is none)?", "Start")) return;
+        await Repos.InitAsync(Repo, GitIgnore.WikiDefault);
+        await RefreshAsync();
+        Ui.Toast(_owner, "The wiki is now a git repository", "Commit to record its first version.");
+    }
+
     private async Task NewBranchAsync()
     {
         var name = await Ui.PromptAsync(Ui.Owner(_owner), "New branch", "Name of the new branch (the wiki switches to it)");

@@ -1,0 +1,150 @@
+# The command palette and which-key
+
+The palette key (`ui.commandPaletteKey`, **Shift pressed twice** by default) opens one of two things from anywhere,
+terminals and the wiki preview included:
+
+- **the palette**: type to find a page, an action or a wiki page, then Enter;
+- **which-key**: a panel along the bottom of the window that runs actions by keys typed one after another, showing at
+  every step what each next key does. Typing `w` then `v` splits the wiki to the right.
+
+`ui.commandPaletteMode` picks which one the key opens (`palette` or `whichKey`). A second key,
+`ui.commandPaletteOtherKey` (none by default), opens the other one: for example Shift Shift for which-key and
+Ctrl+Shift+P for the palette.
+
+A tap only counts when nothing else was pressed while the key was down, so holding Shift for capitals never opens
+either. Other double taps (`Ctrl Ctrl`, `Alt Alt`, `Cmd Cmd`) or an ordinary shortcut (`Ctrl+Shift+P`) work too; empty
+switches the key off. `avamux app palette [--which-key|--palette]` opens them from the command line, for a desktop-wide
+shortcut say.
+
+## Which-key
+
+The panel lists every key of the level you're on: `key → what it does`, with groups of more keys marked `+Name`.
+
+- A key that opens a group goes one level deeper; the line at the top shows the way there (`Shift Shift › w › Wiki git`).
+- A key that runs an action runs it and closes the panel.
+- **Backspace** goes back up a level; **Esc** closes.
+- A key that does nothing gives the panel a little shake (`ui.whichKeyShake`) and says so.
+- **Space** (or `/`) switches to the palette, to search every action by name: the way out when you don't know the key.
+- **`.`** opens the actions of the page in front: on the Wiki page it is the same as `w`, on Terminals `t`.
+- Next and previous (tabs, panes, back and forward) **keep the panel open** to press again: `t ] ] ]` moves three tabs
+  on. Any other key, or Esc, ends it.
+- An action that needs a choice (a terminal profile, a repository, a wiki page) lists the choices: **1–9** take one
+  straight away, typing narrows the list (digits too, once something is typed), ↑ ↓ and Enter choose. Backspace
+  takes back what was typed, then goes back to the group.
+- The panel waits `ui.whichKeyDelayMs` (250 ms) before it shows itself. Keys typed before then work all the same, so
+  a quick `w v` never flickers. 0 shows it at once.
+- Letters count with their case: `r p` pulls, `r P` pushes.
+
+Actions work on the window the panel was opened over: `w v` in a wiki window splits that window's wiki, `t ]` in a
+terminal window moves through its tabs.
+
+### The keys
+
+The top level is topics; every page lives under `g`.
+
+| Keys | | Keys | |
+|---|---|---|---|
+| `Space`, `/` | Search every action (the palette) | `.` | This page's actions |
+| `g` | Go to a page | `t` | Terminals |
+| `w` | Wiki | `r` | Repositories |
+| `a` | AI | `s` | Search |
+| `o` | Options and toggles | `?` | Every key, searchable |
+
+**`g`: go to a page.**
+`t` Terminals, `s` Search, `S` Settings, `w` Wiki, `W` Watching, `e` Events, `b` Dashboard, `l` Logs, `r` Repositories,
+`g` Git Activity, `i` C# Interactive, `c` Caffeine, `y` System, `a` AI Chat, `A` AI Workloads, `d` Data, `k` Dock,
+`p` Ports, `u` Startup, `n` today's note, `-` the page shown before. Custom pages and other plugins' pages get a free
+letter of their own name, which stays theirs.
+
+**`t`: terminals.**
+`n` new terminal, `p` new terminal from a profile…, `x` close the pane (or tab), `]` `[` next and previous tab,
+`r` rename the tab, `f` find a terminal…, `v` split right, `s` split down, `h` `j` `k` `l` the pane to the left,
+below, above, right, `=` even out the panes, `m` move the pane to its own tab, `b` the browser beside the tab.
+
+**`w`: wiki.**
+`f` find a page…, `F` find a page and open it in a new tab…, `n` new page…, `t` today's note, `w` save, `r` rename or
+move the page…, `T` new tab, `x` close the tab, `]` `[` next and previous tab, `h` `l` back and forward, `v` split
+right, `s` split down, `=` even out splits, `W` move the tab to a new window, `e` edit, `b` edit and preview side by
+side, `p` preview, `E` show or hide the explorer, `#` the tags, `y` copy the page's path.
+
+**`w g`: the wiki's git.**
+`c` commit all changes…, `r` review changes…, `h` history…, `b` branches…, `n` new branch…, `s` start keeping history
+with git.
+
+**`r`: repositories.** They work on the repository the Repositories page shows, or ask which.
+`o` open a repository…, `c` commit…, `p` pull, `P` push, `f` fetch, `s` stage all, `u` unstage all, `b` change
+branch…, `B` new branch…, `t` a terminal there, `e` its folder, `R` its remote in the browser, `W` Repositories in a
+new window.
+
+**`a`: AI.** `c` new chat, `h` ask about avamux…, `p` edit a picture….
+
+**`s`: search.** `s` everything (the Search page), `w` wiki pages…, `t` open terminals…, `r` repositories…, `c` every
+action (the palette), `k` every key.
+
+**`o`: options and toggles.** `b` boss screen, `c` caffeine on or off, `t` theme…, `n` compact navigation, `f` the
+wiki's formatting bar, `k` the palette key and mode (Settings).
+
+More pages get keys of their own over time. `avamux key list` always has the full list.
+
+## Your own keys
+
+Keys are yours to change in **`~/avamux.keys.json`**, beside `~/avamux.json` (and `~/avamux.keys.local.json` over it,
+for one machine). The file is watched; a change applies the next time the panel opens.
+
+```jsonc
+{
+  // Which-key: keys with spaces between them → the action. null takes a built-in key away.
+  "sequences": {
+    "g D": "page.plugin.data",
+    "w V": "wiki.split.right",
+    "t x": null
+  },
+  // Names for groups: your own, or new names for avamux's.
+  "groups": { "x": "Extras" }
+}
+```
+
+- Your keys win over avamux's. An action can have more than one path.
+- `avamux action list` gives every action's id. Pages are `page.<name>` (`page.wiki`), plugin pages
+  `page.plugin.<id>`, custom pages `page.custom.<id>`.
+- A key that can't be placed (an action that isn't there, a path running into a group) is skipped:
+  `avamux key conflicts` says which and why.
+- A `shortcuts` section is kept for what comes next: ordinary shortcuts (Ctrl+T and friends) made changeable the same
+  way.
+
+```sh
+avamux key list                         # every path, its action and where it comes from (default, file, plugin, auto)
+avamux key set "w V" wiki.split.right   # written to ~/avamux.keys.json
+avamux key disable "t x"                # take a built-in key away
+avamux key unset "t x"                  # take your entry out again: the built-in one applies
+avamux key reset                        # every which-key path out of the file
+avamux key conflicts
+avamux action list wiki                 # actions whose id, title or topic has "wiki"
+avamux action run wiki.split.right
+avamux action run terminal.newFromProfile --pick fish
+```
+
+## The palette
+
+It lists every action (with its which-key keys beside it, to learn them as you go), the terminal profiles, and as soon
+as you type, the wiki's pages. Type to narrow the list: every word typed has to be found in the title, in order, either
+as one piece or letter by letter (`nt` finds New Terminal). Words of the action's topic count too (`wiki split`), and
+so do its keys (`wv` finds Split Right). ↑ ↓ choose, Enter runs, Esc closes. An action that needs a choice shows the
+choices in the same list; Backspace with nothing typed goes back.
+
+`?` in which-key (or `s k`) opens the same list as keys first: every key path, searchable by keys or name.
+
+## For plugins
+
+A plugin adds actions with `AddAction` (see [Plugins](plugins.md#actions)). An action asks for a key path; it gets it
+when nothing else has it, or else a free letter beside it, and `~/avamux.keys.json` can give it any other.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `ui.commandPaletteKey` | `Shift Shift` | Opens the palette or which-key, as `ui.commandPaletteMode` says. Empty turns it off. |
+| `ui.commandPaletteMode` | `palette` | `palette` or `whichKey`. |
+| `ui.commandPaletteOtherKey` | (none) | Opens the other one. |
+| `ui.whichKeyDelayMs` | 250 | How long the panel waits before showing itself. |
+| `ui.whichKeyShake` | true | Shake when a key does nothing. |

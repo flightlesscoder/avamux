@@ -1073,6 +1073,34 @@ public sealed class RepositoriesPage : UserControl, IPage
         return menu;
     }
 
+    // ---- for commands (which-key, the palette) ----
+
+    /// <summary>The repository the page is showing or has selected, if there is one.</summary>
+    public RepoEntry? Current => CurrentRepo;
+
+    /// <summary>Does one of the page's repository actions: commit, pull, push, fetch, stage, unstage, branch, newBranch, terminal, folder, remote.</summary>
+    public async Task ActAsync(RepoEntry repo, string action)
+    {
+        switch (action)
+        {
+            case "commit": await CommitAsync(repo); break;
+            case "pull": await Network(repo, "Pulled", Repos.PullAsync); break;
+            case "push": await Network(repo, "Pushed", Repos.PushAsync); break;
+            case "fetch": await Network(repo, "Fetched", Repos.FetchAsync); break;
+            case "stage": await Repos.StageAllAsync(repo); Ui.Toast(this, "Staged everything", repo.Name); break;
+            case "unstage": await Repos.UnstageAllAsync(repo); Ui.Toast(this, "Unstaged everything", repo.Name); break;
+            case "branch": await ChangeBranchAsync(repo); break;
+            case "newBranch": await NewBranchAsync(repo, (await Repos.StatusAsync(repo)).Branch ?? "HEAD"); break;
+            case "terminal": OpenTerminalIn(repo); break;
+            case "folder": Shell.Open(repo.Path); break;
+            case "remote":
+                var url = RepoService.ToWebUrl(await Repos.RemoteUrlAsync(repo));
+                if (url is null) Ui.Toast(this, "No remote", $"{repo.Name} has no remote to open."); else Shell.Open(url);
+                break;
+            default: throw new ArgumentException($"No repository action \"{action}\".");
+        }
+    }
+
     private async Task Network(RepoEntry repo, string done, Func<RepoEntry, Task> action)
     {
         Ui.Toast(this, "Talking to the remote…", repo.Name);

@@ -249,6 +249,8 @@ public sealed class WikiPage : UserControl, IPage
     }
 
     internal WikiTagsPane TagsPane => _tagsPane;
+    /// <summary>Whether the left pane shows the tags (rather than the folders).</summary>
+    public bool IsShowingTags => _tagsPane.IsVisible;
 
     /// <summary>
     /// A see-through selection in the accent colour: the markdown's own colours stay readable under it (links are
@@ -345,6 +347,19 @@ public sealed class WikiPage : UserControl, IPage
         if (GroupOf(view) is { } g) Activate(g);
         OpenIn(path, place);
     }
+
+    // ---- for commands (which-key, the palette): the active group and tab ----
+
+    public void NewTab() => NewTab(_active);
+    public void CloseTab() { if (_active.Selected is { } tab) CloseTab(_active, tab); }
+    public void StepTab(int by) => _active.Step(by);
+    public void SplitActive(bool down) => Split(_active, down);
+    public void EvenOutSplits() => EvenOut();
+    public void MoveTabToWindow() { if (_active.Selected is { } tab) MoveTabOut(_active, tab, null); }
+    public Task NewPage() => NewPageAsync(CurrentPath is { } open ? FolderOf(open) : null);
+    public Task RenameCurrent() => CurrentPath is { } open ? RenameAsync(new WikiNode(Path.GetFileName(open), open, false, [])) : Task.CompletedTask;
+    /// <summary>Gives the keyboard to the active tab's editor (or the page, in preview).</summary>
+    public void FocusActive() => ActiveView?.FocusEditor();
 
     /// <summary>Edit (0), Split (1) or Preview (2) for the active tab; remembered for next time and for new tabs.</summary>
     public void SetMode(int mode) => ActiveView?.SetMode(mode);

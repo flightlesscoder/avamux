@@ -157,6 +157,8 @@ public sealed class MainWindow : AppWindow
         }
     }
     public string CurrentPage { get; private set; } = "terminals";
+    /// <summary>The page shown before the current one (for "go back to the last page").</summary>
+    public string? PreviousPage { get; private set; }
 
     public T? Page<T>(string key) where T : Control => GetOrCreate(key) as T;
 
@@ -419,6 +421,7 @@ public sealed class MainWindow : AppWindow
         foreach (var p in _pages.Values) p.IsVisible = ReferenceEquals(p, page);
         // Before the hidden pages' web views are taken off screen: browser panes kept alive move to the parking layer.
         Avamux.Browser.BrowserHost.Instance.Sync();
+        if (CurrentPage != key) PreviousPage = CurrentPage;
         CurrentPage = key;
         UpdateTitle();
         leaving?.OnHidden();

@@ -74,6 +74,51 @@ public static class TerminalLayout
         var tab = TabOf(pane);
         if (Trees.ContainsKey(tab)) FocusOf[tab] = pane;
     }
+    /// <summary>
+    /// The pane next to <paramref name="pane"/> in a direction (dx, dy: -1, 0 or 1), as the panes are laid out; null
+    /// when there is none that way.
+    /// </summary>
+    public static string? Neighbour(string pane, int dx, int dy)
+    {
+        var tab = TabOf(pane);
+        if (!Trees.TryGetValue(tab, out var tree)) return null;
+        var boxes = new Dictionary<string, (double L, double T, double R, double B)>();
+        void Lay(SplitNode n, double l, double t, double r, double b)
+        {
+            if (n.IsLeaf) { boxes[n.Id!] = (l, t, r, b); return; }
+            if (n.Down) { var m = t + (b - t) * n.Ratio; Lay(n.A!, l, t, r, m); Lay(n.B!, l, m, r, b); }
+            else { var m = l + (r - l) * n.Ratio; Lay(n.A!, l, t, m, b); Lay(n.B!, m, t, r, b); }
+        }
+        Lay(tree, 0, 0, 1, 1);
+        if (!boxes.TryGetValue(pane, out var from)) return null;
+        const double eps = 1e-6;
+        var (cx, cy) = ((from.L + from.R) / 2, (from.T + from.B) / 2);
+        string? best = null;
+        var bestScore = double.MaxValue;
+        foreach (var (id, box) in boxes)
+        {
+            if (id == pane) continue;
+            // Beyond the edge on that side, and overlapping across it.
+            double gap;
+            bool overlaps;
+            if (dx != 0)
+            {
+                gap = dx > 0 ? box.L - from.R : from.L - box.R;
+                overlaps = box.T < from.B - eps && box.B > from.T + eps;
+            }
+            else
+            {
+                gap = dy > 0 ? box.T - from.B : from.T - box.B;
+                overlaps = box.L < from.R - eps && box.R > from.L + eps;
+            }
+            if (gap < -eps || !overlaps) continue;
+            var across = dx != 0 ? Math.Abs((box.T + box.B) / 2 - cy) : Math.Abs((box.L + box.R) / 2 - cx);
+            var score = gap * 10 + across;
+            if (score < bestScore) { bestScore = score; best = id; }
+        }
+        return best;
+    }
+
     /// <summary>The tab's layout for the terminal page.</summary>
     public static JsonObject LayoutOf(string tab) => Trees.TryGetValue(tab, out var t) ? t.ToJson() : new JsonObject { ["id"] = tab };
 
@@ -504,6 +549,37 @@ public sealed class TerminalsPage : UserControl, IPage
 
     /// <summary>Gives back the browser pane shown in this page's dock (its window is closing).</summary>
     public void ReleaseBrowser() => _dock.Release();
+
+    // ---- for commands (which-key, the palette) ----
+
+    /// <summary>This window's tabs, in order.</summary>
+    public IReadOnlyList<TerminalSession> Tabs => Mine;
+    /// <summary>Closes the pane with the keyboard (the tab, when it is not split).</summary>
+    public void CloseFocused() { if (SelectedPane is { } pane) Manager.Close(pane); }
+    public void StepTab(int delta) => Step(delta);
+    public void SplitFocused(bool down) { if (SelectedPane is { } pane) SplitPane(pane, down); }
+    /// <summary>Gives the keyboard to the pane beside the current one; false when there is none that way.</summary>
+    public bool FocusNeighbour(int dx, int dy)
+    {
+        if (SelectedPane is not { } pane || TerminalLayout.Neighbour(pane, dx, dy) is not { } next) return false;
+        Select(next);
+        return true;
+    }
+    public void EvenOutPanes() { if (SelectedId is { } tab) TerminalLayout.EvenOut(tab); }
+    public void UnsplitFocused()
+    {
+        if (SelectedId is not { } tab || !TerminalLayout.IsSplit(tab) || SelectedPane is not { } pane) return;
+        TerminalLayout.Unsplit(pane);
+        Select(pane);
+    }
+    public void ToggleBrowserPane() => ToggleBrowser();
+    /// <summary>Starts renaming the selected tab, as a double-click on it does.</summary>
+    public void RenameSelected()
+    {
+        if (SelectedId is not { } tab || SelectedPane is not { } pane || Manager.Find(pane) is not { } s) return;
+        if (_tabs.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, tab)) is { Child: StackPanel row } && row.Children.OfType<TextBlock>().FirstOrDefault() is { } title)
+            BeginRename(s, row, title);
+    }
 
     private void Step(int delta)
     {

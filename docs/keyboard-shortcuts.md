@@ -10,8 +10,11 @@ for copy, paste, cut, select all and save, and in browser panes.
 |---|---|
 | Ctrl+Shift+B | The boss screen, and back (`ui.bossKey`; see [The window](window.md#the-boss-screen)) |
 | Esc | Leave the boss screen |
-| Shift Shift (pressed twice) | The command palette (`ui.commandPaletteKey`; see [The window](window.md#the-command-palette)) |
+| Shift Shift (pressed twice) | The command palette, or which-key (`ui.commandPaletteKey`, `ui.commandPaletteMode`; see [The command palette and which-key](command-palette.md)) |
 | ↑ ↓, Enter, Esc | Command palette: choose, run, close |
+| Space, Backspace, Esc | Which-key: search instead (the palette), back up a level, close |
+| `.` | Which-key: the actions of the page in front |
+| 1–9 | Which-key, when it asks for a choice: take that one (or type to narrow, Enter takes the first) |
 
 ## Terminals
 

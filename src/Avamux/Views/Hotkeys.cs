@@ -24,6 +24,8 @@ public static class Hotkeys
         string[] Cmd(params string[] keys) => mac ? keys : [];
         var boss = settings.Ui.BossKey?.Trim() ?? "";
         var palette = settings.Ui.CommandPaletteKey?.Trim() ?? "";
+        var other = settings.Ui.CommandPaletteOtherKey?.Trim() ?? "";
+        var whichKey = (settings.Ui.CommandPaletteMode ?? "").Trim().Replace("-", "").Equals("whichkey", StringComparison.OrdinalIgnoreCase);
         var linksInPane = settings.Browser.TerminalLinksInPane;
 
         return
@@ -35,9 +37,14 @@ public static class Hotkeys
                     : E("Boss key: switched off; set one under Settings → Window", "—"),
                 E("Leave the boss screen", "Esc"),
                 palette.Length > 0
-                    ? E("Command palette (a preview): go to a page, run an action, open a wiki page (Settings → Window)", palette)
+                    ? E(whichKey ? "Which-key: run actions by keys one after another, shown as you go (Settings → Window)" : "Command palette: go to a page, run an action, open a wiki page (Settings → Window)", palette)
                     : E("Command palette: switched off; set a key under Settings → Window", "—"),
+                .. other.Length > 0 ? [E(whichKey ? "Command palette (the second palette key)" : "Which-key (the second palette key)", other)] : Array.Empty<Entry>(),
                 E("Command palette: choose, run, close", "↑ ↓", "Enter", "Esc"),
+                E("Which-key: search every action instead, back up a level, close", "Space", "Backspace", "Esc"),
+                E("Which-key: the actions of the page in front", "."),
+                E("Which-key, when it asks for a choice: take one (or type to narrow, then Enter)", "1…9"),
+                E("Which-key: every key (and avamux key list)", "?"),
             ]),
             new("Terminals", "Every other key goes to the program running in the tab.",
             [

@@ -24,6 +24,14 @@ public interface IAppHost
     void OpenWikiPageIn(string path, string where) => OpenWikiPage(path);
     /// <summary>Opens Repositories in a new window, on one repository (null: all of them).</summary>
     void OpenRepositoriesWindow(string? id) { }
+    /// <summary>Opens the command palette (or the which-key panel) over the window in front; null opens what the palette key opens.</summary>
+    void OpenPalette(bool? whichKey) { }
+    /// <summary>The actions the palette and which-key panel offer (id, title, topic, keys), or null without a window.</summary>
+    System.Text.Json.Nodes.JsonNode? Actions() => null;
+    /// <summary>Runs an action over the main window; <paramref name="pick"/> answers one that asks for a choice.</summary>
+    Task<string> RunActionAsync(string id, string? pick) => throw new NotSupportedException("Actions need the running app.");
+    /// <summary>The which-key map: { keys: [...], conflicts: [...] }, or null without a window.</summary>
+    System.Text.Json.Nodes.JsonNode? KeyMap() => null;
     void SelectRepository(string? id);
     /// <summary>Runs a query in the Search tab.</summary>
     void Search(string query);

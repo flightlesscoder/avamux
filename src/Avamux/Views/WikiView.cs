@@ -643,8 +643,11 @@ public sealed class WikiView : UserControl
         _forwardButton.IsEnabled = _forward.Count > 0;
     }
 
-    private void GoBack() => Walk(_back, _forward);
-    private void GoForward() => Walk(_forward, _back);
+    public void GoBack() => Walk(_back, _forward);
+    public void GoForward() => Walk(_forward, _back);
+    internal WikiGitMenu Git => _git;
+    /// <summary>Saves unsaved edits (nothing happens when there are none, or the file can't be edited).</summary>
+    public void SaveNow() { if (IsDirty) Save(); }
 
     /// <summary>Moves to the newest entry of <paramref name="from"/> that still exists, leaving the current page on <paramref name="to"/>.</summary>
     private void Walk(List<string> from, List<string> to)
