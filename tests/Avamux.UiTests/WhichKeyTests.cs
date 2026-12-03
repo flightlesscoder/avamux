@@ -256,3 +256,111 @@ public sealed class WhichKeyTests
         panel.Close();
     }
 }
+
+/// <summary>A plugin with actions for the palette and which-key.</summary>
+public sealed class TestActionsPlugin : Avamux.Plugins.IAvamuxPlugin
+{
+    public static List<string> Ran { get; } = [];
+    public string Id => "test-actions";
+    public string Name => "Test actions";
+    public string Description => "Adds actions.";
+    public void Activate(Avamux.Plugins.IPluginContext context)
+    {
+        context.AddAction(new Avamux.Plugins.PluginAction { Id = "hello", Title = "Say Hello", Keys = "z h", Run = () => { Ran.Add("hello"); return Task.CompletedTask; } });
+        // Wants a key avamux has: gets a free one beside it.
+        context.AddAction(new Avamux.Plugins.PluginAction { Id = "split", Title = "Quack", Keys = "w v", Run = () => { Ran.Add("quack"); return Task.CompletedTask; } });
+    }
+    public void Deactivate() { }
+}
+
+public sealed class WhichKeyMapTests
+{
+    [AvaloniaFact]
+    public void Every_built_in_key_finds_its_place_and_each_page_group_exists()
+    {
+        using var h = new WikiHarness(w => w.Wiki.Write("Home", "# Home\n"), open: "Home.md");
+        var all = CommandCatalog.All();
+        var map = CommandCatalog.Map(all);
+        Assert.Empty(map.Conflicts);
+        Assert.Equal(all.Count(c => c.Keys is not null), map.PathsOf.Count);
+        // The page groups "." opens are groups of the map, with names.
+        foreach (var (page, path) in CommandCatalog.PageGroups)
+        {
+            var node = map.Root.Walk(path.Split(' '));
+            Assert.True(node is { IsGroup: true }, $"{page}: {path}");
+            Assert.False(string.IsNullOrEmpty(node!.Name), path);
+        }
+        // Every group the built-in keys make has a name.
+        void Named(Avamux.Core.Keys.KeyNode n)
+        {
+            foreach (var child in n.Children.Values.Where(c => c.IsGroup))
+            {
+                Assert.False(string.IsNullOrEmpty(child.Name), $"group \"{child.Path}\" has no name");
+                Named(child);
+            }
+        }
+        Named(map.Root);
+        // Ids are unique.
+        Assert.Equal(all.Count, all.Select(c => c.Id).Distinct().Count());
+    }
+
+    [AvaloniaFact]
+    public void A_plugins_actions_take_the_keys_they_ask_for_when_free_and_run_from_the_panel()
+    {
+        using var h = new WikiHarness(w => w.Wiki.Write("Home", "# Home\n"), open: "Home.md");
+        TestActionsPlugin.Ran.Clear();
+        h.Services.Plugins.AddBuiltIn(() => new TestActionsPlugin());
+        h.Services.Plugins.Start();
+        var map = CommandCatalog.Map();
+        Assert.Equal("z h", map.PathOf("plugin.test-actions.hello"));
+        var quack = map.PathOf("plugin.test-actions.split");
+        Assert.NotNull(quack);
+        Assert.NotEqual("w v", quack);
+        Assert.StartsWith("w ", quack);
+        Assert.Equal("wiki.split.right", map.Root.Walk(["w", "v"])!.CommandId);
+
+        var window = new WikiWindow("Home.md");
+        window.Show();
+        try
+        {
+            var panel = new WhichKeyWindow(new CommandContext(window));
+            panel.ShowOver(window);
+            h.Settle();
+            panel.Press("z");
+            panel.Press("h");
+            h.Settle(minMs: 50);
+            Assert.Equal(["hello"], TestActionsPlugin.Ran);
+            // Switched off, its actions go.
+            h.Services.Plugins.SetEnabled("test-actions", false);
+            Assert.Null(CommandCatalog.Map().PathOf("plugin.test-actions.hello"));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void An_action_that_cannot_run_here_says_why_and_the_window_actions_work_on_their_window()
+    {
+        using var h = new WikiHarness(w => w.Wiki.Write("Home", "# Home\n"), open: "Home.md");
+        var window = new WikiWindow("Home.md");
+        window.Show();
+        h.Settle();
+        var panel = new WhichKeyWindow(new CommandContext(window));
+        panel.ShowOver(window);
+        h.Settle();
+        panel.Press("B");
+        Assert.Contains(panel.Entries, e => e.Key == "r" && e.Title == "Reload");
+        panel.Press("r"); // no browser pane here
+        h.Settle();
+        Assert.True(panel.IsVisible);
+        Assert.True(panel.Revealed);
+        panel.Close();
+
+        var again = new WhichKeyWindow(new CommandContext(window));
+        again.ShowOver(window);
+        h.Settle();
+        again.Press("o");
+        again.Press("w");
+        h.Settle(minMs: 50);
+        Assert.False(window.IsVisible);
+    }
+}

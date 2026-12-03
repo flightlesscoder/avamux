@@ -325,6 +325,12 @@ public sealed class InteractivePage : UserControl, IPage
         foreach (var example in Examples) _ = Submit(example, remember: false);
     }
 
+    // ---- for commands (which-key, the palette) ----
+    public void ClearScreen() => ClearTerminal();
+    public void ResetSession() => Reset();
+    public void StopRunning() => _session.Stop();
+    public Task CopyAll() => App.Services.Host.SetClipboardAsync(_transcript.ToString());
+
     private void Reset()
     {
         _session.Reset();

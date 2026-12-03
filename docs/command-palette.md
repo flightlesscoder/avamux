@@ -40,15 +40,23 @@ terminal window moves through its tabs.
 
 ### The keys
 
-The top level is topics; every page lives under `g`.
+The top level is topics. Every page lives under `g`, and a page's actions sit under the same letter at the top: `g e`
+shows Events, `e n` adds an event; `g W` shows Watching, `W c` checks every watch. (Git Activity is the exception:
+`g g` shows it, `G` holds its actions.)
 
 | Keys | | Keys | |
 |---|---|---|---|
 | `Space`, `/` | Search every action (the palette) | `.` | This page's actions |
-| `g` | Go to a page | `t` | Terminals |
-| `w` | Wiki | `r` | Repositories |
-| `a` | AI | `s` | Search |
-| `o` | Options and toggles | `?` | Every key, searchable |
+| `g` | Go to a page | `?` | Every key, searchable |
+| `t` | Terminals | `w` | Wiki |
+| `r` | Repositories | `G` | Git Activity |
+| `e` | Events | `W` | Watching |
+| `b` | Dashboard | `l` | Logs |
+| `a` | AI Chat | `A` | AI Workloads |
+| `i` | C# Interactive | `y` | System |
+| `c` | Caffeine | `S` | Settings |
+| `s` | Search | `B` | Browser panes |
+| `o` | Options and windows | `d` `k` `p` `u` | Data, Dock, Ports, Startup (when their plugins are on) |
 
 **`g`: go to a page.**
 `t` Terminals, `s` Search, `S` Settings, `w` Wiki, `W` Watching, `e` Events, `b` Dashboard, `l` Logs, `r` Repositories,
@@ -59,13 +67,14 @@ letter of their own name, which stays theirs.
 **`t`: terminals.**
 `n` new terminal, `p` new terminal from a profile…, `x` close the pane (or tab), `]` `[` next and previous tab,
 `r` rename the tab, `f` find a terminal…, `v` split right, `s` split down, `h` `j` `k` `l` the pane to the left,
-below, above, right, `=` even out the panes, `m` move the pane to its own tab, `b` the browser beside the tab.
+below, above, right, `=` even out the panes, `m` move the pane to its own tab, `W` move the tab to a new window (or
+back to the main one), `b` the browser beside the tab.
 
 **`w`: wiki.**
 `f` find a page…, `F` find a page and open it in a new tab…, `n` new page…, `t` today's note, `w` save, `r` rename or
-move the page…, `T` new tab, `x` close the tab, `]` `[` next and previous tab, `h` `l` back and forward, `v` split
-right, `s` split down, `=` even out splits, `W` move the tab to a new window, `e` edit, `b` edit and preview side by
-side, `p` preview, `E` show or hide the explorer, `#` the tags, `y` copy the page's path.
+move the page…, `D` delete the page…, `T` new tab, `x` close the tab, `]` `[` next and previous tab, `h` `l` back and
+forward, `v` split right, `s` split down, `=` even out splits, `W` move the tab to a new window, `e` edit, `b` edit and
+preview side by side, `p` preview, `E` show or hide the explorer, `#` the tags, `y` copy the page's path.
 
 **`w g`: the wiki's git.**
 `c` commit all changes…, `r` review changes…, `h` history…, `b` branches…, `n` new branch…, `s` start keeping history
@@ -74,17 +83,55 @@ with git.
 **`r`: repositories.** They work on the repository the Repositories page shows, or ask which.
 `o` open a repository…, `c` commit…, `p` pull, `P` push, `f` fetch, `s` stage all, `u` unstage all, `b` change
 branch…, `B` new branch…, `t` a terminal there, `e` its folder, `R` its remote in the browser, `W` Repositories in a
-new window.
+new window; `v` then `c` `h` `b` `p` shows the changes, history, branches or pull requests.
 
-**`a`: AI.** `c` new chat, `h` ask about avamux…, `p` edit a picture….
+**`G`: Git Activity.** `r` read every repository now, `x` stop reading, `s` its settings, `f` the figures.
+
+**`e`: events.** `n` new event…, `s` schedule a script…, `t` start a timer…, `]` `[` next and previous month, week or
+day, `T` today, `m` `w` `d` month, week or day view, `f` find an event….
+
+**`W`: watching.** `n` add a watch…, `c` check every watch now, `C` check one now…, `f` find a watch…, `o` open a
+watch's link…, `e` edit the watch shown….
+
+**`b`: dashboard.** `r` reload, `d` developer tools, `s` the extra sources, `o` open it in the browser, `f` its
+folder, `e` edit it.
+
+**`l`: logs.** `r` reload the log shown, `f` the logs folder, `a` apply the retention limits now.
+
+**`a`: AI.** `c` new chat, `h` ask about avamux…, `f` find a chat…, `m` choose the model…, `x` stop the reply,
+`r` rename the chat…, `A` attach files…, `p` edit a picture….
+
+**`A`: AI Workloads.** `r` running, `p` profiles, `t` tasks, `m` models.
+
+**`i`: C# Interactive.** `l` empty the screen, `r` reset (forget every variable), `x` stop the running code, `y` copy
+everything.
+
+**`y`: system.** `p` processes by CPU, `m` processes by memory, `o` the overview, `s` map a folder's space….
+
+**`c`: caffeine.** `a` keep awake, `x` let it sleep, `t` keep awake while terminals are busy, `f` keep awake for a
+while….
+
+**`S`: settings.** `f` find a setting, `h` hotkeys, `t` the theme editor, `k` edit the key file, `o` the folder
+the settings files are in.
 
 **`s`: search.** `s` everything (the Search page), `w` wiki pages…, `t` open terminals…, `r` repositories…, `c` every
 action (the palette), `k` every key.
 
-**`o`: options and toggles.** `b` boss screen, `c` caffeine on or off, `t` theme…, `n` compact navigation, `f` the
-wiki's formatting bar, `k` the palette key and mode (Settings).
+**`B`: browser panes.** They work on the pane with the keyboard, or the one beside the terminal tab in front.
+`n` a new pane beside the tab, `b` show or hide it, `a` the address bar, `r` reload, `R` reload ignoring the cache,
+`h` `l` back and forward, `+` `-` `0` zoom in, out and back, `d` developer tools, `p` pick an element, `y` copy the
+address, `o` open in the system browser, `x` close the pane.
 
-More pages get keys of their own over time. `avamux key list` always has the full list.
+**`o`: options and windows.** `b` boss screen, `c` caffeine on or off, `t` theme…, `n` compact navigation,
+`f` the wiki's formatting bar, `k` the palette key and mode (Settings), `m` minimize the window, `M` maximize or
+restore it, `F` full screen, `w` close this window (not the main one), `]` `[` the next and previous avamux window.
+
+**`d`: Data.** `n` add a connection…, `r` run the query, `x` stop it, `s` save it to the wiki, `R` read the schema
+again. **`k`: Dock.** `r` read it again, `p` pin an app…, `a` apply the changes, `d` discard them. **`p`: Ports.**
+`r` read them again, `f` filter, `o` find the owners…. **`u`: Startup.** `n` run something at login…, `r` read them
+again.
+
+`avamux key list` always has the full list.
 
 ## Your own keys
 

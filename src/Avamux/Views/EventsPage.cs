@@ -154,6 +154,26 @@ public sealed class EventsPage : UserControl, IPage
         _ = EditAsync(e, e.Kind, null);
     }
 
+    // ---- for commands (which-key, the palette) ----
+
+    public Task StartTimer() => TimerAsync();
+    public Task NewEvent() => EditAsync(null, EventKind.Calendar, _selectedDay);
+    public Task NewTask() => EditAsync(null, EventKind.Task, null);
+    /// <summary>A month, week or day back (-1) or forward (1), as ‹ and › do.</summary>
+    public void StepView(int direction) => Step(direction);
+    public void GoToday()
+    {
+        _selectedDay = DateTime.Today;
+        _month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        _scrollPending = true;
+        Rebuild();
+    }
+    /// <summary>"month", "week" or "day", on the selected day.</summary>
+    public void ShowView(string name)
+    {
+        if (Enum.TryParse<CalendarView>(name, true, out var view)) SetView(view, _selectedDay);
+    }
+
     private void SetView(CalendarView view, DateTime day)
     {
         _view = view;

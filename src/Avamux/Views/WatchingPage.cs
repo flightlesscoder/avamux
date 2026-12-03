@@ -222,6 +222,12 @@ public sealed class WatchingPage : UserControl, IPage
         _ => "info",
     };
 
+    /// <summary>The "Add watch" dialog.</summary>
+    public Task AddWatch() => EditAsync(null);
+
+    /// <summary>The edit dialog of the watch shown.</summary>
+    public Task EditSelected() => _selectedId is { } id && Watches.Items.FirstOrDefault(w => w.Id == id) is { } w ? EditAsync(w) : Task.CompletedTask;
+
     private async Task DeleteAsync(WatchItem w)
     {
         if (await Ui.ConfirmAsync(Ui.Owner(this), "Delete watch", $"Delete the watch \"{w.Name}\"?"))

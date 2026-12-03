@@ -8,7 +8,7 @@ namespace Avamux.Views;
 /// avamux's own commands, with their which-key paths. Topics first: g goes to a page, t is terminals, w the wiki, r
 /// repositories, a AI, s search, o options; every page lives under g.
 /// </summary>
-internal static class BuiltInCommands
+internal static partial class BuiltInCommands
 {
     /// <summary>The letter under g for each page that has one of its own; other pages get a free one.</summary>
     private static readonly Dictionary<string, string> PageKeys = new()
@@ -44,7 +44,8 @@ internal static class BuiltInCommands
         };
     }
 
-    public static IEnumerable<AppCommand> Actions() => [.. Top(), .. Terminals(), .. Wiki(), .. Repositories(), .. Ai(), .. Search(), .. Options()];
+    public static IEnumerable<AppCommand> Actions() =>
+        [.. Top(), .. Terminals(), .. Wiki(), .. Repositories(), .. Ai(), .. Search(), .. Options(), .. PageActions(), .. Browser(), .. Windows()];
 
     // ---- the top level ----
 

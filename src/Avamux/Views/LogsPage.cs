@@ -119,6 +119,8 @@ public sealed class LogsPage : UserControl, IPage
     }
 
     public void OnShown() { RebuildFiles(); LoadSelected(); }
+    /// <summary>Reads the file shown again.</summary>
+    public void ReloadShown() => LoadSelected();
 
     /// <summary>Shows a log file, optionally filtered to the lines containing some text (used by Search).</summary>
     public void OpenFile(string path, string? filter = null)

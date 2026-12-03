@@ -116,13 +116,18 @@ public static class CommandCatalog
     public static readonly IReadOnlyDictionary<string, string> GroupNames = new Dictionary<string, string>
     {
         ["g"] = "Go to page", ["t"] = "Terminals", ["w"] = "Wiki", ["w g"] = "Wiki git", ["r"] = "Repositories",
-        ["a"] = "AI", ["s"] = "Search", ["o"] = "Options and toggles",
+        ["a"] = "AI", ["s"] = "Search", ["o"] = "Options and windows", ["r v"] = "Show",
+        ["e"] = "Events", ["W"] = "Watching", ["b"] = "Dashboard", ["l"] = "Logs", ["S"] = "Settings", ["c"] = "Caffeine",
+        ["y"] = "System", ["i"] = "C# Interactive", ["G"] = "Git Activity", ["A"] = "AI Workloads", ["B"] = "Browser panes",
+        ["d"] = "Data", ["k"] = "Dock", ["p"] = "Ports", ["u"] = "Startup",
     };
 
     /// <summary>The group of keys the "." key opens for a page: its actions.</summary>
     public static readonly IReadOnlyDictionary<string, string> PageGroups = new Dictionary<string, string>
     {
         ["terminals"] = "t", ["wiki"] = "w", ["repositories"] = "r", ["chat"] = "a", ["search"] = "s",
+        ["events"] = "e", ["watching"] = "W", ["dashboard"] = "b", ["logs"] = "l", ["settings"] = "S", ["caffeine"] = "c",
+        ["system"] = "y", ["interactive"] = "i", ["activity"] = "G", ["workloads"] = "A",
     };
 
     public static List<AppCommand> All()

@@ -25,6 +25,16 @@ public sealed class PortsPlugin : IAvamuxPlugin
             CreateView = () => new PortsPage(look, catalog, actions),
         });
         foreach (var c in Commands(actions)) context.AddCommand(c);
+        context.AddAction(new PluginAction { Id = "reload", Title = "Read the Ports Again", Keys = "p r", Icon = "refresh", Page = "ports", Run = () => On(context, p => p.Reload()) });
+        context.AddAction(new PluginAction { Id = "filter", Title = "Filter the Ports", Keys = "p f", Icon = "magnify", Page = "ports", Run = () => On(context, p => { p.FocusFilter(); return Task.CompletedTask; }) });
+        context.AddAction(new PluginAction { Id = "owners", Title = "Find the Owners…", Keys = "p o", Icon = "shield", Page = "ports", Run = () => On(context, p => p.FindOwners()) });
+    }
+
+    /// <summary>Shows the page, then does something on it (an action of the palette or which-key).</summary>
+    private static Task On(IPluginContext context, Func<PortsPage, Task> act)
+    {
+        context.Navigate("ports");
+        return PortsPage.Last is { } page ? act(page) : Task.CompletedTask;
     }
 
     public void Deactivate() => _context = null;

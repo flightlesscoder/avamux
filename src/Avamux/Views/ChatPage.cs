@@ -310,8 +310,6 @@ public sealed partial class ChatPage : UserControl, IPage
 
     public void OnShown() { RefreshList(); _input.Focus(); }
 
-    /// <summary>The chat shown, if any.</summary>
-    public string? CurrentChat => _chatId;
 
     // ---- the list ----
 
@@ -510,6 +508,16 @@ public sealed partial class ChatPage : UserControl, IPage
     }
 
     /// <summary>Stops the reply; what was waiting to be sent goes back into the message box.</summary>
+    // ---- for commands (which-key, the palette) ----
+
+    /// <summary>The chat shown, if any.</summary>
+    public string? CurrentChat => _chatId;
+    /// <summary>Chooses the model (agent, preset) of the chat shown, as Ctrl+M does.</summary>
+    public Task ChooseModel() => _choice.IsEffectivelyVisible ? ChooseAsync() : Task.CompletedTask;
+    public Task StopReply() => _chatId is { } id ? StopAsync(id) : Task.CompletedTask;
+    public Task RenameCurrent() => RenameAsync(_chatId);
+    public Task AttachFiles() => PickFilesAsync();
+
     private Task StopAsync(string id)
     {
         var waiting = Chats.TakeQueued(id);

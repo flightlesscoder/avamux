@@ -93,6 +93,10 @@ public sealed class SystemPage : UserControl, IPage, ISubPage
         PageTitle.SetDetail(this, "Processes");
     }
 
+    /// <summary>Asks for a folder and maps the space taken in it.</summary>
+    public Task ScanFolder() => ScanFolderAsync();
+    public void ShowCards() => ShowOverview();
+
     private void ShowOverview()
     {
         _processes.IsVisible = false;

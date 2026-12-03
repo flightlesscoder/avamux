@@ -20,8 +20,15 @@ internal sealed class StartupPage : UserControl, IPageVisibility
     private List<StartupItem> _items = [];
     private bool _loading;
 
+    /// <summary>The page last made, for the palette's and which-key's actions.</summary>
+    internal static StartupPage? Last { get; private set; }
+
+    internal Task Add() => EditAsync(null);
+    internal Task Reload() => LoadAsync();
+
     public StartupPage(Look look, StartupCatalog catalog, SnapshotStore snapshots, DailyCheck? daily = null)
     {
+        Last = this;
         _look = look;
         _catalog = catalog;
         _status = look.Text("", 12, "dim");

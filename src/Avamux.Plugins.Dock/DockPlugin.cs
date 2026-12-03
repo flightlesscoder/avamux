@@ -81,6 +81,17 @@ public sealed class DockPlugin : IAvamuxPlugin
             CreateView = () => new DockPage(look, service),
         });
         foreach (var c in Commands()) context.AddCommand(c);
+        context.AddAction(new PluginAction { Id = "reload", Title = "Read the Dock Again", Keys = "k r", Icon = "refresh", Page = "dock", Run = () => On(context, p => p.Reload()) });
+        context.AddAction(new PluginAction { Id = "apply", Title = "Apply the Changes", Keys = "k a", Icon = "check", Page = "dock", Run = () => On(context, p => p.Apply()) });
+        context.AddAction(new PluginAction { Id = "discard", Title = "Discard the Changes", Keys = "k d", Icon = "undo", Page = "dock", Run = () => On(context, p => { p.Discard(); return Task.CompletedTask; }) });
+        context.AddAction(new PluginAction { Id = "pin-app", Title = "Pin an App…", Keys = "k p", Icon = "plus", Page = "dock", Run = () => On(context, p => p.PinApp()) });
+    }
+
+    /// <summary>Shows the page, then does something on it (an action of the palette or which-key).</summary>
+    private static Task On(IPluginContext context, Func<DockPage, Task> act)
+    {
+        context.Navigate("dock");
+        return DockPage.Last is { } page ? act(page) : Task.CompletedTask;
     }
 
     public void Deactivate() => _context = null;

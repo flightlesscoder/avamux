@@ -357,6 +357,7 @@ public sealed class WikiPage : UserControl, IPage
     public void EvenOutSplits() => EvenOut();
     public void MoveTabToWindow() { if (_active.Selected is { } tab) MoveTabOut(_active, tab, null); }
     public Task NewPage() => NewPageAsync(CurrentPath is { } open ? FolderOf(open) : null);
+    public Task DeleteCurrent() => CurrentPath is { } open ? DeleteAsync(new WikiNode(Path.GetFileName(open), open, false, [])) : Task.CompletedTask;
     public Task RenameCurrent() => CurrentPath is { } open ? RenameAsync(new WikiNode(Path.GetFileName(open), open, false, [])) : Task.CompletedTask;
     /// <summary>Gives the keyboard to the active tab's editor (or the page, in preview).</summary>
     public void FocusActive() => ActiveView?.FocusEditor();

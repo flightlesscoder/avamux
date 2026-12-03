@@ -110,6 +110,9 @@ public sealed class DashboardPage : UserControl, IPage
         catch (Exception ex) { Log.Warn("dashboard", "Reload failed: " + ex.Message); }
     }
 
+    /// <summary>Shows or hides the panel of extra CSS/JS sources.</summary>
+    public void ToggleSources() => _panel.IsVisible = !_panel.IsVisible;
+
     public void OpenDevTools()
     {
         if (!App.Services.Config.Settings.Dashboard.DeveloperTools) { Ui.Toast(this, "Developer tools are switched off", "Turn on dashboard.developerTools in Settings and restart avamux."); return; }
