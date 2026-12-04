@@ -67,16 +67,29 @@ public static class Log
         }
     }
 
+    /// <summary>Lines about what the app was doing (the page in front, the plugins on), added to every crash report.</summary>
+    public static Func<string>? CrashContext { get; set; }
+
     /// <summary>Writes a crash report file and returns its path.</summary>
     public static string? WriteCrash(string crashDir, string source, Exception? ex)
     {
         try
         {
             Directory.CreateDirectory(crashDir);
-            var path = Path.Combine(crashDir, $"crash-{DateTime.Now:yyyyMMdd-HHmmss}-{Environment.ProcessId}.log");
-            File.WriteAllText(path,
-                $"{DateTime.Now:O}\nSource: {source}\nVersion: {typeof(Log).Assembly.GetName().Version}\nOS: {Environment.OSVersion}\n" +
-                $"Runtime: {Environment.Version}\n\n{ex}\n\n--- recent log ---\n{string.Join('\n', Recent().TakeLast(200))}\n");
+            var now = DateTime.Now;
+            var path = Path.Combine(crashDir, $"crash-{now:yyyyMMdd-HHmmss}-{Environment.ProcessId}.log");
+            var sb = new System.Text.StringBuilder();
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $"{now:O}\nSource: {source}\nVersion: {CrashReports.Version}\n");
+            try
+            {
+                using var me = System.Diagnostics.Process.GetCurrentProcess();
+                sb.Append(System.Globalization.CultureInfo.InvariantCulture, $"Ran for: {TimeSpan.FromSeconds(Math.Round((now - me.StartTime).TotalSeconds)):c}\nMemory: {me.WorkingSet64 / 1048576} MB\n");
+            }
+            catch { }
+            CrashReports.AppendEnvironment(sb);
+            try { if (CrashContext?.Invoke() is { Length: > 0 } context) sb.Append(context.TrimEnd()).Append('\n'); } catch { }
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $"\n{ex}\n\n--- recent log ---\n{string.Join('\n', Recent().TakeLast(200))}\n");
+            File.WriteAllText(path, sb.ToString());
             return path;
         }
         catch { return null; }

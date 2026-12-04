@@ -38,7 +38,13 @@ public partial class App : Application
                 var file = Log.WriteCrash(Services.Paths.CrashDir, "UI thread", e.Exception);
                 Log.Error("app", $"Unhandled UI exception (report: {file})", e.Exception);
                 e.Handled = true;
+                if (file is not null) Views.CrashDialog.ShowLive(file, e.Exception);
             };
+            Log.CrashContext = CrashContext;
+            // Themed now, so the crash dialog below looks like the rest of avamux.
+            Views.ThemeManager.Initialize(this);
+            Services.Config.Changed += () => Dispatcher.UIThread.Post(() => Views.ThemeManager.Apply(this));
+            ReportLastCrash(desktop);
             Services.Plugins.Ui = new Views.AppPluginUi();
             // They ship switched off; Settings → Plugins (or `avamux plugin enable <id>`) switches them on.
             Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.AiActions.AiActionsPlugin(), startsOff: true);
@@ -48,8 +54,6 @@ public partial class App : Application
             // The web server must be listening before any web view navigates to it.
             Services.StartAsync().GetAwaiter().GetResult();
             Timeline.Note("services started");
-            Views.ThemeManager.Initialize(this);
-            Services.Config.Changed += () => Dispatcher.UIThread.Post(() => Views.ThemeManager.Apply(this));
             Views.CommandPalette.Install();
             Views.AppKeys.Install();
             var window = new MainWindow();
@@ -68,14 +72,56 @@ public partial class App : Application
             desktop.ShutdownMode = Avalonia.Controls.ShutdownMode.OnMainWindowClose;
             Avamux.Browser.BrowserHost.Instance.Start();
             Avamux.Core.Terminal.TerminalManager.TabOf = Views.TerminalLayout.TabOf;
-            _ipc = new IpcServer(Services.Paths.SocketPath, Services.Commands);
-            _ipc.Start();
+            if (_ipc is null)
+            {
+                _ipc = new IpcServer(Services.Paths.SocketPath, Services.Commands);
+                _ipc.Start();
+            }
             Timeline.Note("commands ready");
             desktop.ShutdownRequested += (_, _) => Shutdown();
             desktop.Exit += (_, _) => Shutdown();
             QuitOnSigterm(desktop);
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// How the last run ended. A crash report not shown yet (one written for a run that ended without a word
+    /// included) comes up now, before anything starts, so a crash at startup cannot hide it; it can also start this
+    /// run without plugins.
+    /// </summary>
+    private void ReportLastCrash(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        try
+        {
+            var report = Services.Crashes.CheckLastRun(Services.Config.Settings.Logs.ShowCrashReports);
+            Timeline.Note("last run checked");
+            if (report is null) return;
+            Log.Info("app", $"Showing the crash report {report.Name}");
+            // Answer on the socket while it is up, so starting avamux again finds this one instead of starting a second.
+            _ipc = new IpcServer(Services.Paths.SocketPath, Services.Commands);
+            _ipc.Start();
+            // The dialog is the only window yet: closing it must not end the app (the main window sets this again).
+            desktop.ShutdownMode = Avalonia.Controls.ShutdownMode.OnExplicitShutdown;
+            if (Views.CrashDialog.ShowAtStartup(report) == Views.CrashDialog.Outcome.WithoutPlugins) Services.Plugins.SkipThisRun = true;
+            Timeline.Note("crash report closed");
+        }
+        catch (Exception ex) { Log.Error("app", "Could not check how the last run ended", ex); }
+    }
+
+    /// <summary>What a crash report says about the app beyond the error: the page in front, the theme, the plugins on.</summary>
+    private static string CrashContext()
+    {
+        var lines = new List<string>();
+        try { lines.Add("Page: " + Services.Host.CurrentPage); } catch { }
+        try { lines.Add("Theme: " + Services.Config.Settings.Theme.Name); } catch { }
+        try
+        {
+            var on = Services.Plugins.Entries.Where(e => e.Enabled && e.Source != Avamux.Core.Plugins.PluginSource.Page).Select(e => $"{e.Id} {e.Version}".Trim()).ToList();
+            lines.Add("Plugins on: " + (on.Count == 0 ? "none" : string.Join(", ", on)) + (Services.Plugins.SkipThisRun ? " (not loaded this run)" : ""));
+        }
+        catch { }
+        return string.Join('\n', lines);
     }
 
     /// <summary>
@@ -96,6 +142,7 @@ public partial class App : Application
             _ = Task.Delay(TimeSpan.FromSeconds(10)).ContinueWith(_ =>
             {
                 Log.Warn("app", "SIGTERM: still running after 10 s, exiting");
+                Services.Crashes.MarkCleanExit();
                 Environment.Exit(143);
             }, TaskScheduler.Default);
         });
@@ -117,6 +164,7 @@ public partial class App : Application
         }
         catch { }
         Timeline.Note("services closed");
+        Services.Crashes.MarkCleanExit();
         Timeline.Save();
     }
 }

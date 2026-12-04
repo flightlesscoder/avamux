@@ -115,6 +115,7 @@ public sealed class SettingsPage : UserControl, IPage
         ["logs.maxAgeDays"] = ("Maximum age (days)", "Files older than this are deleted. 0 keeps them forever."),
         ["logs.maxFileCount"] = ("Maximum number of files", "0 means no limit."),
         ["logs.maxFileSizeMb"] = ("Maximum app log file size (MB)", "The app log rolls over to a new file at this size."),
+        ["logs.showCrashReports"] = ("Show crash reports", "After avamux crashes or closes unexpectedly, show the report the next time it starts (at once, for an error it carried on after), with a way to report it on GitHub or save it. Each report is shown once; all of them stay in Logs → Crashes."),
         ["dashboard.port"] = ("Local port", "Port of the local web server (dashboard and terminals). 0 picks a free one. Applies after a restart."),
         ["dashboard.allowAppControl"] = ("Allow app control from JavaScript", "Lets scripts on the dashboard page run avamux commands."),
         ["dashboard.developerTools"] = ("Developer tools", "Enable the web inspector. Applies after a restart."),

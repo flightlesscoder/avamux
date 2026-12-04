@@ -91,6 +91,31 @@ public class PluginTests
     }
 
     [Fact]
+    public async Task Starting_without_plugins_after_a_crash_loads_none_this_run_and_changes_nothing_for_the_next()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new TestMenuPlugin());
+        app.Plugins.SkipThisRun = true;
+        app.Plugins.Start();
+        var entry = app.Plugins.Get("test-menu");
+        Assert.True(entry.Enabled);
+        Assert.Contains("without plugins", entry.Error);
+        Assert.Empty(app.Plugins.MenuItems(Editor()));
+        // Switched on by hand, it loads.
+        app.Plugins.SetEnabled("test-menu", true);
+        Assert.Null(entry.Error);
+        Assert.Single(app.Plugins.MenuItems(Editor()));
+        app.Plugins.SetEnabled("test-menu", false);
+        app.Plugins.SetEnabled("test-menu", true);
+
+        await using var again = new AppServices(box.Paths);
+        again.Plugins.AddBuiltIn(() => new TestMenuPlugin());
+        again.Plugins.Start();
+        Assert.Single(again.Plugins.MenuItems(Editor()));
+    }
+
+    [Fact]
     public async Task A_built_in_plugin_that_starts_off_stays_off_until_switched_on_and_then_stays_on()
     {
         using var box = new Sandbox();

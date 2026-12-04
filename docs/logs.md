@@ -22,6 +22,10 @@ Logs are pruned by age, then by count, then by total size:
 | `logs.maxTotalSizeMb` | 200 | All logs together stay under this. |
 | `logs.maxFileSizeMb` | 10 | One app log file grows to this before a new one starts. |
 | `logs.level` | `info` | How much the app log records: `debug`, `info`, `warn` or `error`. |
+| `logs.showCrashReports` | true | Show [the crash dialog](troubleshooting.md#the-crash-dialog) after a crash. The reports are kept either way. |
+
+A crash report open in the viewer has a bug button beside Reload: it opens the report in the crash dialog, to report
+it on GitHub, save it or copy it.
 
 ## From the command line
 

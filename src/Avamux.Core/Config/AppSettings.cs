@@ -105,6 +105,8 @@ public sealed class LogSettings
     public int MaxAgeDays { get; set; } = 30;
     public int MaxFileCount { get; set; } = 500;
     public int MaxFileSizeMb { get; set; } = 10;
+    /// <summary>After a crash, show the report (at the next start, or at once for an error avamux survived).</summary>
+    public bool ShowCrashReports { get; set; } = true;
 }
 
 public sealed class DashboardSettings
