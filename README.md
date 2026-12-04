@@ -33,7 +33,7 @@ to use the CLI as `avamux`. The load tests, the startup suite and the other opt-
 | [Watching](docs/watches.md) | Periodic checks (pull requests, work items, pipelines, any script) with a status, a summary and a list of items. |
 | [Dashboard](docs/dashboard.md) | Your own HTML, CSS and JavaScript page, which can run any avamux command. |
 | [Search](docs/search.md) | One box over wiki pages, tags, events, watches, terminals, repositories, logs and settings. |
-| [Logs](docs/logs.md) | App logs, crash reports, the scrollback of ended terminals and script output, kept within size and age limits. |
+| [Logs](docs/logs.md) | App logs, crash reports, the scrollback of ended terminals and script output, kept within size and age limits. After a crash, the next start shows the report, to [report on GitHub](docs/troubleshooting.md#the-crash-dialog) or save. |
 | [System](docs/system.md) | CPU, memory, GPUs, network and volumes, and a treemap of what takes the space on any disk. |
 | [Caffeine](docs/caffeine.md) | Keeps the computer awake: until you stop it, for a while, or while terminals are busy. |
 | [C# Interactive](docs/csharp-interactive.md) | A C# prompt inside the running app, beside a screen of live controls built from your code and XAML. |

@@ -32,6 +32,7 @@ public sealed class AppServices : IAsyncDisposable
         ApplyLogSettings();
         Config.Changed += ApplyLogSettings;
         Logs = new LogStore(Paths, Config);
+        Crashes = new CrashReports(Paths);
         ThemeFiles = new ThemeStore(Paths.ThemesDir, publish: true);
         Ui = new UiStateStore(Paths, () => Config.Settings.Wiki.RememberedPositions);
         Keys = new Keys.KeyFileStore(Paths);
@@ -84,6 +85,8 @@ public sealed class AppServices : IAsyncDisposable
     public AppPaths Paths { get; }
     public ConfigService Config { get; }
     public LogStore Logs { get; }
+    /// <summary>Crash reports: how the last run ended, and which reports were shown.</summary>
+    public CrashReports Crashes { get; }
     public UiStateStore Ui { get; }
     /// <summary>The user's key file (which-key paths now, shortcuts later).</summary>
     public Keys.KeyFileStore Keys { get; }

@@ -101,6 +101,12 @@ public sealed class PluginService
 
     public IPluginUi Ui { get; set; } = new NullPluginUi();
 
+    /// <summary>
+    /// List the plugins but switch none on, for this run only: chosen in the crash dialog when the last run ended soon
+    /// after it started, in case a plugin did it. Each one can still be switched on by hand.
+    /// </summary>
+    public bool SkipThisRun { get; set; }
+
     /// <summary>Raised when plugins are added, removed, switched on or off, or their menus or providers change.</summary>
     public event Action? Changed;
 
@@ -134,7 +140,12 @@ public sealed class PluginService
         }
         ScanFolder();
         SyncPages();
-        foreach (var e in Entries.Where(e => e.Enabled)) Activate(e);
+        foreach (var e in Entries.Where(e => e.Enabled))
+        {
+            if (SkipThisRun && e.Source != PluginSource.Page) { e.Error = "Not switched on: avamux started without plugins this time, after a crash. Switch it off and on again to load it."; continue; }
+            Activate(e);
+        }
+        if (SkipThisRun) Log.Warn("plugin", "Started without plugins this time (chosen in the crash dialog).");
         Diagnostics.Timeline.Note("watch plugins loaded", Entries.Count(e => e.WatchOnly.Count > 0).ToString());
         Diagnostics.Timeline.Note("plugins loaded", Entries.Count.ToString());
         Changed?.Invoke();

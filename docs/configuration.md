@@ -113,6 +113,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `logs.maxAgeDays` | 30 | |
 | `logs.maxFileCount` | 500 | |
 | `logs.maxFileSizeMb` | 10 | |
+| `logs.showCrashReports` | true | [The crash dialog](troubleshooting.md#the-crash-dialog) |
 | **dashboard** | | [Dashboard](dashboard.md#settings) |
 | `dashboard.port` | 47600 | |
 | `dashboard.allowAppControl` | true | |
@@ -185,6 +186,8 @@ Everything avamux keeps that is not a setting lives in one folder: `~/.local/sha
 | `git-activity.json` | Git Activity's settings. |
 | `wiki-tags.json` | The wiki's tag index. |
 | `ui-state.json` | Scroll positions, widths and other things the window remembers. |
+| `running.json` | Left while avamux runs and removed when it closes; still there at the next start means the last run [did not close normally](troubleshooting.md#avamux-crashed). |
+| `crash-reports.json` | Which crash reports the crash dialog has shown. |
 | `avamux.sock` | The control socket the CLI talks to (see [CLI](cli.md)). |
 
 Backing up this folder and your `~/avamux*.json` files keeps everything.

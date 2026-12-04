@@ -23,6 +23,7 @@ public sealed class LogsPage : UserControl, IPage
     private readonly TextBlock _usage = new() { Foreground = Ui.Dim, FontSize = 12 };
     private readonly ProgressBar _usageBar = new() { Height = 4, MinWidth = 0, Minimum = 0, Maximum = 100 };
     private readonly Button _delete;
+    private readonly Button _report;
     private string _selected = Live;
     private string _text = "";
     private bool _building;
@@ -43,6 +44,8 @@ public sealed class LogsPage : UserControl, IPage
         };
         _filter.TextChanged += (_, _) => ShowText();
         _delete = Ui.IconButton(Icons.Delete, "Delete this file", () => _ = DeleteSelectedAsync());
+        _report = Ui.IconButton(Icons.Bug, "Report this crash on GitHub, save or copy it (the crash dialog)",
+            () => { if (_selected != Live) _ = Ui.TryAsync(this, () => CrashDialog.ShowAsync(Ui.Owner(this), _selected), "Could not open the report"); });
         ScrollViewer.SetHorizontalScrollBarVisibility(_viewer, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
 
         var left = new DockPanel
@@ -81,6 +84,7 @@ public sealed class LogsPage : UserControl, IPage
                         Children =
                         {
                             Ui.Row(4, _filter,
+                                _report,
                                 Ui.IconButton(Icons.Refresh, "Reload", LoadSelected),
                                 Ui.IconButton(Icons.OpenInNew, "Open with the default application", () => { if (_selected != Live) Shell.Open(_selected); }),
                                 _delete).Dock(Dock.Right),
@@ -196,6 +200,7 @@ public sealed class LogsPage : UserControl, IPage
     private void LoadSelected()
     {
         _delete.IsEnabled = _selected != Live;
+        _report.IsVisible = _selected != Live && Path.GetDirectoryName(Path.GetFullPath(_selected)) == Path.GetFullPath(App.Services.Paths.CrashDir);
         if (_selected == Live)
         {
             _title.Text = "Live app log";
