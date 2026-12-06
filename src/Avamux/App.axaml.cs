@@ -41,6 +41,7 @@ public partial class App : Application
                 if (file is not null) Views.CrashDialog.ShowLive(file, e.Exception);
             };
             Log.CrashContext = CrashContext;
+            Views.WebViewDispatchGuard.Install();
             // Themed now, so the crash dialog below looks like the rest of avamux.
             Views.ThemeManager.Initialize(this);
             Services.Config.Changed += () => Dispatcher.UIThread.Post(() => Views.ThemeManager.Apply(this));
@@ -103,8 +104,18 @@ public partial class App : Application
             _ipc.Start();
             // The dialog is the only window yet: closing it must not end the app (the main window sets this again).
             desktop.ShutdownMode = Avalonia.Controls.ShutdownMode.OnExplicitShutdown;
-            if (Views.CrashDialog.ShowAtStartup(report) == Views.CrashDialog.Outcome.WithoutPlugins) Services.Plugins.SkipThisRun = true;
+            var outcome = Views.CrashDialog.ShowAtStartup(report);
             Timeline.Note("crash report closed");
+            if (outcome == Views.CrashDialog.Outcome.WithoutPlugins) Services.Plugins.SkipThisRun = true;
+            if (outcome == Views.CrashDialog.Outcome.Quit)
+            {
+                // Nothing has started yet but the socket.
+                Log.Info("app", "Quit while the crash report was open");
+                _ipc.Dispose();
+                Services.Crashes.MarkCleanExit();
+                Timeline.Save();
+                Environment.Exit(0);
+            }
         }
         catch (Exception ex) { Log.Error("app", "Could not check how the last run ended", ex); }
     }
