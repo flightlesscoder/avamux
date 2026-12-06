@@ -18,7 +18,7 @@ namespace Avamux.Views;
 /// </summary>
 public static class CrashDialog
 {
-    public enum Outcome { Continue, WithoutPlugins }
+    public enum Outcome { Continue, WithoutPlugins, Quit }
 
     private static bool _open;
     private static readonly HashSet<string> ShownThisRun = [];
@@ -36,14 +36,24 @@ public static class CrashDialog
         dlg.Closed += (_, _) => done.Cancel();
         App.Services.Crashes.MarkSeen(report.Name);
         _open = true;
+        // The socket is already up: `avamux app quit` closes the dialog and ends this run, and starting avamux again
+        // (`app activate`) brings the dialog forward. There is no main window to do either yet.
+        var host = App.Services.Host;
+        App.Services.Host = new StartupHost(dlg, () => result = Outcome.Quit);
         try
         {
             dlg.Show();
             dlg.Activate();
             Dispatcher.UIThread.MainLoop(done.Token);
         }
-        finally { _open = false; }
+        finally { _open = false; App.Services.Host = host; }
         return result;
+    }
+
+    private sealed class StartupHost(Window dialog, Action quitting) : NullAppHost
+    {
+        public override void Activate() => Dispatcher.UIThread.Post(dialog.Activate);
+        public override void Quit() => Dispatcher.UIThread.Post(() => { quitting(); dialog.Close(); });
     }
 
     /// <summary>An error on the UI thread that avamux carried on after: shown once per kind of error per run, one at a time.</summary>

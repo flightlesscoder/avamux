@@ -54,6 +54,7 @@ internal static class Program
         {
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
             Avamux.Core.Diagnostics.Timeline.Note("exit");
+            if (OperatingSystem.IsLinux()) ExitWithoutExitHandlers(0);
             return 0;
         }
         catch (Exception ex)
@@ -62,6 +63,24 @@ internal static class Program
             Console.Error.WriteLine($"avamux crashed: {ex.Message}\nCrash report: {file}");
             return 1;
         }
+    }
+
+    [DllImport("libc", EntryPoint = "_exit")]
+    private static extern void _exit(int status);
+
+    /// <summary>
+    /// Ends the process once avamux has shut down, without libc's exit handlers. WebKitGTK registers one that disposes
+    /// its web context, and it runs on the main thread, while WebKit's objects belong to the GTK thread that Avalonia's
+    /// web views run on. WTF asserts on the foreign atom-string table and aborts. About one quit in six ended in
+    /// SIGABRT and a core dump (2026-12-06), after the clean-exit marker, so the crash dialog never showed it. All of
+    /// avamux's own shutdown has already run by now (services closed, logs written), and nothing in avamux hooks
+    /// ProcessExit.
+    /// </summary>
+    private static void ExitWithoutExitHandlers(int code)
+    {
+        Avamux.Core.Diagnostics.Timeline.Save();
+        try { Console.Out.Flush(); Console.Error.Flush(); } catch { }
+        _exit(code);
     }
 
     public static AppBuilder BuildAvaloniaApp() =>
