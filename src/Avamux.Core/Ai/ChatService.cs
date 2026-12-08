@@ -680,6 +680,16 @@ public sealed class ChatService : IAsyncDisposable
     /// </summary>
     private async Task<Live> LiveForAsync(AiChat c, List<AiChatMessage> before, bool fork, string? forkToken)
     {
+        // A warm-up and a message at the same moment would each start a session (one left running, unused): one at a time.
+        await _liveGate.WaitAsync();
+        try { return await LiveForCoreAsync(c, before, fork, forkToken); }
+        finally { _liveGate.Release(); }
+    }
+
+    private readonly SemaphoreSlim _liveGate = new(1, 1);
+
+    private async Task<Live> LiveForCoreAsync(AiChat c, List<AiChatMessage> before, bool fork, string? forkToken)
+    {
         // Which provider conversation to continue: the one the last reply on this branch was written in.
         var lastReply = before.LastOrDefault(m => m.Role == "assistant" && m.ProviderId == c.ProviderId && m.ProviderSession is not null);
         var resume = lastReply?.ProviderSession;
