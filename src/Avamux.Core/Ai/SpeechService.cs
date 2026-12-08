@@ -12,7 +12,8 @@ public enum SpeechState { Off, Starting, Ready, Speaking }
 
 /// <summary>
 /// A voice to speak with other than the settings' (a plugin's character, say): each part left null is the setting's.
-/// A voice the engine does not have is not used: the setting's voice is, or the engine's own.
+/// A voice the engine does not have is not used: the setting's voice is, or the engine's own. Kokoro also takes a blend of
+/// its voices by weight, "af_nova*0.75+af_bella*0.25" (their styles mixed, the first one's accent).
 /// </summary>
 public sealed record SpeechVoice(string? Voice = null, double? Speed = null, double? Volume = null)
 {
@@ -180,7 +181,7 @@ public sealed partial class SpeechService : IAsyncDisposable
         foreach (var v in new[] { asked, Settings.Voice })
         {
             if (string.IsNullOrWhiteSpace(v)) continue;
-            if (engine.IsKokoro) { if (SpeechEngines.KokoroVoice().IsMatch(v)) return v; continue; }
+            if (engine.IsKokoro) { if (SpeechEngines.KokoroBlend().IsMatch(v)) return v; continue; }
             if (known is null || known.Count == 0) return v; // cannot tell: the engine says if it does not know it
             if (engine.IsServer && File.Exists(AiService.ExpandHome(v))) return v; // a clip of the voice to copy
             if (known.FirstOrDefault(k => string.Equals(k.Id, v, StringComparison.OrdinalIgnoreCase) || string.Equals(k.Name, v, StringComparison.OrdinalIgnoreCase)) is { } match) return match.Id;

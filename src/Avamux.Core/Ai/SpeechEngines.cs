@@ -188,6 +188,10 @@ public static partial class SpeechEngines
     [GeneratedRegex("^[a-z]{2}_[a-z0-9]+$")]
     internal static partial Regex KokoroVoice();
 
+    /// <summary>A Kokoro voice, or a blend of them by weight ("af_nova*0.75+af_bella*0.25": their styles mixed).</summary>
+    [GeneratedRegex(@"^[a-z]{2}_[a-z0-9]+(\*[0-9]*\.?[0-9]+)?(\+[a-z]{2}_[a-z0-9]+(\*[0-9]*\.?[0-9]+)?)*$")]
+    internal static partial Regex KokoroBlend();
+
     private static string KokoroLanguage(string voice) => voice[0] switch
     {
         'a' => "en-US", 'b' => "en-GB", 'e' => "es", 'f' => "fr", 'h' => "hi", 'i' => "it", 'j' => "ja", 'p' => "pt-BR", 'z' => "zh", _ => "",
