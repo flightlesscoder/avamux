@@ -49,6 +49,24 @@ public class ChatTests
     }
 
     [Fact]
+    public async Task A_chat_warmed_ahead_answers_its_first_message_in_the_process_already_started()
+    {
+        await using var b = new AiTests.Box();
+        var chats = b.App.Ai.Chats;
+        var chat = chats.Create(new AiChatRequest { ProviderId = "claude", Model = "haiku" });
+        Assert.True(await chats.WarmAsync(chat.Id));
+        Assert.Single(b.Calls(), c => c is System.Text.Json.Nodes.JsonArray); // started, before any message
+        Assert.Empty(ChatService.Thread(chat));                                 // and nothing was said
+        Assert.True(await chats.WarmAsync(chat.Id));                          // warm again: it runs, nothing new starts
+        await chats.SendAsync(chat.Id, "first question");
+        Assert.Equal("Echo: first question", ChatService.Thread(chat)[1].Text.Trim());
+        Assert.Single(b.Calls(), c => c is System.Text.Json.Nodes.JsonArray); // the warmed process answered it
+        Assert.True(await chats.WarmAsync(chat.Id));
+        await chats.SendAsync(chat.Id, "second");
+        Assert.Single(b.Calls(), c => c is System.Text.Json.Nodes.JsonArray);
+    }
+
+    [Fact]
     public async Task What_is_typed_in_a_plugins_chat_goes_to_the_plugin_which_sends_it_its_own_way()
     {
         await using var b = new AiTests.Box();

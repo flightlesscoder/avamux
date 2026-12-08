@@ -148,6 +148,16 @@ public interface IAiSession : IAsyncDisposable
 }
 
 /// <summary>
+/// A session whose provider can be started before the first message (its process, its tools), so that message is
+/// answered without waiting for the start: a voice companion warms its session when it starts and when a game begins.
+/// </summary>
+public interface IAiWarmableSession
+{
+    /// <summary>Starts the provider now if it is not running (again, if it stopped). Sends nothing; does nothing when it runs.</summary>
+    Task WarmAsync();
+}
+
+/// <summary>
 /// A session that can end its turn early, at the next point where that is safe (once the tools running now have
 /// finished), so a message the user sent meanwhile goes next: steering. Sessions without it finish their turn first.
 /// </summary>
