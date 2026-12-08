@@ -18,6 +18,10 @@ public sealed record SpeechVoice(string? Voice = null, double? Speed = null, dou
 {
     /// <summary>The engine to speak into a file with (<see cref="SpeechService.SynthesizeAsync"/>), when not the one set: "kokoro" for Media's Kokoro preset.</summary>
     public string? Engine { get; init; }
+    /// <summary>The PipeWire/PulseAudio output (a sink's node name) to play on, when not the default one: a plugin that routes
+    /// its character's voice apart (into a voice-chat mic, say, or kept off a stream). Players get it as <c>pw-play --target</c>,
+    /// <c>paplay --device</c>, and any player as AVAMUX_SPEECH_TARGET. An output that isn't there plays on the default.</summary>
+    public string? Target { get; init; }
 }
 
 /// <summary>
@@ -38,6 +42,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     private Process? _synth;
     private bool _engineReady;
     private readonly Dictionary<long, double> _expected = []; // sentence id → the volume to play it at
+    private readonly Dictionary<long, string> _targets = [];   // sentence id → the output to play it on (SpeechVoice.Target)
     private readonly Dictionary<long, TaskCompletionSource<string>> _files = []; // sentence id → its wav, for SynthesizeAsync
     private JsonLinesProcess? _helper;
     private TaskCompletionSource<string?>? _starting;
@@ -362,7 +367,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     {
         var error = _helper?.Errors is { Length: > 0 } e ? JsonLinesProcess.LastLines(e) : $"The Kokoro helper stopped (exit code {code}).";
         _starting?.TrySetResult(error);
-        lock (_gate) { _helper = null; _expected.Clear(); }
+        lock (_gate) { _helper = null; _expected.Clear(); _targets.Clear(); }
         if (State != SpeechState.Off && Engine.IsKokoro) SetState(SpeechState.Off);
     }
 
@@ -375,6 +380,7 @@ public sealed partial class SpeechService : IAsyncDisposable
         while (true)
         {
             Clip next;
+            string? target;
             long generation;
             lock (_gate)
             {
@@ -386,6 +392,7 @@ public sealed partial class SpeechService : IAsyncDisposable
                     return;
                 }
                 next = _ready.Dequeue();
+                _targets.Remove(next.Id, out target);
                 // Read with the file, under the lock Stop() moves the generation in: a Stop() after this is seen as one.
                 generation = Interlocked.Read(ref _generation);
             }
@@ -393,14 +400,14 @@ public sealed partial class SpeechService : IAsyncDisposable
             if (next.Direct is { } direct) await SayDirectAsync(direct, generation);
             else
             {
-                await PlayAsync(next.Wav!, next.Volume, generation);
+                await PlayAsync(next.Wav!, next.Volume, generation, target);
                 TryDelete(next.Wav!);
             }
         }
     }
 
     /// <summary>Plays a file with the first player that works. Stopped meanwhile (<paramref name="generation"/> moved on): no other player is tried.</summary>
-    private async Task PlayAsync(string wav, double volume, long generation)
+    private async Task PlayAsync(string wav, double volume, long generation, string? target = null)
     {
         bool Stopped() => Interlocked.Read(ref _generation) != generation;
         volume = Math.Clamp(volume, 0, 1);
@@ -409,7 +416,9 @@ public sealed partial class SpeechService : IAsyncDisposable
         {
             var args = exe switch
             {
-                "pw-play" => new[] { "--volume=" + v, wav }, "paplay" => ["--volume=" + (int)(65536 * volume), wav], "afplay" => ["-v", v, wav], "aplay" => ["-q", wav],
+                "pw-play" when target is not null => new[] { "--volume=" + v, "--target=" + target, wav },
+                "paplay" when target is not null => ["--volume=" + (int)(65536 * volume), "--device=" + target, wav],
+                "pw-play" => ["--volume=" + v, wav], "paplay" => ["--volume=" + (int)(65536 * volume), wav], "afplay" => ["-v", v, wav], "aplay" => ["-q", wav],
                 "powershell" => ["-NoProfile", "-NonInteractive", "-Command", "(New-Object Media.SoundPlayer $env:AVAMUX_WAV).PlaySync()"], _ => [wav],
             };
             try
@@ -417,6 +426,7 @@ public sealed partial class SpeechService : IAsyncDisposable
                 var psi = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
                 foreach (var a in args) psi.ArgumentList.Add(a);
                 psi.Environment["AVAMUX_WAV"] = wav;
+                if (target is not null) psi.Environment["AVAMUX_SPEECH_TARGET"] = target;
                 if (Stopped()) return;
                 var p = Process.Start(psi);
                 if (p is null) continue;
@@ -725,7 +735,11 @@ public sealed partial class SpeechService : IAsyncDisposable
         var id = Interlocked.Increment(ref _next);
         var s = Settings;
         var volume = voice?.Volume ?? s.Volume;
-        lock (_gate) _expected[id] = volume;
+        lock (_gate)
+        {
+            _expected[id] = volume;
+            if (voice?.Target is { Length: > 0 } target) _targets[id] = target;
+        }
         if (State != SpeechState.Speaking) SetState(SpeechState.Speaking, tag);
         _idle?.Change(Timeout.Infinite, Timeout.Infinite);
         var name = VoiceFor(engine, voice?.Voice);
@@ -831,6 +845,7 @@ public sealed partial class SpeechService : IAsyncDisposable
             // sees the new generation, so it does not play it) or after (and finds the queue empty).
             Interlocked.Increment(ref _generation);
             _expected.Clear();
+            _targets.Clear();
             files = _ready.Where(r => r.Wav is not null).Select(r => r.Wav!).ToList();
             _ready.Clear();
             try { _player?.Kill(); } catch { }
