@@ -648,41 +648,13 @@ public sealed class ChatService : IAsyncDisposable
         }
         Touched(c, list: true);
 
-        // Which provider conversation to continue: the one the last reply on this branch was written in.
-        var lastReply = before.LastOrDefault(m => m.Role == "assistant" && m.ProviderId == c.ProviderId && m.ProviderSession is not null);
-        var resume = lastReply?.ProviderSession;
-        var mixed = before.Any(m => m.Role == "assistant" && (m.ProviderId != c.ProviderId || m.ProviderSession is null));
-        var key = KeyFor(c, resume ?? "");
-        Live? live;
-        lock (_gate) _live.TryGetValue(c.Id, out live);
-        if (live is not null && (fork || live.Key != key || live.Stale)) { await DropLiveAsync(c.Id); live = null; }
-        if (live is null)
+        Live live;
+        try { live = await LiveForAsync(c, before, fork, forkToken); }
+        catch (Exception ex)
         {
-            // A provider that keeps no conversation of its own is given this branch as messages, and needs nothing else.
-            var takesHistory = _ai.Config(c.ProviderId) is { } cfg && _ai.CapabilitiesOf(cfg, c.Model)?.History == true;
-            // A branch: from the conversation before the edited message. Its first message has nothing before it: start afresh.
-            var forkHere = !takesHistory && fork && resume is not null && forkToken is { Length: > 0 };
-            var system = c.SystemPrompt;
-            if (!takesHistory && before.Count > 0 && (resume is null || mixed || fork && !forkHere))
-                system = (system is null ? "" : system + "\n\n") + Transcript(before);
-            if (takesHistory || fork && !forkHere) resume = null;
-            IAiSession session;
-            try
-            {
-                session = _ai.Start(c.ProviderId, c.Model, c.Effort, string.IsNullOrWhiteSpace(c.Folder) ? null : c.Folder, system,
-                    resume: resume, fork: forkHere, forkAt: forkHere ? forkToken : null, stateDirectory: FolderOf(c.Id),
-                    history: takesHistory ? before.Select(ToHistory).ToList() : null, chatId: c.Id);
-            }
-            catch (Exception ex)
-            {
-                lock (c) { reply.Error = ex.Message; reply.IsWriting = false; }
-                Touched(c);
-                return;
-            }
-            live = new Live { Session = session, Key = key, TakesHistory = takesHistory };
-            var l = live;
-            session.Event += e => OnEvent(c, l, e);
-            lock (_gate) _live[c.Id] = live;
+            lock (c) { reply.Error = ex.Message; reply.IsWriting = false; }
+            Touched(c);
+            return;
         }
         live.Writing = reply;
         try { await live.Session.SendAsync(new AiUserMessage { Id = user.Id, Text = text, Attachments = attachments.Select(a => a.ToAi()).ToList() }); }
@@ -699,6 +671,63 @@ public sealed class ChatService : IAsyncDisposable
             live.Key = KeyFor(c, reply.ProviderSession ?? "");
             lock (_gate) live.Requests.Clear();
             Touched(c, list: true);
+        }
+    }
+
+    /// <summary>
+    /// The live session that continues this branch (<paramref name="before"/>: the messages before the one to send), started
+    /// when there is none or it is on another conversation. Throws when the provider cannot start.
+    /// </summary>
+    private async Task<Live> LiveForAsync(AiChat c, List<AiChatMessage> before, bool fork, string? forkToken)
+    {
+        // Which provider conversation to continue: the one the last reply on this branch was written in.
+        var lastReply = before.LastOrDefault(m => m.Role == "assistant" && m.ProviderId == c.ProviderId && m.ProviderSession is not null);
+        var resume = lastReply?.ProviderSession;
+        var mixed = before.Any(m => m.Role == "assistant" && (m.ProviderId != c.ProviderId || m.ProviderSession is null));
+        var key = KeyFor(c, resume ?? "");
+        Live? live;
+        lock (_gate) _live.TryGetValue(c.Id, out live);
+        if (live is not null && (fork || live.Key != key || live.Stale)) { await DropLiveAsync(c.Id); live = null; }
+        if (live is not null) return live;
+        // A provider that keeps no conversation of its own is given this branch as messages, and needs nothing else.
+        var takesHistory = _ai.Config(c.ProviderId) is { } cfg && _ai.CapabilitiesOf(cfg, c.Model)?.History == true;
+        // A branch: from the conversation before the edited message. Its first message has nothing before it: start afresh.
+        var forkHere = !takesHistory && fork && resume is not null && forkToken is { Length: > 0 };
+        var system = c.SystemPrompt;
+        if (!takesHistory && before.Count > 0 && (resume is null || mixed || fork && !forkHere))
+            system = (system is null ? "" : system + "\n\n") + Transcript(before);
+        if (takesHistory || fork && !forkHere) resume = null;
+        var session = _ai.Start(c.ProviderId, c.Model, c.Effort, string.IsNullOrWhiteSpace(c.Folder) ? null : c.Folder, system,
+            resume: resume, fork: forkHere, forkAt: forkHere ? forkToken : null, stateDirectory: FolderOf(c.Id),
+            history: takesHistory ? before.Select(ToHistory).ToList() : null, chatId: c.Id);
+        live = new Live { Session = session, Key = key, TakesHistory = takesHistory };
+        var l = live;
+        session.Event += e => OnEvent(c, l, e);
+        lock (_gate) _live[c.Id] = live;
+        return live;
+    }
+
+    /// <summary>
+    /// Starts the chat's provider ahead of its next message (its process and tools; nothing is sent), for a provider that
+    /// can (<see cref="IAiWarmableSession"/>); started again if it stopped. False when the chat is writing, has no
+    /// provider, or its provider cannot be warmed. Never throws for a provider that fails to start: the next message says why.
+    /// </summary>
+    public async Task<bool> WarmAsync(string chatId)
+    {
+        var c = Get(chatId);
+        if (IsBusy(c.Id) || string.IsNullOrWhiteSpace(c.ProviderId) || _ai.Config(c.ProviderId) is null) return false;
+        List<AiChatMessage> before;
+        lock (c) before = Thread(c);
+        try
+        {
+            if ((await LiveForAsync(c, before, fork: false, forkToken: null)).Session is not IAiWarmableSession warm) return false;
+            await warm.WarmAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("ai", $"Could not warm chat {c.Id}: {ex.Message}");
+            return false;
         }
     }
 

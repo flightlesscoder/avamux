@@ -35,7 +35,7 @@ public sealed class ClaudeCodeProvider : IAiProvider
     public IAiSession StartSession(AiSessionOptions options) => new ClaudeSession(options);
 }
 
-internal sealed class ClaudeSession(AiSessionOptions options) : IAiSession
+internal sealed class ClaudeSession(AiSessionOptions options) : IAiSession, IAiWarmableSession
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, (string Tool, JsonObject Input)> _pending = [];
@@ -90,7 +90,24 @@ internal sealed class ClaudeSession(AiSessionOptions options) : IAiSession
         return args;
     }
 
+    private readonly SemaphoreSlim _starting = new(1, 1);
+
+    /// <summary>Starts Claude Code (and so its MCP servers) before the first message; nothing is sent.</summary>
+    public async Task WarmAsync()
+    {
+        if (IsBusy) return;
+        await EnsureStartedAsync();
+    }
+
     private async Task EnsureStartedAsync()
+    {
+        // A warm-up and a message can both start it: one at a time, and the second finds it running.
+        await _starting.WaitAsync();
+        try { await StartIfNeededAsync(); }
+        finally { _starting.Release(); }
+    }
+
+    private async Task StartIfNeededAsync()
     {
         if (_process is { HasExited: false } && !_restart) return;
         if (_process is not null) { await _process.DisposeAsync(); _process = null; }
