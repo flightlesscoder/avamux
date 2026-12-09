@@ -17,8 +17,14 @@ public enum SpeechState { Off, Starting, Ready, Speaking }
 /// </summary>
 public sealed record SpeechVoice(string? Voice = null, double? Speed = null, double? Volume = null)
 {
-    /// <summary>The engine to speak into a file with (<see cref="SpeechService.SynthesizeAsync"/>), when not the one set: "kokoro" for Media's Kokoro preset.</summary>
+    /// <summary>The engine to speak with, when not the one set: "kokoro" for Media's Kokoro preset (into a file,
+    /// <see cref="SpeechService.SynthesizeAsync"/>), or a speech server under AI Workloads ("workload:…"), which then also
+    /// speaks aloud (a plugin's character with a voice of its own). A server that isn't ready yet is started, and the
+    /// sentences meanwhile are said with <see cref="Fallback"/> by the engine set, as are any the server fails.</summary>
     public string? Engine { get; init; }
+    /// <summary>The voice the engine set says a sentence in when <see cref="Engine"/> (a speech server) can't: not running
+    /// yet, stopped, or failing. Null: the setting's voice. Angle-bracket sound tags (&lt;laugh&gt;) are left out then.</summary>
+    public SpeechVoice? Fallback { get; init; }
     /// <summary>The PipeWire/PulseAudio output (a sink's node name) to play on, when not the default one: a plugin that routes
     /// its character's voice apart (into a voice-chat mic, say, or kept off a stream). Players get it as <c>pw-play --target</c>,
     /// <c>paplay --device</c>, and any player as AVAMUX_SPEECH_TARGET. An output that isn't there plays on the default.</summary>
@@ -54,10 +60,21 @@ public sealed partial class SpeechService : IAsyncDisposable
     private string _settingsKey = "";
     private List<string> _voices = [];
 
-    /// <summary>A sentence to play: a WAV file, or (an engine that speaks by itself) the command that says it.</summary>
-    private sealed record Clip(long Id, string? Wav, double Volume, ProcessStartInfo? Direct = null);
-    /// <summary>A sentence for a program engine to say, in turn.</summary>
-    private sealed record Line(long Id, long Generation, SpeechEngine Engine, string Text, string Voice, double Speed, double Volume);
+    /// <summary>A sentence to play: a WAV file, (an engine that speaks by itself) the command that says it, or (a speech
+    /// server that streams) its raw 16-bit mono PCM as it arrives, at <see cref="Rate"/>.</summary>
+    private sealed record Clip(long Id, string? Wav, double Volume, ProcessStartInfo? Direct = null)
+    {
+        public Stream? Pcm { get; init; }
+        public int Rate { get; init; } = 24000;
+        public IDisposable? Response { get; init; }
+    }
+    /// <summary>A sentence for a program engine or speech server to say, in turn. <see cref="Fallback"/> is set for a
+    /// sentence whose voice named its own speech server (<see cref="SpeechVoice.Engine"/>): what the engine set says it in if that can't.</summary>
+    private sealed record Line(long Id, long Generation, SpeechEngine Engine, string Text, string Voice, double Speed, double Volume, SpeechVoice? Fallback = null);
+    /// <summary>Speech servers a voice named (not the engine set) that are ready, and those being started.</summary>
+    private readonly HashSet<string> _serversReady = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<string?>> _serverStarts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<long> _fellBack = []; // sentences given to the fallback voice, until their files are made
 
     public SpeechService(AppServices app)
     {
@@ -399,6 +416,11 @@ public sealed partial class SpeechService : IAsyncDisposable
             }
             BeforePlay?.Invoke();
             if (next.Direct is { } direct) await SayDirectAsync(direct, generation);
+            else if (next.Pcm is { } pcm)
+            {
+                try { await PlayStreamAsync(next.Id, pcm, next.Rate, next.Volume, generation, target); }
+                finally { next.Response?.Dispose(); }
+            }
             else
             {
                 await PlayAsync(next.Wav!, next.Volume, generation, target);
@@ -446,6 +468,67 @@ public sealed partial class SpeechService : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Plays a speech server's raw 16-bit mono PCM while it arrives, through the first player that reads it from stdin
+    /// (pw-play/pw-cat, paplay, aplay; any player by those names, so tests can stand in for one). With none of those
+    /// (macOS, Windows), it is read whole into a WAV file and played as one. Stop() kills the player and ends the read.
+    /// </summary>
+    private async Task PlayStreamAsync(long id, Stream pcm, int rate, double volume, long generation, string? target)
+    {
+        bool Stopped() => Interlocked.Read(ref _generation) != generation;
+        CancellationToken stop;
+        lock (_gate) stop = _posting.Token;
+        volume = Math.Clamp(volume, 0, 1);
+        var v = volume.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        var r = rate.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var exe in Players)
+        {
+            if (Stopped()) return;
+            string[]? args = Path.GetFileName(exe) switch
+            {
+                "pw-play" or "pw-cat" => ["--raw", "--rate=" + r, "--channels=1", "--format=s16", "--volume=" + v, .. target is null ? Array.Empty<string>() : ["--target=" + target], "-"],
+                "paplay" => ["--raw", "--rate=" + r, "--channels=1", "--format=s16le", "--volume=" + (int)(65536 * volume), .. target is null ? Array.Empty<string>() : ["--device=" + target]],
+                "aplay" => ["-q", "-t", "raw", "-f", "S16_LE", "-r", r, "-c", "1", "-"],
+                _ => null,
+            };
+            if (args is null) break; // not one that streams: the whole sentence as a file, below
+            Process? p = null;
+            try
+            {
+                var psi = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+                foreach (var a in args) psi.ArgumentList.Add(a);
+                if (target is not null) psi.Environment["AVAMUX_SPEECH_TARGET"] = target;
+                p = Process.Start(psi);
+                if (p is null) continue;
+                _ = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                _ = p.StandardError.ReadToEndAsync(CancellationToken.None);
+                lock (_gate) _player = p;
+                if (Stopped()) try { p.Kill(); } catch { }
+                try { await pcm.CopyToAsync(p.StandardInput.BaseStream, 8192, stop); }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException) { /* stopped, the player ended, or the server did */ }
+                try { p.StandardInput.Close(); } catch (IOException) { }
+                await p.WaitForExitAsync();
+                lock (_gate) if (_player == p) _player = null;
+                Played?.Invoke($"pcm:{id}");
+                return;
+            }
+            catch (System.ComponentModel.Win32Exception) { /* not installed: try the next */ }
+            finally { p?.Dispose(); }
+        }
+        if (Stopped()) return;
+        var wav = Path.Combine(OutDir, $"{id}.wav");
+        try
+        {
+            using var buffer = new MemoryStream();
+            await pcm.CopyToAsync(buffer, stop);
+            Directory.CreateDirectory(OutDir);
+            Wav.WritePcm16(wav, buffer.ToArray(), rate);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException) { TryDelete(wav); return; }
+        await PlayAsync(wav, volume, generation, target);
+        TryDelete(wav);
+    }
+
     /// <summary>An engine that speaks by itself saying a sentence (as a player plays one: Stop() kills it).</summary>
     private async Task SayDirectAsync(ProcessStartInfo psi, long generation)
     {
@@ -474,6 +557,7 @@ public sealed partial class SpeechService : IAsyncDisposable
         await foreach (var line in _lines.Reader.ReadAllAsync())
         {
             if (line.Generation != Interlocked.Read(ref _generation)) continue; // stopped since
+            if (line.Fallback is not null) { await OwnServerLineAsync(line); continue; }
             // The engine may still be starting (a speech server loading its model): the sentence waits for it.
             Task<string?>? starting;
             lock (_gate) starting = _engineStart;
@@ -493,6 +577,11 @@ public sealed partial class SpeechService : IAsyncDisposable
             {
                 CancellationToken stop;
                 lock (_gate) stop = _posting.Token;
+                if (line.Engine.Streams)
+                {
+                    if (line.Generation == Interlocked.Read(ref _generation) && await StreamAsync(line, stop) is { } error) Arrived(line, wav, error);
+                    continue;
+                }
                 var failed = line.Generation != Interlocked.Read(ref _generation) ? null : await PostAsync(line.Engine, line.Text, line.Voice, line.Speed, wav, stop);
                 Arrived(line, wav, failed);
                 continue;
@@ -509,6 +598,166 @@ public sealed partial class SpeechService : IAsyncDisposable
                 continue;
             }
             Arrived(line, wav, await RunAsync(line.Engine, psi, line.Text, line.Generation));
+        }
+    }
+
+    /// <summary>
+    /// A sentence whose voice named its own speech server: said by it when it is ready (streamed when it streams), else by
+    /// the engine set in the voice's Fallback while the server is started for the next one; one it fails is said that way too.
+    /// </summary>
+    private async Task OwnServerLineAsync(Line line)
+    {
+        bool ready;
+        // While a sentence before it is still being made in the fallback voice, this one is too: the server's would come first.
+        lock (_gate)
+        {
+            _fellBack.RemoveWhere(id => !_expected.ContainsKey(id));
+            ready = _serversReady.Contains(line.Engine.Id) && _fellBack.Count == 0;
+        }
+        if (!ready)
+        {
+            _ = StartServerAsync(line.Engine);
+            await FallbackAsync(line);
+            return;
+        }
+        CancellationToken stop;
+        lock (_gate) stop = _posting.Token;
+        string? error;
+        if (line.Engine.Streams) error = await StreamAsync(line, stop);
+        else
+        {
+            var wav = Path.Combine(OutDir, $"{line.Id}.wav");
+            error = await PostAsync(line.Engine, line.Text, line.Voice, line.Speed, wav, stop);
+            if (error is null) { Arrived(line, wav, null); return; }
+            TryDelete(wav);
+        }
+        if (error is null || line.Generation != Interlocked.Read(ref _generation)) return;
+        lock (_gate) _serversReady.Remove(line.Engine.Id);
+        LastError = error;
+        Log.Warn("speech", $"{error} Said with {Engine.Name} instead.");
+        await FallbackAsync(line);
+    }
+
+    [GeneratedRegex(@"<[a-z_]+>", RegexOptions.IgnoreCase)]
+    private static partial Regex SoundTag();
+
+    /// <summary>A sentence its own speech server can't say, said by the engine set (Kokoro) in the voice's Fallback, its sound tags left out.</summary>
+    private async Task FallbackAsync(Line line)
+    {
+        lock (_gate) _fellBack.Add(line.Id);
+        var text = Regex.Replace(SoundTag().Replace(line.Text, " "), @"\s{2,}", " ").Trim();
+        if (Engine.IsKokoro && text.Any(char.IsLetterOrDigit) && (_helper is { HasExited: false } || await StartKokoroAsync() is null)
+            && _helper is { } helper && line.Generation == Interlocked.Read(ref _generation))
+        {
+            var fallback = line.Fallback ?? new SpeechVoice();
+            await helper.SendAsync(new JsonObject { ["say"] = text, ["id"] = line.Id, ["voice"] = VoiceFor(Engine, fallback.Voice), ["speed"] = fallback.Speed ?? Settings.Speed });
+            return;
+        }
+        lock (_gate)
+        {
+            _expected.Remove(line.Id);
+            if (_expected.Count == 0 && _ready.Count == 0 && _playing is null && State == SpeechState.Speaking) SetState(SpeechState.Ready);
+        }
+    }
+
+    /// <summary>Gets a speech server a voice named ready (started under AI Workloads if it isn't running), once at a time. Returns an error, or null.</summary>
+    private Task<string?> StartServerAsync(SpeechEngine engine)
+    {
+        lock (_gate)
+        {
+            if (_serverStarts.TryGetValue(engine.Id, out var running)) return running;
+            var start = Run();
+            if (!start.IsCompleted) _serverStarts[engine.Id] = start;
+            return start;
+        }
+
+        async Task<string?> Run()
+        {
+            await Task.Yield();
+            string? error;
+            try
+            {
+                await VoicesAsync(engine.Id);
+                error = ProblemsOf(engine.Id) is { Count: > 0 } problems ? string.Join("\n", problems) : await EnsureServerAsync(engine, CancellationToken.None, quiet: true);
+            }
+            catch (Exception ex) { error = ex.Message; }
+            lock (_gate)
+            {
+                _serverStarts.Remove(engine.Id);
+                if (error is null) _serversReady.Add(engine.Id); else _serversReady.Remove(engine.Id);
+            }
+            if (error is not null) { LastError = error; Log.Warn("speech", $"{engine.Name}: {error}"); }
+            else Log.Info("speech", $"{engine.Name} is ready to speak.");
+            Changed?.Invoke();
+            return error;
+        }
+    }
+
+    /// <summary>
+    /// Gets an engine ready ahead of what it will say: a speech server a plugin's voice names (started under AI Workloads
+    /// if it isn't running), or the engine set. Returns an error, or null.
+    /// </summary>
+    public Task<string?> WarmAsync(string? engineId = null)
+    {
+        if (!Settings.Enabled) return Task.FromResult<string?>("Speech is switched off (speech.enabled).");
+        if (engineId is { Length: > 0 } && !string.Equals(engineId, Engine.Id, StringComparison.OrdinalIgnoreCase))
+            return EngineOf(engineId) is { IsServer: true } server ? StartServerAsync(server)
+                : Task.FromResult<string?>($"'{engineId}' is not a speech server under AI Workloads.");
+        return StartAsync();
+    }
+
+    /// <summary>Whether a speech server a voice named is ready to speak (<see cref="WarmAsync"/>).</summary>
+    public bool ServerReady(string engineId) { lock (_gate) return _serversReady.Contains(engineId); }
+
+    /// <summary>Asks a speech server that streams for a sentence as raw PCM and puts it in the play queue as soon as it
+    /// starts arriving. Returns an error, or null (also when stopped meanwhile).</summary>
+    private async Task<string?> StreamAsync(Line line, CancellationToken ct)
+    {
+        var engine = line.Engine;
+        var body = new JsonObject { ["model"] = "tts-1", ["input"] = line.Text, ["speed"] = line.Speed, ["response_format"] = "pcm" };
+        if (line.Voice.Length > 0) body["voice"] = AiService.ExpandHome(line.Voice);
+        HttpResponseMessage? response = null;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, engine.Url!.TrimEnd('/') + "/v1/audio/speech")
+            {
+                Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+            response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var said = ServerError(await response.Content.ReadAsStringAsync(ct), response.StatusCode);
+                response.Dispose();
+                return $"{engine.Name} said: {said}";
+            }
+            if (engine.Server is { } id) _app.Workloads.Touch(id); // in use: not stopped as idle
+            var rate = response.Headers.TryGetValues("X-Sample-Rate", out var rates) && int.TryParse(rates.FirstOrDefault(), out var r) && r > 0 ? r : 24000;
+            var pcm = await response.Content.ReadAsStreamAsync(ct);
+            lock (_gate)
+            {
+                if (!_expected.Remove(line.Id, out var volume)) { response.Dispose(); return null; } // stopped since
+                _ready.Enqueue(new Clip(line.Id, null, volume) { Pcm = pcm, Rate = rate, Response = response });
+                _playing ??= Task.Run(PlayLoopAsync);
+            }
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { response?.Dispose(); return null; }
+        catch (TaskCanceledException) { response?.Dispose(); return $"{engine.Name} took too long."; }
+        catch (HttpRequestException ex)
+        {
+            response?.Dispose();
+            NotReady(engine);
+            return $"{engine.Name} did not answer at {engine.Url}: {ex.Message}";
+        }
+    }
+
+    /// <summary>A speech server stopped answering: started again the next time.</summary>
+    private void NotReady(SpeechEngine engine)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(engine.Id, Engine.Id, StringComparison.OrdinalIgnoreCase)) _engineReady = false;
+            else _serversReady.Remove(engine.Id);
         }
     }
 
@@ -560,7 +809,7 @@ public sealed partial class SpeechService : IAsyncDisposable
     /// Gets a speech server going: nothing to do when it answers; else it is started under AI Workloads, but only when
     /// that stops nothing else (a chat model on the card) and no game is using the card. Returns an error, or null.
     /// </summary>
-    private async Task<string?> EnsureServerAsync(SpeechEngine engine, CancellationToken ct)
+    private async Task<string?> EnsureServerAsync(SpeechEngine engine, CancellationToken ct, bool quiet = false)
     {
         if (engine.Url is not { } url) return $"{engine.Name} has no address to speak to.";
         if (await AnswersAsync(url, ct)) return null;
@@ -573,7 +822,7 @@ public sealed partial class SpeechService : IAsyncDisposable
         if (check.Conflicts.Count > 0)
             return $"{engine.Name} is not running, and starting it would stop {string.Join(", ", check.Conflicts.Select(c => c.Info.Name))}. {Else}";
         Log.Info("speech", $"Starting {engine.Name} to speak.");
-        SetState(SpeechState.Starting);
+        if (!quiet) SetState(SpeechState.Starting); // a voice's own server starts while the engine set speaks
         try { await workloads.StartAsync(profile.Id, new StartOptions { StopOthers = false }, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { return $"{engine.Name} could not be started: {ex.Message}"; }
         // Running, but perhaps still loading its model.
@@ -623,7 +872,7 @@ public sealed partial class SpeechService : IAsyncDisposable
         catch (TaskCanceledException) { TryDelete(wav); return $"{engine.Name} took too long."; }
         catch (HttpRequestException ex)
         {
-            lock (_gate) _engineReady = false; // stopped since: started again the next time
+            NotReady(engine); // stopped since: started again the next time
             return $"{engine.Name} did not answer at {engine.Url}: {ex.Message}";
         }
     }
@@ -732,7 +981,10 @@ public sealed partial class SpeechService : IAsyncDisposable
         if (generation != Interlocked.Read(ref _generation)) return;
         var engine = Engine;
         var helper = _helper;
-        if (engine.IsKokoro ? helper is null || helper.HasExited : !_engineReady && _engineStart is null) return;
+        // A voice that names its own speech server speaks with it (or, until it is ready, its fallback with the engine set).
+        var own = voice?.Engine is { Length: > 0 } named && !string.Equals(named, engine.Id, StringComparison.OrdinalIgnoreCase)
+            && EngineOf(named) is { IsServer: true, Missing: false } server ? server : null;
+        if (own is null && (engine.IsKokoro ? helper is null || helper.HasExited : !_engineReady && _engineStart is null)) return;
         var id = Interlocked.Increment(ref _next);
         var s = Settings;
         var volume = voice?.Volume ?? s.Volume;
@@ -743,6 +995,12 @@ public sealed partial class SpeechService : IAsyncDisposable
         }
         if (State != SpeechState.Speaking) SetState(SpeechState.Speaking, tag);
         _idle?.Change(Timeout.Infinite, Timeout.Infinite);
+        if (own is not null)
+        {
+            _lines.Writer.TryWrite(new Line(id, generation, own, sentence, VoiceFor(own, voice!.Voice), voice.Speed ?? s.Speed, volume, voice.Fallback ?? new SpeechVoice()));
+            lock (_gate) _writing ??= Task.Run(WriteLoopAsync);
+            return;
+        }
         var name = VoiceFor(engine, voice?.Voice);
         var speed = voice?.Speed ?? s.Speed;
         if (engine.IsKokoro) { _ = helper!.SendAsync(new JsonObject { ["say"] = sentence, ["id"] = id, ["voice"] = name, ["speed"] = speed }); return; }
@@ -848,6 +1106,7 @@ public sealed partial class SpeechService : IAsyncDisposable
             _expected.Clear();
             _targets.Clear();
             files = _ready.Where(r => r.Wav is not null).Select(r => r.Wav!).ToList();
+            foreach (var r in _ready) r.Response?.Dispose();
             _ready.Clear();
             try { _player?.Kill(); } catch { }
             try { _synth?.Kill(); } catch { }

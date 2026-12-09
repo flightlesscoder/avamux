@@ -37,6 +37,19 @@ public static class Wav
         foreach (var p in parts) w.Write(p.Data);
     }
 
+    /// <summary>Writes raw 16-bit little-endian mono samples as a WAV file.</summary>
+    public static void WritePcm16(string outFile, ReadOnlySpan<byte> samples, int rate)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outFile))!);
+        using var f = File.Create(outFile);
+        using var w = new BinaryWriter(f);
+        var data = samples.Length & ~1;
+        w.Write("RIFF"u8); w.Write((uint)(36 + data)); w.Write("WAVE"u8);
+        w.Write("fmt "u8); w.Write(16u); w.Write((ushort)1); w.Write((ushort)1); w.Write((uint)rate); w.Write((uint)(rate * 2)); w.Write((ushort)2); w.Write((ushort)16);
+        w.Write("data"u8); w.Write((uint)data);
+        w.Write(samples[..data]);
+    }
+
     /// <summary>How long a PCM WAV file plays, in seconds.</summary>
     public static double Seconds(string file)
     {
