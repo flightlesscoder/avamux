@@ -130,6 +130,7 @@ public sealed partial class CommandRegistry
             O("hidden", "true or false."), O("notes", "Notes."),
             O("capabilities", "What it serves, comma separated (" + string.Join(", ", WorkloadCapabilities.All) + "); empty: worked out from what it runs."),
             O("api", "The API it speaks: " + string.Join(", ", WorkloadCapabilities.Apis) + "; empty: worked out."),
+            O("speech-stream", "true or false: a speech server that streams raw pcm as it speaks (played as it arrives)."),
         ];
         static List<string> Split(string v) => v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         void Apply(WorkloadProfile p, Args a)
@@ -168,6 +169,7 @@ public sealed partial class CommandRegistry
             if (a.Str("capabilities") is { } caps) p.Capabilities = WorkloadCapabilities.Parse(caps);
             if (a.Str("api") is { } api)
                 p.ServerApi = api.Length == 0 || WorkloadCapabilities.Apis.Contains(api) ? api : throw new ArgumentException($"'{api}' is not one of {string.Join(", ", WorkloadCapabilities.Apis)}.");
+            if (a.Bool("speech-stream") is { } stream) p.SpeechStream = stream;
             if (p.Kind is WorkloadProfile.Rpc or WorkloadProfile.Api && !a.Has("group")) p.Group = "";
         }
         Add("ai workloads profile add", "Add a profile.", [P("name", "Name to show.", true), .. fields.Where(x => x.Name != "name")], a =>
