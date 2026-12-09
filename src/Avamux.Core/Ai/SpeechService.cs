@@ -674,6 +674,8 @@ public sealed partial class SpeechService : IAsyncDisposable
         async Task<string?> Run()
         {
             await Task.Yield();
+            bool wasReady;
+            lock (_gate) wasReady = _serversReady.Contains(engine.Id);
             string? error;
             try
             {
@@ -686,8 +688,9 @@ public sealed partial class SpeechService : IAsyncDisposable
                 _serverStarts.Remove(engine.Id);
                 if (error is null) _serversReady.Add(engine.Id); else _serversReady.Remove(engine.Id);
             }
+            if (error is null && engine.Server is { } profile) _app.Workloads.Touch(profile); // wanted: not stopped as idle
             if (error is not null) { LastError = error; Log.Warn("speech", $"{engine.Name}: {error}"); }
-            else Log.Info("speech", $"{engine.Name} is ready to speak.");
+            else if (!wasReady) Log.Info("speech", $"{engine.Name} is ready to speak.");
             Changed?.Invoke();
             return error;
         }
@@ -695,7 +698,8 @@ public sealed partial class SpeechService : IAsyncDisposable
 
     /// <summary>
     /// Gets an engine ready ahead of what it will say: a speech server a plugin's voice names (started under AI Workloads
-    /// if it isn't running), or the engine set. Returns an error, or null.
+    /// if it isn't running, and kept from being stopped as idle: a plugin warms it now and then while it is wanted), or
+    /// the engine set. Returns an error, or null.
     /// </summary>
     public Task<string?> WarmAsync(string? engineId = null)
     {
