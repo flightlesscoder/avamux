@@ -93,6 +93,9 @@ public sealed class WorkloadProfile
     public List<string> Capabilities { get; set; } = [];
     /// <summary>The API it speaks: openai, sd-server, whisper, openai-speech or kokoro. Empty: worked out.</summary>
     public string ServerApi { get; set; } = "";
+    /// <summary>A speech server that streams OpenAI's raw <c>pcm</c> format (16-bit mono, at the rate its X-Sample-Rate header
+    /// says, else 24 kHz) while it speaks: avamux plays each sentence as it arrives instead of waiting for its whole file.</summary>
+    public bool SpeechStream { get; set; }
     /// <summary>Where it came from, when an importer made it (the importer's name).</summary>
     [JsonIgnore] public string? ImportedFrom { get; set; }
 

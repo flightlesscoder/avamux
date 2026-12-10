@@ -88,23 +88,21 @@ public static class ServerProbe
         if (baseUrl.EndsWith("/v1", StringComparison.Ordinal)) baseUrl = baseUrl[..^3];
         var health = await GetJsonAsync(baseUrl + "/health", ct);
         // A server without /health (sd-server answers 404) is asked for its models instead.
-        if (health?["_status"] is JsonValue missing && missing.ToString() is "404" or "405") health = null;
+        if (At(health, "_status") is JsonValue missing && missing.ToString() is "404" or "405") health = null;
         if (health is null)
         {
             // Not every server has /health (Ollama, LM Studio, vLLM do /v1/models).
             var models = await GetJsonAsync(baseUrl + "/v1/models", ct);
             if (models is null) return ServerStatus.Down;
-            return new ServerStatus(true, models["_status"] is null, false, FirstModel(models), null, null);
+            return new ServerStatus(true, At(models, "_status") is null, false, FirstModel(models), null, null);
         }
-        if (health["_status"] is JsonValue status)
-        {
-            var message = health["_body"]?["error"]?["message"]?.ToString();
-            return new ServerStatus(true, false, false, null, null, message ?? $"HTTP {status}");
-        }
-        if (health["loaded"] is JsonValue loaded)
+        if (At(health, "_status") is JsonValue status)
+            return new ServerStatus(true, false, false, null, null, ErrorText(At(health, "_body")) ?? $"HTTP {status}");
+        if (At(health, "loaded") is JsonValue loaded)
         {
             var ready = loaded.TryGetValue<bool>(out var l) && l;
-            return new ServerStatus(true, ready, health["busy"]?.GetValue<bool>() == true, health["model"]?.ToString(), Long(health["max_context"]), ready ? null : "Loading the model");
+            var working = At(health, "busy") is JsonValue w && w.TryGetValue<bool>(out var yes) && yes;
+            return new ServerStatus(true, ready, working, At(health, "model")?.ToString(), Long(At(health, "max_context")), ready ? null : "Loading the model");
         }
 
         var props = await GetJsonAsync(baseUrl + "/props", ct);
@@ -114,7 +112,7 @@ public static class ServerProbe
         if (props is JsonObject p && p["_status"] is null)
         {
             model = p["model_alias"]?.ToString() is { Length: > 0 } alias ? alias : p["model_path"]?.ToString() is { Length: > 0 } path ? Path.GetFileName(path) : null;
-            ctx = Long(p["default_generation_settings"]?["n_ctx"]) ?? Long(p["n_ctx"]);
+            ctx = Long(At(p["default_generation_settings"], "n_ctx")) ?? Long(p["n_ctx"]);
             slots = (int)(Long(p["total_slots"]) ?? 0);
         }
         var busy = false;
@@ -144,7 +142,21 @@ public static class ServerProbe
     }
 
     private static string? FirstModel(JsonNode models) =>
-        models["data"] is JsonArray a && a.Count > 0 ? a[0]?["id"]?.ToString() : models["models"] is JsonArray b && b.Count > 0 ? b[0]?["name"]?.ToString() : null;
+        At(models, "data") is JsonArray a && a.Count > 0 ? At(a[0], "id")?.ToString() : At(models, "models") is JsonArray b && b.Count > 0 ? At(b[0], "name")?.ToString() : null;
+
+    /// <summary>A key of an object, or null when the node is not one: servers answer in shapes of their own.</summary>
+    private static JsonNode? At(JsonNode? node, string key) => node is JsonObject o ? o[key] : null;
+
+    /// <summary>
+    /// Why a server said no: llama.cpp gives <c>{"error": {"message": …}}</c>, others <c>{"error": "…"}</c>
+    /// (some Python speech servers) or FastAPI's <c>{"detail": "…"}</c>.
+    /// </summary>
+    public static string? ErrorText(JsonNode? body) => At(body, "error") switch
+    {
+        JsonObject e => At(e, "message")?.ToString(),
+        JsonValue s => s.ToString(),
+        _ => At(body, "detail") is JsonValue d ? d.ToString() : null,
+    };
 
     public static long? Long(JsonNode? n)
     {

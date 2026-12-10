@@ -5,6 +5,7 @@ Run on a Python that has kokoro_onnx (and onnxruntime, numpy):
     python kokoro_helper.py --model kokoro-v1.0.int8.onnx --voices voices-v1.0.bin --out /tmp/dir
 It reads JSON lines on stdin and answers in JSON lines on stdout:
     {"say": "A sentence.", "id": 3, "voice": "af_nova", "speed": 1.05}  ->  {"wav": "/tmp/dir/3.wav", "id": 3, "seconds": 1.2}
+    a blend of voices: "voice": "af_nova*0.75+af_bella*0.25" (their styles mixed by weight; the accent is the first one's)
     {"voices": true}                                                     ->  {"voices": ["af_heart", ...]}
     {"cancel": true}   drops sentences not yet made
 It prints {"ready": true} once the model is loaded, or {"error": "..."} and exits if it cannot be.
@@ -42,6 +43,27 @@ def english_voices():
             out.append(vid)
     return out
 
+_styles = {}
+
+def style_of(voice):
+    """A voice name as it is, or a blend ("af_nova*0.75+af_bella*0.25") as the weighted mix of the voices' style vectors."""
+    if "+" not in voice and "*" not in voice:
+        return voice
+    if voice in _styles:
+        return _styles[voice]
+    parts = []
+    for part in voice.split("+"):
+        name, _, w = part.partition("*")
+        parts.append((name.strip(), float(w) if w else 1.0))
+    total = sum(w for _, w in parts if w > 0)
+    if total <= 0:
+        return parts[0][0]
+    mix = sum(kokoro.get_voice_style(n) * (w / total) for n, w in parts if w > 0)
+    if len(_styles) > 64:
+        _styles.clear()
+    _styles[voice] = mix
+    return mix
+
 def worker():
     while True:
         job = jobs.get()
@@ -52,7 +74,7 @@ def worker():
         voice = job.get("voice") or "af_nova"
         try:
             lang = "en-gb" if voice.startswith("b") else "en-us"
-            samples, rate = kokoro.create(text, voice=voice, speed=float(job.get("speed") or 1.0), lang=lang)
+            samples, rate = kokoro.create(text, voice=style_of(voice), speed=float(job.get("speed") or 1.0), lang=lang)
             with lock:
                 if job.get("gen") != generation: continue
             if np is not None:

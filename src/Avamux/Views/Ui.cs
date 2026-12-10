@@ -277,6 +277,9 @@ public static class Ui
     public static Border Card(Control child, Thickness? margin = null) =>
         new() { Classes = { "card" }, Child = child, Margin = margin ?? default };
 
+    /// <summary>What a list shows until its first load is back ("Looking for AI workloads…"), beside a <see cref="LoadingBar"/>.</summary>
+    public static Border LoadingCard(string text) => Card(Text(text, "dim", 12.5));
+
     public static Border Dot(string? status, double size = 10) => new()
     {
         Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Background = StatusBrush(status), VerticalAlignment = VerticalAlignment.Center,

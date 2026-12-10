@@ -32,7 +32,9 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
     private IntPtr _wkWebView; // macOS: the WKWebView, while Avalonia's adapter has it (not retained by us)
     private readonly List<IntPtr> _initScriptHandles = [];
     private IReadOnlyList<BrowserInitScript> _initScripts = [];
-    private bool _adapterReady, _addressEditing;
+    private bool _adapterReady;
+    /// <summary>What the address bar last showed of the page's address: text that differs from it is someone's typing.</summary>
+    private string _addressShown = "";
     private int _errorsOnPage;
     private bool _audible, _muted, _canBack, _canForward;
 
@@ -65,12 +67,12 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
 
         _address.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter) { e.Handled = true; _addressEditing = false; Navigate(_address.Text ?? ""); FocusPage(); }
-            else if (e.Key == Key.Escape) { e.Handled = true; _addressEditing = false; _address.Text = Url; FocusPage(); }
-            else _addressEditing = true;
+            // Enter: what was typed is taken, so the address the page then reaches replaces it.
+            if (e.Key == Key.Enter) { e.Handled = true; _addressShown = _address.Text ?? ""; Navigate(_addressShown); FocusPage(); }
+            else if (e.Key == Key.Escape) { e.Handled = true; ShowAddress(force: true); FocusPage(); }
         };
         _address.GotFocus += (_, _) => Dispatcher.UIThread.Post(() => _address.SelectAll(), DispatcherPriority.Background);
-        _address.LostFocus += (_, _) => { if (!_addressEditing) _address.Text = Url; };
+        _address.LostFocus += (_, _) => ShowAddress();
 
         var toolbar = new Border
         {
@@ -131,7 +133,10 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
             // Frames inside the page navigate too and arrive here as well; with WebKitGTK the main frame's own
             // address and loading state come from its notifications instead.
             if (_view != IntPtr.Zero) return;
-            if (e.Request is { } u) SetUrl(u.ToString());
+            // On macOS this comes for iframes too, so the address is the view's own (main frame), once WebKit has
+            // started on the navigation; the agent's hello brings it again when the new document begins.
+            if (_wkWebView != IntPtr.Zero) Dispatcher.UIThread.Post(FollowNativeUrl);
+            else if (e.Request is { } u) SetUrl(u.ToString());
             Loading = true;
             NewDocument();
             UpdateToolbar();
@@ -139,8 +144,10 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
         Web.NavigationCompleted += (_, e) =>
         {
             // Avalonia reports this when the new document is committed. On WebKitGTK the end of the load comes from
-            // is-loading instead (images and scripts included); elsewhere this is the best there is.
-            if (e.Request is { } u) SetUrl(u.ToString());
+            // is-loading instead (images and scripts included); elsewhere this is the best there is. The address too:
+            // WebKitGTK's adapter reads it at the commit and reports it later, by when the page may have moved on
+            // (a link in a single-page site, a #fragment, a script's redirect) and notify::uri has the newer one.
+            if (_view == IntPtr.Zero && e.Request is { } u) SetUrl(u.ToString());
             if (_view == IntPtr.Zero) { Loading = false; _canBack = Web.CanGoBack; _canForward = Web.CanGoForward; FinishLoad(); _ = RefreshTitleAsync(); }
             UpdateToolbar();
             if (Viewport is not null) ApplyViewport();
@@ -200,7 +207,7 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
         _reloadIcon.Data = Loading ? Icons.Close : Icons.Refresh;
         ToolTip.SetTip(_reload, Loading ? "Stop loading" : "Reload (Ctrl+R; Ctrl+Shift+R ignores the cache)");
         _progress.IsVisible = Loading;
-        if (!_addressEditing && !_address.IsFocused) _address.Text = Url is "about:blank" ? "" : Url;
+        ShowAddress();
         _address.PlaceholderText = "Search or type an address";
         ((PathIcon)_keep.Content!).Data = KeepAlive ? Icons.Pin : Icons.PinOutline;
         ((PathIcon)_keep.Content!).Foreground = KeepAlive ? Ui.Tk("accent") : null;
@@ -229,6 +236,25 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
     {
         Loads++;
         LoadFinished?.Invoke();
+    }
+
+    /// <summary>
+    /// The page's address in the bar, unless someone is typing there (the bar has the keyboard and holds text it did not
+    /// show), or typed there and left without going anywhere while the page stayed put. <paramref name="force"/>: always.
+    /// </summary>
+    private void ShowAddress(bool force = false)
+    {
+        var address = Url is "about:blank" ? "" : Url;
+        var typed = (_address.Text ?? "") != _addressShown;
+        if (!force && typed && (_address.IsFocused || address == _addressShown)) return;
+        _addressShown = address;
+        _address.Text = address;
+    }
+
+    /// <summary>macOS: the address WKWebView has for the main frame.</summary>
+    private void FollowNativeUrl()
+    {
+        if (_wkWebView != IntPtr.Zero && WebKitMac.Url(_wkWebView) is { Length: > 0 } url) SetUrl(url);
     }
 
     private void SetUrl(string url)
@@ -602,7 +628,10 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
             case "pick" when DesignMode && m["data"] is JsonObject pick:
                 _ = CopyPickAsync(pick);
                 break;
-            case "hello" when m["top"]?.GetValue<bool>() != false && !WebKitGtk.Supported:
+            // A new document, or the address changed without one (pushState, a #fragment). WebKitGTK says so itself;
+            // elsewhere the address is read from the web view, never taken from the message (a page can post its own).
+            case "hello" or "url" when m["top"]?.GetValue<bool>() != false && !WebKitGtk.Supported:
+                FollowNativeUrl();
                 _ = RefreshTitleAsync();
                 break;
         }

@@ -49,6 +49,8 @@ public sealed partial class SpeechEngine
     public string? Url { get; init; }
     /// <summary>A speech server whose profile is gone (or hidden), still set as the engine.</summary>
     public bool Missing { get; init; }
+    /// <summary>A speech server that streams raw PCM as it speaks (its profile's SpeechStream): played as it arrives.</summary>
+    public bool Streams { get; init; }
 
     public bool IsKokoro => Id == KokoroId;
     public bool IsServer => Server is not null;
@@ -188,6 +190,10 @@ public static partial class SpeechEngines
     [GeneratedRegex("^[a-z]{2}_[a-z0-9]+$")]
     internal static partial Regex KokoroVoice();
 
+    /// <summary>A Kokoro voice, or a blend of them by weight ("af_nova*0.75+af_bella*0.25": their styles mixed).</summary>
+    [GeneratedRegex(@"^[a-z]{2}_[a-z0-9]+(\*[0-9]*\.?[0-9]+)?(\+[a-z]{2}_[a-z0-9]+(\*[0-9]*\.?[0-9]+)?)*$")]
+    internal static partial Regex KokoroBlend();
+
     private static string KokoroLanguage(string voice) => voice[0] switch
     {
         'a' => "en-US", 'b' => "en-GB", 'e' => "es", 'f' => "fr", 'h' => "hi", 'i' => "it", 'j' => "ja", 'p' => "pt-BR", 'z' => "zh", _ => "",
@@ -273,7 +279,7 @@ public static partial class SpeechEngines
         var text = (p.Name + " " + p.ServerType + " " + p.Command + " " + p.Model).ToLowerInvariant();
         return new SpeechEngine
         {
-            Id = SpeechEngine.ServerPrefix + p.Id, Name = p.Name, Server = p.Id, Url = p.BaseUrl,
+            Id = SpeechEngine.ServerPrefix + p.Id, Name = p.Name, Server = p.Id, Url = p.BaseUrl, Streams = p.SpeechStream,
             About = "A speech server under AI Workloads" + (p.ServerType.Length > 0 ? $" ({p.ServerType})" : "") +
                     ". avamux starts it when something is to be spoken, unless that would stop another workload. Its voices are clips of the voice to copy (or the server's own).",
             // XTTS copies a voice and has none of its own.

@@ -100,6 +100,28 @@ public class SpeechTests
     }
 
     [Fact]
+    public async Task A_voice_with_a_target_plays_on_that_output_and_the_others_on_the_default()
+    {
+        var (box, app) = Make();
+        using var _ = box;
+        await using var __ = app;
+        var played = Path.Combine(box.Root, "played.log");
+        var player = Path.Combine(box.Root, "player");
+        File.WriteAllText(player, $"#!/bin/sh\necho \"[$AVAMUX_SPEECH_TARGET]\" >> '{played}'\n");
+        File.SetUnixFileMode(player, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Environment.SetEnvironmentVariable("AVAMUX_SPEECH_PLAYER", player);
+        try
+        {
+            Assert.Null(await app.Speech.SpeakAsync("Routed apart.", "w", new SpeechVoice { Target = "voice_out" }));
+            await WaitFor(() => File.Exists(played) && File.ReadAllLines(played).Length == 1);
+            Assert.Null(await app.Speech.SpeakAsync("On the default.", "a"));
+            await WaitFor(() => File.ReadAllLines(played).Length == 2);
+            Assert.Equal(["[voice_out]", "[]"], File.ReadAllLines(played));
+        }
+        finally { Environment.SetEnvironmentVariable("AVAMUX_SPEECH_PLAYER", "true"); }
+    }
+
+    [Fact]
     public async Task It_is_off_by_default_and_starts_nothing()
     {
         using var box = new Sandbox();

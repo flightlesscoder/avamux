@@ -31,6 +31,10 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
     private readonly StackPanel _modelsPanel;
     private Tab _tab = Tab.Running;
     private bool _listing, _scanning, _listAgain;
+    /// <summary>Someone asked for this listing (opened the page, pressed Refresh) and is waiting for it: the bar shows.</summary>
+    private bool _waiting;
+    /// <summary>Under the header while a listing someone waits for (or the first one, or a model scan) is under way.</summary>
+    private readonly LoadingBar _bar = new(new Thickness(20, 0, 20, 4));
     private WorkloadOverview? _last;
     private List<ModelFile>? _modelList;
 
@@ -39,7 +43,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
     public WorkloadsPage()
     {
         var newProfile = Ui.IconButton(Icons.Plus, "A way to start a model server, a command, a remote RPC server or an API", () => NewProfileMenu(), "New Profile…");
-        var refresh = Ui.IconButton(Icons.Refresh, "Look again now", () => Refresh(force: true));
+        var refresh = Ui.IconButton(Icons.Refresh, "Look again now", () => Refresh(force: true, waiting: true));
         var header = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(20, 14, 16, 6),
@@ -66,7 +70,10 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
         };
         var body = new StackPanel { Spacing = 10, Margin = new Thickness(20, 0, 20, 24), Children = { _problems, _list, _modelsPanel } };
         _scroll = new ScrollViewer { Content = body };
-        Content = new DockPanel { Children = { header.Dock(Dock.Top), tabs.Dock(Dock.Top), _scroll } };
+        Content = new DockPanel { Children = { header.Dock(Dock.Top), _bar.Dock(Dock.Top), tabs.Dock(Dock.Top), _scroll } };
+        // Until the first listing is back (a slow source can take seconds), say so rather than show an empty page.
+        _subtitle.Text = "Looking…";
+        _list.Children.Add(Ui.LoadingCard("Looking for AI workloads…"));
         _timer.Tick += (_, _) => Refresh();
         AttachedToVisualTree += (_, _) => _timer.Start();
         DetachedFromVisualTree += (_, _) => _timer.Stop();
@@ -76,7 +83,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
 
     private Action? _filterSoon;
 
-    public void OnShown() => Refresh(force: true);
+    public void OnShown() => Refresh(force: true, waiting: true);
 
     /// <summary>"running", "profiles", "tasks", "models", optionally followed by ":&lt;workload id&gt;" to open that workload's details.</summary>
     public void OpenPart(string part)
@@ -105,19 +112,35 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
 
     // ---- reading ----
 
-    private void Refresh(bool force = false)
+    private void Refresh(bool force = false, bool waiting = false)
     {
         if (!force && !Showing) return;
+        _waiting |= waiting;
         // A forced refresh (something changed) that arrives during a listing runs after it, rather than being lost.
-        if (_listing) { _listAgain |= force; return; }
+        if (_listing) { _listAgain |= force; UpdateBar(); return; }
         _listing = true;
+        UpdateBar();
         Task.Run(() => Workloads.ListAsync()).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             _listing = false;
             if (t.IsCompletedSuccessfully) { _last = t.Result; Render(t.Result); }
+            else if (_last is null)
+            {
+                _subtitle.Text = "";
+                _list.Children.Clear();
+                _list.Children.Add(Ui.Card(Ui.Text("Could not list the AI workloads: " + t.Exception?.GetBaseException().Message, "dim", 12.5)));
+            }
             if (_listAgain) { _listAgain = false; Refresh(force: true); }
+            else _waiting = false;
+            UpdateBar();
         }));
     }
+
+    /// <summary>
+    /// The bar runs for a listing someone waits for (not the quiet look every few seconds) and for a model scan: at once
+    /// for the first listing, as the page is empty until then.
+    /// </summary>
+    private void UpdateBar() => _bar.Set(_listing && (_waiting || _last is null) || _scanning, now: _listing && _last is null);
 
     private static bool IsTask(WorkloadEntry e) => e.Info.Kind is WorkloadKind.Task or WorkloadKind.Job;
     private static bool Ended(WorkloadInfo i) => i.State is WorkloadState.Stopped or WorkloadState.Done or WorkloadState.Cancelled;
@@ -663,10 +686,12 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
         if (_scanning) return;
         _scanning = true;
         _modelSummary.Text = "Scanning…";
+        UpdateBar();
         var folders = Workloads.ModelFolders;
         Task.Run(() => { var list = Workloads.Models.Scan(folders); Workloads.Models.FindDuplicates(list); return list; }).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             _scanning = false;
+            UpdateBar();
             if (!t.IsCompletedSuccessfully) { _modelSummary.Text = "The scan failed: " + t.Exception?.GetBaseException().Message; return; }
             _modelList = t.Result;
             ShowModels();

@@ -117,6 +117,15 @@ public class SpeechEngineTests
     }
 
     [Fact]
+    public void A_kokoro_voice_can_be_a_blend_of_voices_by_weight()
+    {
+        foreach (var ok in new[] { "af_nova", "af_nova*0.75+af_bella*0.25", "af_nova+af_bella", "bf_emma*.6+af_nicole*0.4" })
+            Assert.Matches(SpeechEngines.KokoroBlend(), ok);
+        foreach (var bad in new[] { "af_nova*", "af_nova+", "af nova", "af_nova*-1", "../x", "af_nova;rm" })
+            Assert.DoesNotMatch(SpeechEngines.KokoroBlend(), bad);
+    }
+
+    [Fact]
     public async Task A_program_engine_says_each_sentence_in_its_voice_and_passes_over_a_voice_it_does_not_have()
     {
         using var box = new Sandbox();
