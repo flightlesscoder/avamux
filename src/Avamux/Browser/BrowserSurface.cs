@@ -133,7 +133,10 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
             // Frames inside the page navigate too and arrive here as well; with WebKitGTK the main frame's own
             // address and loading state come from its notifications instead.
             if (_view != IntPtr.Zero) return;
-            if (e.Request is { } u) SetUrl(u.ToString());
+            // On macOS this comes for iframes too, so the address is the view's own (main frame), once WebKit has
+            // started on the navigation; the agent's hello brings it again when the new document begins.
+            if (_wkWebView != IntPtr.Zero) Dispatcher.UIThread.Post(FollowNativeUrl);
+            else if (e.Request is { } u) SetUrl(u.ToString());
             Loading = true;
             NewDocument();
             UpdateToolbar();
@@ -246,6 +249,12 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
         if (!force && typed && (_address.IsFocused || address == _addressShown)) return;
         _addressShown = address;
         _address.Text = address;
+    }
+
+    /// <summary>macOS: the address WKWebView has for the main frame.</summary>
+    private void FollowNativeUrl()
+    {
+        if (_wkWebView != IntPtr.Zero && WebKitMac.Url(_wkWebView) is { Length: > 0 } url) SetUrl(url);
     }
 
     private void SetUrl(string url)
@@ -619,7 +628,10 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
             case "pick" when DesignMode && m["data"] is JsonObject pick:
                 _ = CopyPickAsync(pick);
                 break;
-            case "hello" when m["top"]?.GetValue<bool>() != false && !WebKitGtk.Supported:
+            // A new document, or the address changed without one (pushState, a #fragment). WebKitGTK says so itself;
+            // elsewhere the address is read from the web view, never taken from the message (a page can post its own).
+            case "hello" or "url" when m["top"]?.GetValue<bool>() != false && !WebKitGtk.Supported:
+                FollowNativeUrl();
                 _ = RefreshTitleAsync();
                 break;
         }

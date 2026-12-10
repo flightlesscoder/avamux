@@ -1091,6 +1091,22 @@
       frame: A.frame ? A.frame.src : null, console: A.console.length, errors: A.errors.length, requests: A.net.length, inflight: inflight };
   };
 
+  // ---- address changes without a new document ---------------------------------------------------------------
+  // pushState, replaceState, back and forward within the page, and #fragments. WebKitGTK reports these itself and
+  // WKWebView's adapter does not, so the app is told to look: it reads the address from the web view, not from this
+  // message, which the page could post itself.
+  if (isTop) {
+    var lastHref = location.href;
+    var moved = function () { if (location.href !== lastHref) { lastHref = location.href; A.post({ k: 'url' }); } };
+    ['pushState', 'replaceState'].forEach(function (name) {
+      var original = window.History && History.prototype[name];
+      if (typeof original !== 'function') return;
+      History.prototype[name] = function () { try { return original.apply(this, arguments); } finally { moved(); } };
+    });
+    window.addEventListener('popstate', moved, true);
+    window.addEventListener('hashchange', moved, true);
+  }
+
   Object.defineProperty(window, '__avx', { value: A, configurable: true, enumerable: false, writable: true });
   if (isTop) post({ k: 'hello', url: location.href });
 })();

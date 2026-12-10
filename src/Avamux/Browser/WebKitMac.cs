@@ -189,6 +189,23 @@ internal static class WebKitMac
         return sel;
     }
 
+    /// <summary>
+    /// The address of the view's main frame, as WKWebView keeps it (what Safari's bar shows): it follows pushState,
+    /// #fragments and redirects, and is never an iframe's. Main thread only (Avalonia's UI thread on macOS).
+    /// </summary>
+    public static string? Url(IntPtr webView)
+    {
+        if (!Supported || webView == IntPtr.Zero) return null;
+        var pool = objc_autoreleasePoolPush();
+        try
+        {
+            var url = Send(webView, "URL");
+            var text = url == IntPtr.Zero ? IntPtr.Zero : Send(url, "absoluteString");
+            return text == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(Send(text, "UTF8String"));
+        }
+        finally { objc_autoreleasePoolPop(pool); }
+    }
+
     private static IntPtr Send(IntPtr receiver, string selector) => objc_msgSend(receiver, Sel(selector));
 
     [DllImport(Objc)] private static extern IntPtr objc_getClass([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
