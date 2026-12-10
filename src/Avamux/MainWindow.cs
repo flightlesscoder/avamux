@@ -459,12 +459,23 @@ public sealed class MainWindow : AppWindow
         if (!ReferenceEquals(_nav.SelectedItem, item)) _nav.SelectedItem = item; else Show(key);
     }
 
-    /// <summary>Opens today's daily note in the wiki, creating it when it does not exist yet.</summary>
+    /// <summary>
+    /// Opens today's daily note in the wiki, creating it when it does not exist yet: in the wiki last worked in, which
+    /// may be a wiki window of its own (it comes to the front), or else in the Wiki page.
+    /// </summary>
     public void OpenToday()
     {
         Ui.Try(this, () =>
         {
             var note = App.Services.Wiki.EnsureDailyNote(DateTime.Now, App.Services.Config.Settings.Wiki);
+            if (WikiPage.LastUsed is { } last && TopLevel.GetTopLevel(last) is WikiWindow window)
+            {
+                last.Open(note);
+                if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                window.Activate();
+                last.FocusActive();
+                return;
+            }
             Navigate("wiki");
             Page<WikiPage>("wiki")?.Open(note);
         }, "Could not open today's note");

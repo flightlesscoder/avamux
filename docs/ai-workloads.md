@@ -15,7 +15,10 @@ Everything AI on this computer, and on other machines plugins reach:
   started and stopped from here.
 
 Each row has its port, context, GPU and RAM use, how long it has run and who started it. Open a row for its details
-and its log (a server's log, a start script's output, an AI run's thinking and reply), followed live.
+and its log (a server's log, a start script's output, an AI run's thinking and reply), followed live. The details
+include the **Command** a program runs with, whoever started it (one option a line, ready to paste into a shell;
+for a stopped profile, what it **Starts with**), and an AI Chat reply's or AI run's **Options** (provider, model,
+effort, tools, folder, system prompt) and **Prompt**. Each has a button to copy it.
 
 ## Profiles
 

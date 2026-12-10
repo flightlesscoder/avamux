@@ -92,6 +92,37 @@ public sealed class EditorPictures
         ParseNow(); // what the editor holds already, at once whatever its length
     }
 
+    /// <summary>A picture the pointer is on: what it shows, where it comes from, and what the editor has loaded of it.</summary>
+    /// <param name="Shown">The editor's copy (perhaps made smaller), when loaded.</param>
+    public sealed record PictureHit(WikiPicture Picture, PictureSource Source, string Name, Loaded? Shown);
+
+    /// <summary>A click on a picture that is shown (not Shift+click): the view zooms in on it. Without a handler a click selects its markdown.</summary>
+    public event Action<PictureHit>? Clicked;
+
+    /// <summary>
+    /// The picture the right mouse button was pressed on, for the editor's menu that opens when it is let go. Whoever
+    /// shows that menu clears it when the menu closes, and when the next press starts.
+    /// </summary>
+    public PictureHit? MenuPicture { get; set; }
+
+    /// <summary>
+    /// The picture at its full size, for zooming in: the editor keeps big ones smaller. Null when it cannot be read (the
+    /// editor's copy is all there is) or it is no bigger than that copy.
+    /// </summary>
+    public Func<Task<Bitmap?>>? FullPicture(PictureHit hit)
+    {
+        if (hit.Shown is not { Bitmap: { } shown } loaded || shown.PixelSize == loaded.Pixels) return null;
+        Func<byte[]>? read = hit.Source.Data is { } data ? () => data
+            : hit.Source.WikiPath is { } path && _fullPath(path) is { } full ? () => File.ReadAllBytes(full)
+            : null;
+        if (read is null) return null;
+        return () => Task.Run(() =>
+        {
+            try { using var stream = new MemoryStream(read()); return (Bitmap?)new Bitmap(stream); }
+            catch { return null; }
+        });
+    }
+
     /// <summary>Reads the settings and the files again: shows what is on disk now, with the options as they are now.</summary>
     public void Refresh()
     {
@@ -525,7 +556,7 @@ public sealed class EditorPictures
                     Margin = new Thickness(0, 0, 8, 4), HorizontalAlignment = HorizontalAlignment.Left,
                     Child = new Image { Source = bitmap, Width = size.Width, Height = size.Height, Stretch = Stretch.Fill },
                 };
-                ToolTip.SetTip(tile, (picture.Alt.Length > 0 ? picture.Alt + "\n" : "") + picture.Url + $"\n{done.Result.Pixels.Width} × {done.Result.Pixels.Height}" + "\nClick to select its markdown.");
+                ToolTip.SetTip(tile, (picture.Alt.Length > 0 ? picture.Alt + "\n" : "") + picture.Url + $"\n{done.Result.Pixels.Width} × {done.Result.Pixels.Height}" + "\nClick to zoom, Shift+click to select its markdown, right-click for more.");
             }
             else tile = Chip(Icons.Image, done.Result.Problem ?? "Cannot show " + name, picture.Url, warn: true);
         }
@@ -556,8 +587,20 @@ public sealed class EditorPictures
         tile.PointerPressed += (_, e) =>
         {
             e.Handled = true;
+            var hit = source is null ? null : new PictureHit(picture, source, name, prepared is null ? null : Cached(prepared.Key) is { IsCompletedSuccessfully: true } t ? t.Result : null);
+            var props = e.GetCurrentPoint(tile).Properties;
+            // A click zooms in on it, as in the preview; Shift+click (or a click on one that cannot be shown) selects its markdown.
+            if (props.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && hit is { Shown.Bitmap: not null } && Clicked is { } clicked)
+            {
+                clicked(hit);
+                return;
+            }
             Select(line, index);
-            if (e.GetCurrentPoint(tile).Properties.IsRightButtonPressed) _editor.TextArea.ContextMenu?.Open(_editor.TextArea);
+            // The editor's menu opens when the button is let go, as it does over text (Avalonia raises ContextRequested
+            // then, and the menu's Opening puts the picture's items at the top). Opening it here, on the press, failed now
+            // and then: with a menu already open, the press reaches the picture while that menu is still open (so it
+            // could not open again) and is then closed, taking the picture with it.
+            if (props.IsRightButtonPressed) MenuPicture = hit;
         };
         return tile;
     }

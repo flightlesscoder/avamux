@@ -52,7 +52,14 @@ public sealed class RepositoriesPage : UserControl, IPage
     private readonly ListBox _diff = new() { Classes = { "rows" } };
     private readonly TextBlock _diffTitle = new() { FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = Ui.Mono, FontSize = 12.5 };
     private readonly TextBlock _diffSub = new() { Foreground = Ui.Dim, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, IsVisible = false };
-    private readonly Button _stage, _edit, _remove, _diffMode, _fileModeButton, _open, _commitButton, _changeUp, _changeDown, _files;
+    private readonly Button _stage, _edit, _remove, _diffMode, _fileModeButton, _previewModeButton, _open, _commitButton, _changeUp, _changeDown, _files;
+    /// <summary>In place of the rows: a picture before and after, or a markdown file rendered.</summary>
+    private readonly ContentControl _previewHost = new() { IsVisible = false };
+    private readonly Panel _rightLayers = new();
+    private PictureViewer? _viewer;
+    private string? _viewerKey;
+    /// <summary>A markdown file is shown rendered (the Preview button) rather than as a diff or as text.</summary>
+    private bool _preview;
     private readonly TextBlock _changeCount = new() { Foreground = Ui.Dim, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, MinWidth = 60, TextAlignment = TextAlignment.Center };
     private readonly StackPanel _changeNav;
     private readonly Button[] _tabs;
@@ -99,6 +106,20 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     /// <summary>The one repository this page is for (the wiki's), or null for the user's list of repositories.</summary>
     private readonly RepoEntry? _pinned;
+    private readonly bool _compose;
+    private DockPanel _leftDock = null!;
+    private Border _tabBar = null!;
+
+    /// <summary>Each time the Changes tab has read a repository's status: what is changed and staged now.</summary>
+    public event Action<RepoStatus>? StatusRead;
+
+    /// <summary>Puts a control (the commit window's message and buttons) under the list of changed files.</summary>
+    public void AddComposer(Control composer)
+    {
+        DockPanel.SetDock(composer, Dock.Bottom);
+        _leftDock.Children.Insert(_leftDock.Children.Count - 1, composer);
+    }
+
     private IReadOnlyList<RepoEntry> AllRepos => _pinned is null ? Repos.Items : [_pinned];
 
     /// <param name="pinned">
@@ -106,9 +127,14 @@ public sealed class RepositoriesPage : UserControl, IPage
     /// from, and no pull requests. This is how the wiki gets the same changes, history and branches screen.
     /// </param>
     /// <param name="windowed">The page is a window's of its own (<see cref="RepositoriesWindow"/>), not the main window's page.</param>
-    public RepositoriesPage(RepoEntry? pinned = null, bool windowed = false)
+    /// <param name="compose">
+    /// The commit window's page (<see cref="CommitWindow"/>): the changes of <paramref name="pinned"/> only, with buttons on
+    /// each file and group to stage and unstage, and room under the list for the commit's message (<see cref="AddComposer"/>).
+    /// </param>
+    public RepositoriesPage(RepoEntry? pinned = null, bool windowed = false, bool compose = false)
     {
         _pinned = pinned;
+        _compose = compose && pinned is not null;
         _repoId = pinned?.Id;
         _picker.ItemTemplate = new FuncDataTemplate<RepoChoice>((c, _) => new TextBlock { Text = c?.Label ?? "", TextTrimming = TextTrimming.CharacterEllipsis }, false);
         _branchPicker.ItemTemplate = new FuncDataTemplate<BranchChoice>((c, _) => new TextBlock { Text = c?.Label ?? "", TextTrimming = TextTrimming.CharacterEllipsis }, false);
@@ -201,8 +227,9 @@ public sealed class RepositoriesPage : UserControl, IPage
         _stage = Ui.TextButton("Stage", () => _ = StageSelectedAsync());
         _edit = Ui.IconButton(Icons.Pencil, "Open the file in the editor (repositories.editor) in a terminal tab", EditFile, "Edit");
         _open = Ui.IconButton(Icons.OpenInNew, "Open in the browser", () => { if (_openLink is { } l) Shell.Open(l); }, "Open");
-        _diffMode = Ui.TextButton("Diff", () => { _fileMode = false; _ = ShowAsync(); }, "Show what changed");
-        _fileModeButton = Ui.TextButton("File", () => { _fileMode = true; _ = ShowAsync(); }, "Show the whole file with syntax highlighting and line numbers");
+        _diffMode = Ui.TextButton("Diff", () => { _fileMode = false; _preview = false; _ = ShowAsync(); }, "Show what changed");
+        _fileModeButton = Ui.TextButton("File", () => { _fileMode = true; _preview = false; _ = ShowAsync(); }, "Show the whole file with syntax highlighting and line numbers");
+        _previewModeButton = Ui.TextButton("Preview", () => { _preview = true; _ = ShowAsync(); }, "Show the file rendered");
         _changeUp = Ui.TextButton("↑", () => JumpChange(-1), "Previous change (wraps around to the last one)");
         _changeDown = Ui.TextButton("↓", () => JumpChange(1), "Next change (wraps around to the first one)");
         _changeUp.IsEnabled = _changeDown.IsEnabled = false;
@@ -245,15 +272,15 @@ public sealed class RepositoriesPage : UserControl, IPage
             },
         };
 
-        var left = new DockPanel
+        var left = _leftDock = new DockPanel
         {
             Children =
             {
-                new Border
+                (_tabBar = new Border
                 {
-                    Padding = new Thickness(6, 0), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1),
+                    Padding = new Thickness(6, 0), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), IsVisible = !_compose,
                     Child = new DockPanel { Children = { _commitButton.Dock(Dock.Right), Ui.Row(0, _tabs) } },
-                }.Dock(Dock.Top),
+                }).Dock(Dock.Top),
                 _prBar.Dock(Dock.Top),
                 _list,
             },
@@ -275,14 +302,14 @@ public sealed class RepositoriesPage : UserControl, IPage
                     {
                         Children =
                         {
-                            Ui.Row(4, _files, Ui.Row(0, _diffMode, _fileModeButton), _changeNav, _stage, _edit, _open,
+                            Ui.Row(4, _files, Ui.Row(0, _diffMode, _fileModeButton, _previewModeButton), _changeNav, _stage, _edit, _open,
                                 Ui.IconButton(Icons.Console, "Open a terminal in this repository", OpenTerminal, "Terminal"),
                                 Ui.TextButton("Copy", () => _ = App.Services.Host.SetClipboardAsync(_diffText), "Copy what is shown to the clipboard")).Dock(Dock.Right),
                             new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _diffTitle, _diffSub } },
                         },
                     },
                 }.Dock(Dock.Top),
-                _diff,
+                new Panel { Children = { _diff, _previewHost } },
             },
         }, "Details");
         _main = new Grid
@@ -291,9 +318,10 @@ public sealed class RepositoriesPage : UserControl, IPage
             Children =
             {
                 (_leftPane = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 1, 0), Child = left }),
-                new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = new Panel { Children = { right, _merge } } }.At(0, 1),
+                new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = Ui.Apply(_rightLayers, l => { l.Children.Add(right); l.Children.Add(_merge); }) }.At(0, 1),
             },
         };
+        if (_compose) _main.ColumnDefinitions[0].Width = new GridLength(460);
         _empty = new StackPanel
         {
             Margin = new Thickness(28), Spacing = 10, MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left,
@@ -312,7 +340,9 @@ public sealed class RepositoriesPage : UserControl, IPage
         {
             Children =
             {
-                (_pinned is null
+                (_compose
+                    ? Ui.Header($"Commit to {_pinned!.Name}", "Pick a file to see what changed in it; stage or unstage files, hunks or lines; then write the message below the list.", branchRow, refresh)
+                    : _pinned is null
                     ? Ui.Header("Repositories", "Git changes, history, branches and pull requests for one repository or all of them.",
                         [branchRow, _picker, Ui.IconButton(Icons.Plus, "Add a repository", () => _ = AddAsync(), "Add"), _remove, refresh,
                             .. windowed ? Array.Empty<Control>() : [Ui.IconButton(Icons.OpenInNew, "Open Repositories in a new window", () => RepositoriesWindow.Show(this, _repoId))]])
@@ -461,9 +491,24 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     private static ListBoxItem SubHeader(string text) => new()
     {
-        IsHitTestVisible = false, Focusable = false, Padding = new Thickness(10, 5, 8, 1), MinHeight = 0,
-        Content = new TextBlock { Text = text.ToUpperInvariant(), FontSize = 10.5, Foreground = Ui.Tk("faint"), FontWeight = FontWeight.SemiBold },
+        IsHitTestVisible = false, Focusable = false, Padding = new Thickness(10, 5, 8, 1), MinHeight = 0, Content = SubHeaderText(text),
     };
+
+    private static TextBlock SubHeaderText(string text) =>
+        new() { Text = text.ToUpperInvariant(), FontSize = 10.5, Foreground = Ui.Tk("faint"), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>A group's heading with a button at its end ("Stage All"); the row itself cannot be selected.</summary>
+    private ListBoxItem SubHeader(string text, (string Label, string Tip, Func<Task> Act) button)
+    {
+        var act = new Button { Content = button.Label, FontSize = 11, Padding = new Thickness(7, 1), MinHeight = 0, Classes = { "flat" }, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(act, button.Tip);
+        act.Click += (_, _) => _ = Ui.TryAsync(this, button.Act, "Git said no");
+        return new ListBoxItem
+        {
+            Focusable = false, Padding = new Thickness(10, 3, 8, 0), MinHeight = 0,
+            Content = new DockPanel { Children = { act.Dock(Dock.Right), SubHeaderText(text) } },
+        };
+    }
 
     private static ListBoxItem Note(string text) => new()
     {
@@ -520,7 +565,7 @@ public sealed class RepositoriesPage : UserControl, IPage
         ToolTip.SetTip(_picker, _repoId is null ? "Showing every repository" : Repos.Find(_repoId)?.Path);
         for (var i = 0; i < _tabs.Length; i++) _tabs[i].Classes.Set("on", i == (int)_tab);
         _prBar.IsVisible = _tab == Tab.PullRequests && _view is null;
-        _commitButton.IsVisible = _tab == Tab.Changes && _view is null;
+        _commitButton.IsVisible = _tab == Tab.Changes && _view is null && !_compose;
         if (repos.Count == 0) return;
 
         await RefreshBranchPickerAsync(gen);
@@ -621,11 +666,13 @@ public sealed class RepositoriesPage : UserControl, IPage
             foreach (var c in conflicted) rows.Add(ChangeRow(repo, c, false));
             var staged = st.Changes.Where(c => c.Staged && c.Description != "conflict").ToList();
             var unstaged = st.Changes.Where(c => (c.Unstaged || c.Untracked) && c.Description != "conflict").ToList();
-            if (staged.Count > 0) rows.Add(SubHeader($"Staged ({staged.Count})"));
+            if (staged.Count > 0) rows.Add(SubHeader($"Staged ({staged.Count})", ("Unstage All", "Unstage every file (the changes stay in the files)", () => Repos.UnstageAllAsync(repo))));
             foreach (var c in staged) rows.Add(ChangeRow(repo, c, true));
-            if (unstaged.Count > 0) rows.Add(SubHeader($"Changes ({unstaged.Count})"));
+            if (unstaged.Count > 0) rows.Add(SubHeader($"Changes ({unstaged.Count})", ("Stage All", "Stage every changed file, new ones included", () => Repos.StageAllAsync(repo))));
             foreach (var c in unstaged) rows.Add(ChangeRow(repo, c, false));
+            if (st.Error is null && st.Changes.Count == 0 && _compose) rows.Add(Note("Nothing has changed since the last commit."));
         }
+        foreach (var st in statuses) StatusRead?.Invoke(st);
     }
 
     /// <summary>The row that says a merge (or rebase, cherry-pick, revert) is under way, with what is left and how to finish.</summary>
@@ -759,11 +806,21 @@ public sealed class RepositoriesPage : UserControl, IPage
             _ => char.ToUpperInvariant(what[0]) + what[1..] + (staged ? ", staged for the next commit" : ", not staged"),
         };
         var reference = new ChangeRef(c, staged);
+        Control content = FileRow(c.Path, what, tip, staged ? c.OriginalPath : null);
+        if (what != "conflict")
+        {
+            // Stage or unstage it with one click, without selecting it first.
+            var toggle = Ui.IconButton(staged ? Icons.MinusCircle : Icons.PlusCircle, staged ? "Unstage this file" : "Stage this file", () =>
+                _ = Ui.TryAsync(this, () => staged ? Repos.UnstageAsync(repo, c.Path) : Repos.StageAsync(repo, c.Path), "Git said no"));
+            toggle.Padding = new Thickness(3);
+            toggle.Opacity = 0.75;
+            content = new DockPanel { Children = { toggle.Dock(Dock.Right), content } };
+        }
         var item = new ListBoxItem
         {
             Tag = reference, Padding = new Thickness(12, 4, 8, 4),
             IsSelected = _change is not null && _change.Staged == staged && _change.Change.RepoId == c.RepoId && _change.Change.Path == c.Path,
-            Content = FileRow(c.Path, what, tip, staged ? c.OriginalPath : null),
+            Content = content,
         };
         var full = Path.Combine(repo.Path, c.Path);
         var menu = new ContextMenu();
@@ -1210,13 +1267,75 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     // ---- right-hand pane ----
 
-    private void SetButtons(bool stage = false, bool edit = false, bool modes = false, bool open = false, bool files = false)
+    /// <param name="preview">The file can be shown rendered too (a Preview button beside Diff and File).</param>
+    private void SetButtons(bool stage = false, bool edit = false, bool modes = false, bool open = false, bool files = false, bool preview = false)
     {
         _stage.IsVisible = stage; _edit.IsVisible = edit; _open.IsVisible = open; _files.IsVisible = files;
         _diffMode.IsVisible = _fileModeButton.IsVisible = modes;
-        _changeNav.IsVisible = modes;
-        _diffMode.Opacity = _fileMode ? 0.55 : 1;
-        _fileModeButton.Opacity = _fileMode ? 1 : 0.55;
+        _previewModeButton.IsVisible = modes && preview;
+        var previewing = _preview && preview;
+        _changeNav.IsVisible = modes && !previewing;
+        _diffMode.Opacity = !previewing && !_fileMode ? 1 : 0.55;
+        _fileModeButton.Opacity = !previewing && _fileMode ? 1 : 0.55;
+        _previewModeButton.Opacity = previewing ? 1 : 0.55;
+    }
+
+    /// <summary>A picture's versions side by side. A version is (whether there is one to show, and the rev to read it from: null for the working tree, ":" for the index).</summary>
+    private async Task<Control> PicturesAsync(RepoEntry repo, string path, (bool Has, string? Rev) before, (bool Has, string? Rev) after)
+    {
+        async Task<ChangePreview.Side?> Load(string label, (bool Has, string? Rev) version)
+        {
+            if (!version.Has) return null;
+            var bytes = await Repos.FileBytesAsync(repo, path, version.Rev);
+            return await Task.Run(() => ChangePreview.Side.Load(label, bytes));
+        }
+        var b = await Load("Before", before);
+        var a = await Load(before.Has ? "After" : "Now", after);
+        // The working tree's file has a place on disk, for Show in Folder and the like.
+        var onDisk = after is { Has: true, Rev: null } ? PathSafety.Combine(repo.Path, path) : null;
+        var key = PictureKey(repo, path);
+        return ChangePreview.Pictures(b, a, side => ZoomPicture(side, path, side == a ? onDisk : null, key));
+    }
+
+    private static string PictureKey(RepoEntry repo, string path) => repo.Id + "\n" + path;
+
+    private void ZoomPicture(ChangePreview.Side side, string path, string? onDisk, string key)
+    {
+        if (side.Bitmap is not { } bitmap) return;
+        _viewer?.Close();
+        var viewer = new PictureViewer(bitmap, bitmap.PixelSize, null, $"{path} ({side.Label.ToLowerInvariant()})");
+        if (onDisk is not null)
+            viewer.MenuItems = () =>
+            [
+                Ui.Item("Show in Folder", () => Shell.ShowInFolder(onDisk), icon: Icons.FolderOpen),
+                Ui.Item("Copy Path", () => App.Services.Host.SetClipboardAsync(onDisk)),
+                new Separator(),
+                Ui.Item("Open in Default App", () => Shell.Open(onDisk)),
+            ];
+        viewer.Closed += () => { if (_viewer == viewer) _viewer = null; };
+        _viewer = viewer;
+        _viewerKey = key;
+        _rightLayers.Children.Add(viewer);
+    }
+
+    /// <summary>For tests: the picture zoomed in on, if one is.</summary>
+    internal PictureViewer? Viewer => _viewer;
+
+    /// <summary>A line under a binary file's diff with its size before and after, which git's "Binary files differ" leaves out.</summary>
+    private async Task<Row?> BinarySizesAsync(RepoEntry repo, string path, DiffDoc doc, (bool Has, string? Rev) before, (bool Has, string? Rev) after)
+    {
+        if (!doc.Lines.Any(l => l.Text.StartsWith("Binary files ", StringComparison.Ordinal))) return null;
+        var old = before.Has ? await Repos.FileSizeAsync(repo, path, before.Rev) : null;
+        var now = after.Has ? await Repos.FileSizeAsync(repo, path, after.Rev) : null;
+        var (beforeSize, afterSize) = (old, now);
+        var text = (beforeSize, afterSize) switch
+        {
+            (null, { } n) => $"A binary file of {Ui.Size(n)}.",
+            ({ } o, null) => $"A binary file of {Ui.Size(o)}, deleted.",
+            ({ } o, { } n) => $"A binary file: {Ui.Size(o)} → {Ui.Size(n)}.",
+            _ => null,
+        };
+        return text is null ? null : new Row(RowKind.Info, text);
     }
 
     /// <summary>For the window's title: the repository of what is selected (or the one the list is narrowed to), and the tab.</summary>
@@ -1268,6 +1387,7 @@ public sealed class RepositoriesPage : UserControl, IPage
         ShowMerge(false);
         List<Row> rows;
         var text = "";
+        Control? shown = null; // a picture or rendered markdown, in place of the rows
         if (_view is { } view)
         {
             var body = view.Info.Body.Length > 0 ? view.Info.Body.ReplaceLineEndings(" ") : null;
@@ -1277,16 +1397,36 @@ public sealed class RepositoriesPage : UserControl, IPage
                 var file = vf.File;
                 SetTitle(file.Path + (file.OriginalPath is { } was ? $"  (was {was})" : ""), $"{char.ToUpperInvariant(file.Description[0])}{file.Description[1..]} in {about}");
                 ToolTip.SetTip(_diffTitle, $"{file.Path}\n\n{view.Info.Hash}\n{view.Info.Subject}\n\n{view.Info.Body}".TrimEnd());
-                SetButtons(modes: true);
+                var markdown = ChangePreview.IsMarkdown(file.Path);
+                SetButtons(modes: !ChangePreview.IsPicture(file.Path), preview: markdown);
                 var diff = await Repos.CommitFileDiffAsync(view.Repo, vf.Hash, file.Path);
-                if (_fileMode)
+                if (ChangePreview.IsPicture(file.Path))
+                {
+                    // The picture as it was before the commit and as the commit left it.
+                    shown = await PicturesAsync(view.Repo, file.Path, (file.Status is not "A", vf.Hash + "^"), (file.Status is not "D", vf.Hash));
+                    rows = [];
+                }
+                else if (markdown && _preview)
+                {
+                    text = await Repos.FileTextAsync(view.Repo, file.Path, file.Status == "D" ? vf.Hash + "^" : vf.Hash);
+                    shown = ChangePreview.Markdown(text, null);
+                    rows = [];
+                }
+                else if (_fileMode)
                 {
                     // The file as this commit left it; a deleted one as it was just before.
                     text = await Repos.FileTextAsync(view.Repo, file.Path, file.Status == "D" ? vf.Hash + "^" : vf.Hash);
                     var changed = DiffDoc.Parse(diff).Lines.Where(l => l.Kind == DiffKind.Add && l.New is not null).Select(l => l.New!.Value).ToHashSet();
                     rows = FileRows(text, file.Path, changed);
                 }
-                else { text = diff; rows = DiffRows(DiffDoc.Parse(text)); }
+                else
+                {
+                    text = diff;
+                    var doc = DiffDoc.Parse(text);
+                    rows = DiffRows(doc);
+                    if (await BinarySizesAsync(view.Repo, file.Path, doc, (file.Status is not "A", vf.Hash + "^"), (file.Status is not "D", vf.Hash)) is { } sizes)
+                        rows.Add(sizes);
+                }
             }
             else
             {
@@ -1299,19 +1439,44 @@ public sealed class RepositoriesPage : UserControl, IPage
         else if (_tab == Tab.Changes && _file is { } f && Repos.Find(f.RepoId) is { } fileRepo)
         {
             SetTitle((_repoId is null ? fileRepo.Name + " · " : "") + f.Path, "File");
-            SetButtons(edit: true);
-            text = await Repos.FileTextAsync(fileRepo, f.Path);
-            rows = FileRows(text, f.Path, null);
+            if (ChangePreview.IsPicture(f.Path))
+            {
+                SetButtons();
+                shown = await PicturesAsync(fileRepo, f.Path, (false, null), (true, null));
+                rows = [];
+            }
+            else
+            {
+                SetButtons(edit: true);
+                text = await Repos.FileTextAsync(fileRepo, f.Path);
+                rows = FileRows(text, f.Path, null);
+            }
         }
         else if (_tab == Tab.Changes && _change is { } c && Repos.Find(c.Change.RepoId) is { } repo)
         {
             var change = c.Change;
             SetTitle((_repoId is null ? repo.Name + " · " : "") + change.Path + (change.OriginalPath is { } o ? $"  (was {o})" : ""), c.Staged ? "Staged" : change.Untracked ? "Untracked" : "Not staged");
             _stage.Content = c.Staged ? "Unstage" : "Stage";
-            SetButtons(stage: true, edit: !change.Path.EndsWith('/') && Describe(change, c.Staged) != "deleted", modes: true);
-            var diff = await Repos.DiffAsync(repo, change.Path, staged: c.Staged, untracked: change.Untracked);
+            var picture = ChangePreview.IsPicture(change.Path);
+            var markdown = ChangePreview.IsMarkdown(change.Path);
+            var deleted = Describe(change, c.Staged) == "deleted";
+            SetButtons(stage: true, edit: !change.Path.EndsWith('/') && !deleted && !picture, modes: !picture, preview: markdown);
+            // Staged: HEAD against the index. Not staged: the index against the working tree (untracked: nothing before it).
+            var (beforeRev, afterRev) = c.Staged ? ("HEAD", ":") : (":", (string?)null);
+            var diff = picture ? "" : await Repos.DiffAsync(repo, change.Path, staged: c.Staged, untracked: change.Untracked);
             var doc = DiffDoc.Parse(diff);
-            if (_fileMode)
+            if (picture)
+            {
+                shown = await PicturesAsync(repo, change.Path, (!change.Untracked, beforeRev), (!deleted, afterRev));
+                rows = [];
+            }
+            else if (markdown && _preview)
+            {
+                text = await Repos.FileTextAsync(repo, change.Path, c.Staged ? ":" : null);
+                shown = ChangePreview.Markdown(text, Path.GetDirectoryName(PathSafety.Combine(repo.Path, change.Path)));
+                rows = [];
+            }
+            else if (_fileMode)
             {
                 text = await Repos.FileTextAsync(repo, change.Path, c.Staged ? ":" : null);
                 var changed = doc.Lines.Where(l => l.Kind == DiffKind.Add && l.New is not null).Select(l => l.New!.Value).ToHashSet();
@@ -1321,6 +1486,7 @@ public sealed class RepositoriesPage : UserControl, IPage
             {
                 text = diff;
                 rows = DiffRows(doc);
+                if (await BinarySizesAsync(repo, change.Path, doc, (!change.Untracked, beforeRev), (!deleted, afterRev)) is { } sizes) rows.Add(sizes);
                 // Hunks and lines can be staged from a tracked file's own diff.
                 if (!change.Untracked && change.Description != "conflict" && doc.Files.Count == 1) { _doc = doc; _docRepo = repo; _docStaged = c.Staged; }
             }
@@ -1363,6 +1529,14 @@ public sealed class RepositoriesPage : UserControl, IPage
             rows = [];
         }
         if (gen != _generation) return;
+        // A picture zoomed in on stays while the same file is shown (a refresh), and goes with it.
+        var shownKey = _view is { } sv ? (_viewFile is { } svf ? PictureKey(sv.Repo, svf.File.Path) : null)
+            : _tab == Tab.Changes && _file is { } sf && Repos.Find(sf.RepoId) is { } sfr ? PictureKey(sfr, sf.Path)
+            : _tab == Tab.Changes && _change is { } sc && Repos.Find(sc.Change.RepoId) is { } sr ? PictureKey(sr, sc.Change.Path) : null;
+        if (_viewer is not null && (shown is null || _viewerKey != shownKey)) _viewer.Close();
+        _previewHost.Content = shown;
+        _previewHost.IsVisible = shown is not null;
+        _diff.IsVisible = shown is null;
         _diffText = text;
         const int max = 20000;
         if (rows.Count > max) { var more = rows.Count - max; rows = rows.Take(max).ToList(); rows.Add(new Row(RowKind.Info, $"… {more} more lines not shown …")); }
@@ -1373,6 +1547,7 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     private void ShowMerge(bool on)
     {
+        if (on) _viewer?.Close();
         if (!on) _merge.Collapse();
         _merge.IsVisible = on;
         _right.IsVisible = !on;
@@ -1650,66 +1825,14 @@ public sealed class RepositoriesPage : UserControl, IPage
     }
 
     /// <summary>
-    /// The commit dialog, shared by this page and the wiki. With <paramref name="everything"/> every change is
-    /// committed, staged or not (they are staged when the dialog is confirmed); otherwise only what is staged.
-    /// Returns true when a commit was made.
+    /// The commit window (<see cref="CommitWindow"/>), shared by this page and the wiki. With <paramref name="everything"/>
+    /// it starts out committing every change, staged or not; otherwise only what is staged. Returns true when a commit was made.
     /// </summary>
-    public static async Task<bool> CommitDialogAsync(Control from, RepoEntry repo, bool everything = false)
-    {
-        var status = await Repos.StatusAsync(repo);
-        var files = everything ? status.Changes.Select(c => c.Path).Distinct().ToList() : status.Changes.Where(c => c.Staged).Select(c => c.Path).Distinct().ToList();
-        if (files.Count == 0)
-        {
-            if (everything) Ui.Toast(from, "Nothing to commit", $"{repo.Name} has no changes since the last commit.");
-            else Ui.Toast(from, "Nothing is staged", $"Stage files, hunks or lines in {repo.Name} first.");
-            return false;
-        }
-        // The message is optional: without one, git gets a plain description of the files ("Update Home.md").
-        var fallback = RepoService.DefaultCommitMessage(status.Changes.Where(c => everything || c.Staged)
-            .Select(c => (c.Untracked ? 'A' : everything && !c.Staged ? c.WorkTree : c.Index, c.Path)).DistinctBy(c => c.Path).ToList());
-        var message = new TextBox { AcceptsReturn = true, MinHeight = 90, TextWrapping = TextWrapping.Wrap };
-        // Or no message at all, when that is what is wanted (Settings → Repositories gives the box's starting state).
-        var blank = new CheckBox { Content = "Leave the message blank", IsChecked = App.Services.Config.Settings.Repositories.BlankCommitMessage, FontSize = 12.5 };
-        ToolTip.SetTip(blank, "Commit with an empty message instead of one describing the files. Writing a message keeps it.");
-        void Hint() => message.PlaceholderText = blank.IsChecked == true ? "Optional. Left empty, the commit has no message." : $"Optional. Left empty: \"{fallback}\"";
-        blank.IsCheckedChanged += (_, _) => Hint();
-        Hint();
-        var summary = $"{files.Count} {(everything ? "changed" : "staged")} file{(files.Count == 1 ? "" : "s")} on {status.Branch ?? "?"}.";
-        var list = Ui.Apply(Ui.Text(string.Join("\n", files.Take(12)) + (files.Count > 12 ? $"\n… and {files.Count - 12} more" : ""), "dim", 12), t => { t.FontFamily = Ui.Mono; t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; });
-        var body = Ui.Column(10, Ui.Text(summary, "dim", 12.5), list);
-        // The wiki: point out big and binary files before git keeps them forever (Settings → Wiki can turn this off).
-        var wiki = App.Services.Config.Settings.Wiki;
-        CheckBox? leaveOut = null;
-        List<HeavyFile> heavy = [];
-        if (repo.Id == Avamux.Core.Wiki.WikiService.RepoId && wiki.CommitWarning)
-        {
-            var limit = (long)(Math.Max(0.01, wiki.CommitWarningMegabytes) * 1024 * 1024);
-            var candidates = status.Changes.Where(c => everything || c.Staged).Where(c => c.Description is not ("deleted" or "conflict")).Select(c => c.Path);
-            heavy = await Task.Run(() => RepoService.HeavyFiles(repo, candidates, limit));
-            if (heavy.Count > 0) body.Children.Add(HeavyWarning(heavy, wiki.CommitWarningMegabytes, out leaveOut));
-        }
-        body.Children.Add(Ui.Field("Message", message));
-        body.Children.Add(blank);
-        return await Ui.FormAsync(Ui.Owner(from), $"Commit to {repo.Name}", body, async () =>
-        {
-            if (leaveOut?.IsChecked == true)
-                foreach (var f in heavy)
-                {
-                    var change = status.Changes.First(c => c.Path == f.Path);
-                    await Repos.IgnoreAsync(repo, GitIgnore.PatternFor(f.Path), change.Untracked ? [] : [f.Path]);
-                }
-            if (leaveOut?.IsChecked == true && !everything) await Repos.StageAsync(repo, ".gitignore"); // the new patterns go in with this commit
-            if (everything) await Repos.StageAllAsync(repo);
-            else if (leaveOut?.IsChecked == true && (await Repos.StatusAsync(repo)).Changes.All(c => !c.Staged)) return "Nothing is left to commit: everything staged was left out.";
-            await Repos.CommitAsync(repo, message.Text, blank.IsChecked == true);
-            return null;
-        }, "Commit", 560);
-    }
+    public static Task<bool> CommitDialogAsync(Control from, RepoEntry repo, bool everything = false) => CommitWindow.ShowAsync(from, repo, everything);
 
     /// <summary>The commit dialog's note about big or binary files, with a box to leave them out (into the .gitignore).</summary>
-    private static Control HeavyWarning(List<HeavyFile> heavy, double megabytes, out CheckBox leaveOut)
+    internal static Control HeavyWarning(List<HeavyFile> heavy, double megabytes, out CheckBox leaveOut)
     {
-        var lines = string.Join("\n", heavy.Take(8).Select(f => $"{f.Path}  ({f.Why})")) + (heavy.Count > 8 ? $"\n… and {heavy.Count - 8} more" : "");
         leaveOut = new CheckBox { Content = heavy.Count == 1 ? "Leave it out: add it to .gitignore" : "Leave them out: add them to .gitignore", IsChecked = false };
         return new Border
         {
@@ -1719,10 +1842,30 @@ public sealed class RepositoriesPage : UserControl, IPage
                 Ui.Row(6, new PathIcon { Data = Icons.AlertCircle, Width = 14, Height = 14, Foreground = Ui.Tk("warn") },
                     Ui.Apply(Ui.Text(heavy.Count == 1 ? "This file is big or not text" : $"{heavy.Count} files are big or not text", "", 12.5), t => t.FontWeight = FontWeight.SemiBold)),
                 Ui.Apply(Ui.Text($"Git keeps every version of a file forever, so big ({megabytes:0.#} MB or more) and binary files make the wiki's history heavy to copy and back up. Pictures are fine.", "dim", 12), t => t.TextWrapping = TextWrapping.Wrap),
-                Ui.Apply(Ui.Text(lines, "", 12), t => { t.FontFamily = Ui.Mono; t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; }),
+                ExpandableList(heavy.Select(f => $"{f.Path}  ({f.Why})").ToList(), 8, ""),
                 leaveOut,
                 Ui.Text("This warning can be switched off in Settings → Wiki.", "faint", 11.5)),
         };
+    }
+
+    /// <summary>
+    /// Lines in a fixed-width font, the first <paramref name="shown"/> of them at first, and "… and N more" as a link
+    /// that shows the rest (and back again).
+    /// </summary>
+    internal static Control ExpandableList(IReadOnlyList<string> lines, int shown, string classes = "dim")
+    {
+        var text = Ui.Apply(Ui.Text("", classes, 12), t => { t.FontFamily = Ui.Mono; t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; });
+        var all = false;
+        var more = new Button { Classes = { "link" }, Padding = new Thickness(0, 1), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Left, IsVisible = lines.Count > shown };
+        void Fill()
+        {
+            text.Text = string.Join("\n", all ? lines : lines.Take(shown));
+            more.Content = all ? "Show fewer" : $"… and {lines.Count - shown} more";
+            ToolTip.SetTip(more, all ? null : "Show them all");
+        }
+        more.Click += (_, _) => { all = !all; Fill(); };
+        Fill();
+        return new StackPanel { Spacing = 2, Children = { text, more } };
     }
 
     private async Task SwitchAsync(RepoEntry repo, RepoBranch branch)

@@ -47,6 +47,24 @@ public enum WorkloadKind
 
 public enum WorkloadState { Stopped, Queued, Waiting, Starting, Loading, Running, Busy, Stopping, Done, Cancelled, Failed, Unknown }
 
+/// <summary>
+/// Well-known fact labels. The page shows these in a fixed-width font, with a copy button: a source that knows how a
+/// workload was started (its command line, the options of a run) should give them under these labels.
+/// </summary>
+public static class WorkloadFacts
+{
+    /// <summary>The command line it runs with, one option per line (shell continuation lines).</summary>
+    public const string Command = "Command";
+    /// <summary>What it would start with, while it is stopped.</summary>
+    public const string StartsWith = "Starts with";
+    /// <summary>The options a task was started with (model, effort, tools …), one "name: value" per line.</summary>
+    public const string Options = "Options";
+    /// <summary>The prompt (or its start) a task was given.</summary>
+    public const string Prompt = "Prompt";
+
+    public static bool IsCode(string label) => label is Command or StartsWith or Options or Prompt;
+}
+
 /// <summary>Well-known action ids. A source may offer others; the page shows each with its label.</summary>
 public static class WorkloadActions
 {

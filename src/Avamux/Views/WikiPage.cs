@@ -104,6 +104,9 @@ public sealed class WikiPage : UserControl, IPage
     {
         _window = standalone is not null;
         Focusable = true;
+        // Which wiki was used last (this page or a wiki window's): a click or the keyboard anywhere in it.
+        AddHandler(GotFocusEvent, (_, _) => MarkUsed(), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(PointerPressedEvent, (_, _) => MarkUsed(), Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         // A right-click opens an entry's menu without picking the entry: picking a page opens it, which builds the
         // tree again and takes away the entry the menu was for.
         _tree.AddHandler(PointerPressedEvent, (_, e) =>
@@ -412,8 +415,22 @@ public sealed class WikiPage : UserControl, IPage
         Opened?.Invoke(path);
     }
 
+    private static WeakReference<WikiPage>? _lastUsed;
+
+    private void MarkUsed()
+    {
+        if (_lastUsed is null || !_lastUsed.TryGetTarget(out var last) || !ReferenceEquals(last, this)) _lastUsed = new WeakReference<WikiPage>(this);
+    }
+
+    /// <summary>
+    /// The wiki the user last worked in, the main window's or a wiki window's, while it is still open: where "Today's
+    /// note" opens. Null when it was never used or its window has closed.
+    /// </summary>
+    public static WikiPage? LastUsed => _lastUsed is not null && _lastUsed.TryGetTarget(out var page) && TopLevel.GetTopLevel(page) is Window { IsVisible: true } ? page : null;
+
     internal void Activate(WikiGroup group)
     {
+        MarkUsed();
         if (ReferenceEquals(_active, group)) return;
         _active = group;
         ViewChanged();

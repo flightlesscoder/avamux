@@ -238,7 +238,7 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
         private readonly TextBox _log = new() { IsReadOnly = true, Classes = { "mono" }, FontSize = 11.5, MaxHeight = 340, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true };
         private readonly Button _expand;
         private readonly DispatcherTimer _logTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-        private string _actionsKey = "";
+        private string _actionsKey = "", _factsKey = "";
         private bool _busy, _reading;
         /// <summary>What the row is doing at the user's request ("Stopping…"), shown until it has finished.</summary>
         private string? _doing;
@@ -341,8 +341,6 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
                 _buttons.Children.Add(menu);
             }
 
-            _facts.Children.Clear();
-            _facts.RowDefinitions.Clear();
             var facts = new List<(string, string)>();
             if (i.Endpoint is { } url) facts.Add(("Address", url));
             if (i.Folder is { } f) facts.Add(("Folder", f));
@@ -352,12 +350,33 @@ public sealed class WorkloadsPage : UserControl, IPage, ISubPage
             facts.Add(("Source", e.SourceName + (e.Machine != e.SourceName ? $" ({e.Machine})" : "")));
             facts.Add(("Id", e.Id));
             facts.AddRange(i.Facts.Select(kv => (kv.Key, kv.Value)));
+            // Rebuilt only when something changed, so a selection in them (part of a command line) survives the refresh.
+            var factsKey = string.Join("\u0001", facts.Select(x => x.Item1 + "\u0002" + x.Item2));
+            if (factsKey == _factsKey) return;
+            _factsKey = factsKey;
+            _facts.Children.Clear();
+            _facts.RowDefinitions.Clear();
             for (var r = 0; r < facts.Count; r++)
             {
                 _facts.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-                _facts.Children.Add(Ui.Apply(Ui.Text(facts[r].Item1, "dim", 12), t => t.Margin = new Thickness(0, 1, 14, 1)).At(r, 0));
-                var value = new SelectableTextBlock { Text = facts[r].Item2, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1) };
-                _facts.Children.Add(value.At(r, 1));
+                var (label, text) = facts[r];
+                var code = WorkloadFacts.IsCode(label);
+                Control name = Ui.Apply(Ui.Text(label, "dim", 12), t => t.Margin = new Thickness(0, 1, 14, 1));
+                if (code)
+                {
+                    // A command line or a run's options: fixed width, kept as written, with a way to copy it whole.
+                    var copy = Ui.IconButton(Icons.ContentCopy, "Copy " + label.ToLowerInvariant(), () => _ = App.Services.Host.SetClipboardAsync(text));
+                    copy.Padding = new Thickness(2);
+                    name = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Top, Children = { name, copy } };
+                }
+                _facts.Children.Add(name.At(r, 0));
+                var value = new SelectableTextBlock { Text = text, FontSize = code ? 11.5 : 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1) };
+                if (code)
+                {
+                    value.Classes.Add("mono");
+                    _facts.Children.Add(new Border { Child = value, Background = Ui.Tk("bg"), CornerRadius = Ui.R(4), Padding = new Thickness(8, 5), Margin = new Thickness(0, 2) }.At(r, 1));
+                }
+                else _facts.Children.Add(value.At(r, 1));
             }
         }
 

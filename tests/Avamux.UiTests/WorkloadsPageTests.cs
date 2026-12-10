@@ -1,3 +1,4 @@
+using Avalonia.Headless;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
@@ -28,7 +29,11 @@ public sealed class WorkloadsPageTests
                 Started = DateTime.Now.AddMinutes(-3), Progress = 0.4, Actions = [new(WorkloadActions.Cancel, "Cancel")],
             },
             new WorkloadInfo { Id = "job-0", Kind = WorkloadKind.Job, Name = "Read receipts", State = WorkloadState.Failed, Error = "The model ran out of memory.", Finished = DateTime.Now.AddMinutes(-1) },
-            new WorkloadInfo { Id = "model", Kind = WorkloadKind.Server, Name = "A model on the other machine", State = WorkloadState.Running, VramMiB = 6144, Actions = [new(WorkloadActions.Unload, "Unload", "Unload it?")] },
+            new WorkloadInfo
+            {
+                Id = "model", Kind = WorkloadKind.Server, Name = "A model on the other machine", State = WorkloadState.Running, VramMiB = 6144, Actions = [new(WorkloadActions.Unload, "Unload", "Unload it?")],
+                Facts = new Dictionary<string, string> { [WorkloadFacts.Command] = "llama-server \\\n  --model /models/my-model.gguf \\\n  --port 8080 \\\n  --jinja", ["Notes"] = "A note" },
+            },
         ], Problem: "Part of it could not be read."));
 
         public Task<string> ActAsync(string workloadId, string action, CancellationToken ct = default) { lock (Done) Done.Add((workloadId, action)); return Task.FromResult("done"); }
@@ -77,6 +82,12 @@ public sealed class WorkloadsPageTests
             Assert.Contains("Other machine", Texts(page));
             for (var i = 0; i < 100 && !page.GetVisualDescendants().OfType<TextBox>().Any(t => t.Text == "line one\nline two"); i++) Settle(window, 50);
             Assert.Contains(page.GetVisualDescendants().OfType<TextBox>(), t => t.Text == "line one\nline two");
+            // The command line it runs with: whole, in a fixed-width font, with a button to copy it.
+            var command = page.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Text?.Contains("--port 8080") == true);
+            Assert.Contains("mono", command.Classes);
+            Assert.Contains(page.GetVisualDescendants().OfType<Button>(), b => ToolTip.GetTip(b) as string == "Copy command");
+            Assert.DoesNotContain("mono", page.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Text == "A note").Classes);
+            if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } dir) window.CaptureRenderedFrame()?.Save(Path.Combine(dir, "workload-command.png"));
             window.Close();
         }
         finally

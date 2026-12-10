@@ -16,6 +16,7 @@ namespace Avamux.Core.Workloads;
 internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
 {
     public const string ProfilePrefix = "profile:", PidPrefix = "pid:", OllamaPrefix = "ollama:";
+    private const string CommandFact = WorkloadFacts.Command, StartsWithFact = WorkloadFacts.StartsWith;
     private const string OllamaUrl = "http://127.0.0.1:11434";
 
     private readonly ConcurrentDictionary<string, long> _activity = new();
@@ -209,6 +210,10 @@ internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
         if (p.IdleMinutes > 0) facts["Idle stop"] = $"after {p.IdleMinutes:0.#} minutes";
         if (status?.Slots > 0) facts["Slots"] = status.Slots.ToString();
         if (p.Notes.Length > 0) facts["Notes"] = p.Notes;
+        // What it runs: the running process's own command line (with whatever its start script or a person gave it), or
+        // what avamux would start while it is stopped.
+        if (f is not null) facts[CommandFact] = Launcher.Show(f.Proc.Args);
+        else if (StartCommand(p) is { } planned) facts[StartsWithFact] = planned;
         return new WorkloadInfo
         {
             Id = id, Kind = WorkloadKind.Server, Name = p.Name, State = state, Detail = detail, Error = error,
@@ -229,7 +234,7 @@ internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
     {
         var p = f.Proc;
         var parentIsMe = p.ParentPid == me;
-        var facts = new Dictionary<string, string> { ["Command"] = p.CommandLine.Length > 400 ? p.CommandLine[..400] + "…" : p.CommandLine };
+        var facts = new Dictionary<string, string> { [CommandFact] = Launcher.Show(p.Args) };
         string? model = p.Arg("--alias", "-a") ?? (p.Arg("--model", "-m") is { } m ? Path.GetFileName(m) : null);
         string name;
         string? startedBy = parentIsMe ? "avamux" : null;
@@ -503,12 +508,7 @@ internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
             case WorkloadProfile.LlamaCpp:
             {
                 var binary = WorkloadService.AiPath(p.Binary);
-                var args = new List<string> { "--model", WorkloadService.AiPath(p.Model), "--alias", p.EffectiveAlias, "--host", p.Host.Length > 0 ? p.Host : "127.0.0.1", "--port", p.Port.ToString() };
-                var ctx = options.Context ?? (p.Context > 0 ? p.Context : null);
-                if (ctx is { } c) args.AddRange(["--ctx-size", c.ToString()]);
-                var rpcs = p.NeedsRpc.Select(svc.Profile).OfType<WorkloadProfile>().Where(r => r.RpcAddress.Length > 0).Select(r => r.RpcAddress).ToList();
-                if (rpcs.Count > 0 && !p.Args.Contains("--rpc")) args.AddRange(["--rpc", string.Join(',', rpcs)]);
-                args.AddRange(p.Args);
+                var args = LlamaArgs(p, options.Context);
                 var env = new Dictionary<string, string>(p.Env);
                 // llama.cpp builds often keep their CUDA libraries beside the program.
                 if (!env.ContainsKey("LD_LIBRARY_PATH") && OperatingSystem.IsLinux()) env["LD_LIBRARY_PATH"] = Path.GetDirectoryName(binary)!;
@@ -522,9 +522,7 @@ internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
             }
             case WorkloadProfile.ScriptKind:
             {
-                var args = new List<string> { p.StartScript };
-                if (options.Context is { } c && p.ContextArg) args.Add(c.ToString());
-                args.AddRange(p.StartArgs);
+                var args = ScriptArgs(p, options.Context);
                 var launchLog = svc.LaunchLogOf(p);
                 var launcher = await Launcher.StartDetachedAsync("/bin/bash", args, launchLog, p.Folder, null, noteExit: true);
                 var until = DateTime.UtcNow + timeout;
@@ -565,6 +563,38 @@ internal sealed partial class LocalSource(WorkloadService svc) : IWorkloadSource
             default: throw new InvalidOperationException($"A {p.Kind} profile cannot be started here.");
         }
     }
+
+    /// <summary>The arguments a llama.cpp profile starts llama-server with (the program not included).</summary>
+    private List<string> LlamaArgs(WorkloadProfile p, long? context)
+    {
+        var args = new List<string> { "--model", WorkloadService.AiPath(p.Model), "--alias", p.EffectiveAlias, "--host", p.Host.Length > 0 ? p.Host : "127.0.0.1", "--port", p.Port.ToString() };
+        var ctx = context ?? (p.Context > 0 ? p.Context : null);
+        if (ctx is { } c) args.AddRange(["--ctx-size", c.ToString()]);
+        var rpcs = p.NeedsRpc.Select(svc.Profile).OfType<WorkloadProfile>().Where(r => r.RpcAddress.Length > 0).Select(r => r.RpcAddress).ToList();
+        if (rpcs.Count > 0 && !p.Args.Contains("--rpc")) args.AddRange(["--rpc", string.Join(',', rpcs)]);
+        args.AddRange(p.Args);
+        return args;
+    }
+
+    /// <summary>What bash runs for a script profile: the start script and its arguments.</summary>
+    private static List<string> ScriptArgs(WorkloadProfile p, long? context)
+    {
+        var args = new List<string> { p.StartScript };
+        if (context is { } c && p.ContextArg) args.Add(c.ToString());
+        args.AddRange(p.StartArgs);
+        return args;
+    }
+
+    /// <summary>The command a profile starts with (its environment first, when it sets any), as <see cref="Launcher.Show"/> writes it.</summary>
+    internal string? StartCommand(WorkloadProfile p) => p.Kind switch
+    {
+        WorkloadProfile.LlamaCpp when p.Binary.Length > 0 => Env(p.Env) + Launcher.Show([WorkloadService.AiPath(p.Binary), .. LlamaArgs(p, null)]),
+        WorkloadProfile.ScriptKind when p.StartScript.Length > 0 => Launcher.Show(["bash", .. ScriptArgs(p, null)]),
+        WorkloadProfile.CommandKind when p.Command.Length > 0 => Env(p.Env) + p.Command,
+        _ => null,
+    };
+
+    private static string Env(IDictionary<string, string> env) => string.Concat(env.Select(kv => kv.Key + "=" + Launcher.Quote(kv.Value) + " \\\n"));
 
     private static void Fail(WorkloadProfile p, string what, string log, bool stillRunning)
     {

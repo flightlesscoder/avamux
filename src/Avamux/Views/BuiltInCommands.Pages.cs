@@ -269,7 +269,7 @@ internal static partial class BuiltInCommands
             {
                 if (c.Terminals() is { SelectedId: { } id } page)
                 {
-                    if (c.Window is TerminalWindow) TerminalLayout.Move(id, null);
+                    if (c.Window is TerminalWindow) TerminalLayout.MoveToMain(id);
                     else TerminalLayout.OpenWindow(id, c.Window);
                 }
                 return Task.CompletedTask;

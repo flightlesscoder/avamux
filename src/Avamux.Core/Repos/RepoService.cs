@@ -488,8 +488,71 @@ public sealed class RepoService
             }
             rev = "HEAD";
         }
-        var r = await GitAsync(repo.Path, "show", $"{Rev(rev)}:{path}");
+        var r = await GitAsync(repo.Path, "show", Spec(rev, path));
         return r.ExitCode == 0 ? r.Stdout : r.Stderr.Trim();
+    }
+
+    /// <summary>A file in a revision, for git: <c>rev:path</c>, or <c>:path</c> for the index (rev ":").</summary>
+    private static string Spec(string rev, string path) => rev == ":" ? ":" + path : $"{Rev(rev)}:{path}";
+
+    /// <summary>The most <see cref="FileBytesAsync"/> reads.</summary>
+    public const long MaxFileBytes = 32L * 1024 * 1024;
+
+    /// <summary>
+    /// The bytes of a file: from the working tree (rev null), the index (rev ":") or a commit (any other rev). Null when
+    /// it is not there, or is bigger than <see cref="MaxFileBytes"/>.
+    /// </summary>
+    public async Task<byte[]?> FileBytesAsync(RepoEntry repo, string path, string? rev = null)
+    {
+        try
+        {
+            if (rev is null)
+            {
+                var full = PathSafety.Combine(repo.Path, path);
+                if (!File.Exists(full) || new FileInfo(full).Length > MaxFileBytes) return null;
+                return await File.ReadAllBytesAsync(full);
+            }
+            if (await FileSizeAsync(repo, path, rev) is not { } size || size > MaxFileBytes) return null;
+            var psi = new System.Diagnostics.ProcessStartInfo("git")
+            {
+                WorkingDirectory = repo.Path, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            };
+            foreach (var a in new[] { "cat-file", "blob", Spec(rev, path) }) psi.ArgumentList.Add(a);
+            foreach (var (k, v) in GitEnv) psi.Environment[k] = v;
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return null;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                var bytes = new MemoryStream();
+                var errors = p.StandardError.ReadToEndAsync(cts.Token);
+                await p.StandardOutput.BaseStream.CopyToAsync(bytes, cts.Token);
+                await errors;
+                await p.WaitForExitAsync(cts.Token);
+                return p.ExitCode == 0 ? bytes.ToArray() : null;
+            }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch { /* gone already */ }
+                return null;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The size of a file in the working tree (rev null), the index (rev ":") or a commit; null when it is not there.</summary>
+    public async Task<long?> FileSizeAsync(RepoEntry repo, string path, string? rev = null)
+    {
+        if (rev is null)
+        {
+            var full = PathSafety.Combine(repo.Path, path);
+            return File.Exists(full) ? new FileInfo(full).Length : null;
+        }
+        var r = await GitAsync(repo.Path, "cat-file", "-s", Spec(rev, path));
+        return r.ExitCode == 0 && long.TryParse(r.Stdout.Trim(), out var n) ? n : null;
     }
 
     // ---- branches ----
