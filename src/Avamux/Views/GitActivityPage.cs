@@ -21,7 +21,7 @@ public sealed class GitActivityPage : UserControl, IPage
     private readonly GitActivityView _figures = new();
     private readonly GitActivitySettingsView _settings = new();
     private readonly TextBlock _status = new() { FontSize = 12, Classes = { "dim" }, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly ProgressBar _bar = new() { Height = 3, MinHeight = 3, IsVisible = false, Minimum = 0, Maximum = 1, Margin = new Thickness(20, 0, 20, 0) };
+    private readonly LoadingBar _bar = new(new Thickness(20, 0, 20, 0));
     private readonly Button _read, _stop;
 
     private static GitActivityService Activity => App.Services.Activity;
@@ -79,9 +79,8 @@ public sealed class GitActivityPage : UserControl, IPage
         var p = Activity.Progress;
         _read.IsVisible = !p.Running;
         _stop.IsVisible = p.Running;
-        _bar.IsVisible = p.Running;
-        _bar.IsIndeterminate = p.Running && p.Total == 0;
-        _bar.Value = p.Total == 0 ? 0 : (double)p.Done / p.Total;
+        _bar.Set(p.Running, now: true);
+        _bar.Fraction = p.Total == 0 ? null : (double)p.Done / p.Total;
         var repos = Activity.Repos.Count;
         var disabled = Activity.Config.DisabledRepositories.Count;
         string text;

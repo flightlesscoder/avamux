@@ -85,4 +85,76 @@ public sealed class WorkloadsPageTests
             try { Directory.Delete(root, true); } catch { }
         }
     }
+
+    /// <summary>A source that answers only when let go: a slow one (ssh to a machine far away, podman starting).</summary>
+    private sealed class HeldSource : IWorkloadSource
+    {
+        private TaskCompletionSource _go = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Id => "held";
+        public string Name => "Slow box";
+        public string Machine => "Slow box";
+        public event Action? Changed { add { } remove { } }
+        public void Hold() => _go = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Go() => _go.TrySetResult();
+
+        public async Task<WorkloadSnapshot> ListAsync(CancellationToken ct = default)
+        {
+            await _go.Task.WaitAsync(ct);
+            return new([new WorkloadInfo { Id = "far", Kind = WorkloadKind.Server, Name = "A far-away model", State = WorkloadState.Running }]);
+        }
+
+        public Task<string> ActAsync(string workloadId, string action, CancellationToken ct = default) => Task.FromResult("");
+        public Task<string> LogAsync(string workloadId, int lines = 200, CancellationToken ct = default) => Task.FromResult("");
+    }
+
+    [AvaloniaFact]
+    public void While_the_workloads_are_being_looked_for_the_page_says_so()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "avamux-workloads-ui-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(root, "home"));
+        var services = new AppServices(new AppPaths(Path.Combine(root, "data"), Path.Combine(root, "home"), root));
+        typeof(App).GetProperty(nameof(App.Services))!.SetValue(null, services);
+        try
+        {
+            services.Workloads.SetScriptFolders([]);
+            services.Workloads.SourceTimeout = TimeSpan.FromSeconds(30);
+            var held = new HeldSource();
+            services.Workloads.AddSource(held);
+            var page = new WorkloadsPage();
+            var window = new Window { Width = 1200, Height = 800, Content = page };
+            window.Show();
+            Settle(window, 100);
+            var bar = page.GetVisualDescendants().OfType<LoadingBar>().Single();
+
+            // The first listing: the page is empty until it is back, so both show at once.
+            Assert.True(bar.Showing);
+            Assert.Contains("Looking for AI workloads…", Texts(page));
+            held.Go();
+            for (var i = 0; i < 100 && !Texts(page).Contains("A far-away model"); i++) Settle(window, 50);
+            Assert.Contains("A far-away model", Texts(page));
+            Assert.DoesNotContain("Looking for AI workloads…", Texts(page));
+            Assert.False(bar.Showing);
+
+            // Looked for again, and slow: the bar shows once the moment has passed, and goes when the answer is back.
+            held.Hold();
+            page.OnShown();
+            Settle(window, (int)LoadingBar.Grace.TotalMilliseconds + 250);
+            Assert.True(bar.Showing);
+            Assert.Contains("A far-away model", Texts(page)); // what was there stays while it looks
+            held.Go();
+            for (var i = 0; i < 100 && bar.Showing; i++) Settle(window, 50);
+            Assert.False(bar.Showing);
+
+            // Quick: over before the moment passes, so the bar never flashes.
+            page.OnShown();
+            Settle(window, (int)LoadingBar.Grace.TotalMilliseconds + 250);
+            Assert.False(bar.Showing);
+            window.Close();
+        }
+        finally
+        {
+            services.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
 }
