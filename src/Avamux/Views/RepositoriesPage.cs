@@ -52,7 +52,14 @@ public sealed class RepositoriesPage : UserControl, IPage
     private readonly ListBox _diff = new() { Classes = { "rows" } };
     private readonly TextBlock _diffTitle = new() { FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = Ui.Mono, FontSize = 12.5 };
     private readonly TextBlock _diffSub = new() { Foreground = Ui.Dim, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, IsVisible = false };
-    private readonly Button _stage, _edit, _remove, _diffMode, _fileModeButton, _open, _commitButton, _changeUp, _changeDown, _files;
+    private readonly Button _stage, _edit, _remove, _diffMode, _fileModeButton, _previewModeButton, _open, _commitButton, _changeUp, _changeDown, _files;
+    /// <summary>In place of the rows: a picture before and after, or a markdown file rendered.</summary>
+    private readonly ContentControl _previewHost = new() { IsVisible = false };
+    private readonly Panel _rightLayers = new();
+    private PictureViewer? _viewer;
+    private string? _viewerKey;
+    /// <summary>A markdown file is shown rendered (the Preview button) rather than as a diff or as text.</summary>
+    private bool _preview;
     private readonly TextBlock _changeCount = new() { Foreground = Ui.Dim, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, MinWidth = 60, TextAlignment = TextAlignment.Center };
     private readonly StackPanel _changeNav;
     private readonly Button[] _tabs;
@@ -220,8 +227,9 @@ public sealed class RepositoriesPage : UserControl, IPage
         _stage = Ui.TextButton("Stage", () => _ = StageSelectedAsync());
         _edit = Ui.IconButton(Icons.Pencil, "Open the file in the editor (repositories.editor) in a terminal tab", EditFile, "Edit");
         _open = Ui.IconButton(Icons.OpenInNew, "Open in the browser", () => { if (_openLink is { } l) Shell.Open(l); }, "Open");
-        _diffMode = Ui.TextButton("Diff", () => { _fileMode = false; _ = ShowAsync(); }, "Show what changed");
-        _fileModeButton = Ui.TextButton("File", () => { _fileMode = true; _ = ShowAsync(); }, "Show the whole file with syntax highlighting and line numbers");
+        _diffMode = Ui.TextButton("Diff", () => { _fileMode = false; _preview = false; _ = ShowAsync(); }, "Show what changed");
+        _fileModeButton = Ui.TextButton("File", () => { _fileMode = true; _preview = false; _ = ShowAsync(); }, "Show the whole file with syntax highlighting and line numbers");
+        _previewModeButton = Ui.TextButton("Preview", () => { _preview = true; _ = ShowAsync(); }, "Show the file rendered");
         _changeUp = Ui.TextButton("↑", () => JumpChange(-1), "Previous change (wraps around to the last one)");
         _changeDown = Ui.TextButton("↓", () => JumpChange(1), "Next change (wraps around to the first one)");
         _changeUp.IsEnabled = _changeDown.IsEnabled = false;
@@ -294,14 +302,14 @@ public sealed class RepositoriesPage : UserControl, IPage
                     {
                         Children =
                         {
-                            Ui.Row(4, _files, Ui.Row(0, _diffMode, _fileModeButton), _changeNav, _stage, _edit, _open,
+                            Ui.Row(4, _files, Ui.Row(0, _diffMode, _fileModeButton, _previewModeButton), _changeNav, _stage, _edit, _open,
                                 Ui.IconButton(Icons.Console, "Open a terminal in this repository", OpenTerminal, "Terminal"),
                                 Ui.TextButton("Copy", () => _ = App.Services.Host.SetClipboardAsync(_diffText), "Copy what is shown to the clipboard")).Dock(Dock.Right),
                             new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _diffTitle, _diffSub } },
                         },
                     },
                 }.Dock(Dock.Top),
-                _diff,
+                new Panel { Children = { _diff, _previewHost } },
             },
         }, "Details");
         _main = new Grid
@@ -310,7 +318,7 @@ public sealed class RepositoriesPage : UserControl, IPage
             Children =
             {
                 (_leftPane = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 1, 0), Child = left }),
-                new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = new Panel { Children = { right, _merge } } }.At(0, 1),
+                new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = Ui.Apply(_rightLayers, l => { l.Children.Add(right); l.Children.Add(_merge); }) }.At(0, 1),
             },
         };
         if (_compose) _main.ColumnDefinitions[0].Width = new GridLength(460);
@@ -1259,13 +1267,75 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     // ---- right-hand pane ----
 
-    private void SetButtons(bool stage = false, bool edit = false, bool modes = false, bool open = false, bool files = false)
+    /// <param name="preview">The file can be shown rendered too (a Preview button beside Diff and File).</param>
+    private void SetButtons(bool stage = false, bool edit = false, bool modes = false, bool open = false, bool files = false, bool preview = false)
     {
         _stage.IsVisible = stage; _edit.IsVisible = edit; _open.IsVisible = open; _files.IsVisible = files;
         _diffMode.IsVisible = _fileModeButton.IsVisible = modes;
-        _changeNav.IsVisible = modes;
-        _diffMode.Opacity = _fileMode ? 0.55 : 1;
-        _fileModeButton.Opacity = _fileMode ? 1 : 0.55;
+        _previewModeButton.IsVisible = modes && preview;
+        var previewing = _preview && preview;
+        _changeNav.IsVisible = modes && !previewing;
+        _diffMode.Opacity = !previewing && !_fileMode ? 1 : 0.55;
+        _fileModeButton.Opacity = !previewing && _fileMode ? 1 : 0.55;
+        _previewModeButton.Opacity = previewing ? 1 : 0.55;
+    }
+
+    /// <summary>A picture's versions side by side. A version is (whether there is one to show, and the rev to read it from: null for the working tree, ":" for the index).</summary>
+    private async Task<Control> PicturesAsync(RepoEntry repo, string path, (bool Has, string? Rev) before, (bool Has, string? Rev) after)
+    {
+        async Task<ChangePreview.Side?> Load(string label, (bool Has, string? Rev) version)
+        {
+            if (!version.Has) return null;
+            var bytes = await Repos.FileBytesAsync(repo, path, version.Rev);
+            return await Task.Run(() => ChangePreview.Side.Load(label, bytes));
+        }
+        var b = await Load("Before", before);
+        var a = await Load(before.Has ? "After" : "Now", after);
+        // The working tree's file has a place on disk, for Show in Folder and the like.
+        var onDisk = after is { Has: true, Rev: null } ? PathSafety.Combine(repo.Path, path) : null;
+        var key = PictureKey(repo, path);
+        return ChangePreview.Pictures(b, a, side => ZoomPicture(side, path, side == a ? onDisk : null, key));
+    }
+
+    private static string PictureKey(RepoEntry repo, string path) => repo.Id + "\n" + path;
+
+    private void ZoomPicture(ChangePreview.Side side, string path, string? onDisk, string key)
+    {
+        if (side.Bitmap is not { } bitmap) return;
+        _viewer?.Close();
+        var viewer = new PictureViewer(bitmap, bitmap.PixelSize, null, $"{path} ({side.Label.ToLowerInvariant()})");
+        if (onDisk is not null)
+            viewer.MenuItems = () =>
+            [
+                Ui.Item("Show in Folder", () => Shell.ShowInFolder(onDisk), icon: Icons.FolderOpen),
+                Ui.Item("Copy Path", () => App.Services.Host.SetClipboardAsync(onDisk)),
+                new Separator(),
+                Ui.Item("Open in Default App", () => Shell.Open(onDisk)),
+            ];
+        viewer.Closed += () => { if (_viewer == viewer) _viewer = null; };
+        _viewer = viewer;
+        _viewerKey = key;
+        _rightLayers.Children.Add(viewer);
+    }
+
+    /// <summary>For tests: the picture zoomed in on, if one is.</summary>
+    internal PictureViewer? Viewer => _viewer;
+
+    /// <summary>A line under a binary file's diff with its size before and after, which git's "Binary files differ" leaves out.</summary>
+    private async Task<Row?> BinarySizesAsync(RepoEntry repo, string path, DiffDoc doc, (bool Has, string? Rev) before, (bool Has, string? Rev) after)
+    {
+        if (!doc.Lines.Any(l => l.Text.StartsWith("Binary files ", StringComparison.Ordinal))) return null;
+        var old = before.Has ? await Repos.FileSizeAsync(repo, path, before.Rev) : null;
+        var now = after.Has ? await Repos.FileSizeAsync(repo, path, after.Rev) : null;
+        var (beforeSize, afterSize) = (old, now);
+        var text = (beforeSize, afterSize) switch
+        {
+            (null, { } n) => $"A binary file of {Ui.Size(n)}.",
+            ({ } o, null) => $"A binary file of {Ui.Size(o)}, deleted.",
+            ({ } o, { } n) => $"A binary file: {Ui.Size(o)} → {Ui.Size(n)}.",
+            _ => null,
+        };
+        return text is null ? null : new Row(RowKind.Info, text);
     }
 
     /// <summary>For the window's title: the repository of what is selected (or the one the list is narrowed to), and the tab.</summary>
@@ -1317,6 +1387,7 @@ public sealed class RepositoriesPage : UserControl, IPage
         ShowMerge(false);
         List<Row> rows;
         var text = "";
+        Control? shown = null; // a picture or rendered markdown, in place of the rows
         if (_view is { } view)
         {
             var body = view.Info.Body.Length > 0 ? view.Info.Body.ReplaceLineEndings(" ") : null;
@@ -1326,16 +1397,36 @@ public sealed class RepositoriesPage : UserControl, IPage
                 var file = vf.File;
                 SetTitle(file.Path + (file.OriginalPath is { } was ? $"  (was {was})" : ""), $"{char.ToUpperInvariant(file.Description[0])}{file.Description[1..]} in {about}");
                 ToolTip.SetTip(_diffTitle, $"{file.Path}\n\n{view.Info.Hash}\n{view.Info.Subject}\n\n{view.Info.Body}".TrimEnd());
-                SetButtons(modes: true);
+                var markdown = ChangePreview.IsMarkdown(file.Path);
+                SetButtons(modes: !ChangePreview.IsPicture(file.Path), preview: markdown);
                 var diff = await Repos.CommitFileDiffAsync(view.Repo, vf.Hash, file.Path);
-                if (_fileMode)
+                if (ChangePreview.IsPicture(file.Path))
+                {
+                    // The picture as it was before the commit and as the commit left it.
+                    shown = await PicturesAsync(view.Repo, file.Path, (file.Status is not "A", vf.Hash + "^"), (file.Status is not "D", vf.Hash));
+                    rows = [];
+                }
+                else if (markdown && _preview)
+                {
+                    text = await Repos.FileTextAsync(view.Repo, file.Path, file.Status == "D" ? vf.Hash + "^" : vf.Hash);
+                    shown = ChangePreview.Markdown(text, null);
+                    rows = [];
+                }
+                else if (_fileMode)
                 {
                     // The file as this commit left it; a deleted one as it was just before.
                     text = await Repos.FileTextAsync(view.Repo, file.Path, file.Status == "D" ? vf.Hash + "^" : vf.Hash);
                     var changed = DiffDoc.Parse(diff).Lines.Where(l => l.Kind == DiffKind.Add && l.New is not null).Select(l => l.New!.Value).ToHashSet();
                     rows = FileRows(text, file.Path, changed);
                 }
-                else { text = diff; rows = DiffRows(DiffDoc.Parse(text)); }
+                else
+                {
+                    text = diff;
+                    var doc = DiffDoc.Parse(text);
+                    rows = DiffRows(doc);
+                    if (await BinarySizesAsync(view.Repo, file.Path, doc, (file.Status is not "A", vf.Hash + "^"), (file.Status is not "D", vf.Hash)) is { } sizes)
+                        rows.Add(sizes);
+                }
             }
             else
             {
@@ -1348,19 +1439,44 @@ public sealed class RepositoriesPage : UserControl, IPage
         else if (_tab == Tab.Changes && _file is { } f && Repos.Find(f.RepoId) is { } fileRepo)
         {
             SetTitle((_repoId is null ? fileRepo.Name + " · " : "") + f.Path, "File");
-            SetButtons(edit: true);
-            text = await Repos.FileTextAsync(fileRepo, f.Path);
-            rows = FileRows(text, f.Path, null);
+            if (ChangePreview.IsPicture(f.Path))
+            {
+                SetButtons();
+                shown = await PicturesAsync(fileRepo, f.Path, (false, null), (true, null));
+                rows = [];
+            }
+            else
+            {
+                SetButtons(edit: true);
+                text = await Repos.FileTextAsync(fileRepo, f.Path);
+                rows = FileRows(text, f.Path, null);
+            }
         }
         else if (_tab == Tab.Changes && _change is { } c && Repos.Find(c.Change.RepoId) is { } repo)
         {
             var change = c.Change;
             SetTitle((_repoId is null ? repo.Name + " · " : "") + change.Path + (change.OriginalPath is { } o ? $"  (was {o})" : ""), c.Staged ? "Staged" : change.Untracked ? "Untracked" : "Not staged");
             _stage.Content = c.Staged ? "Unstage" : "Stage";
-            SetButtons(stage: true, edit: !change.Path.EndsWith('/') && Describe(change, c.Staged) != "deleted", modes: true);
-            var diff = await Repos.DiffAsync(repo, change.Path, staged: c.Staged, untracked: change.Untracked);
+            var picture = ChangePreview.IsPicture(change.Path);
+            var markdown = ChangePreview.IsMarkdown(change.Path);
+            var deleted = Describe(change, c.Staged) == "deleted";
+            SetButtons(stage: true, edit: !change.Path.EndsWith('/') && !deleted && !picture, modes: !picture, preview: markdown);
+            // Staged: HEAD against the index. Not staged: the index against the working tree (untracked: nothing before it).
+            var (beforeRev, afterRev) = c.Staged ? ("HEAD", ":") : (":", (string?)null);
+            var diff = picture ? "" : await Repos.DiffAsync(repo, change.Path, staged: c.Staged, untracked: change.Untracked);
             var doc = DiffDoc.Parse(diff);
-            if (_fileMode)
+            if (picture)
+            {
+                shown = await PicturesAsync(repo, change.Path, (!change.Untracked, beforeRev), (!deleted, afterRev));
+                rows = [];
+            }
+            else if (markdown && _preview)
+            {
+                text = await Repos.FileTextAsync(repo, change.Path, c.Staged ? ":" : null);
+                shown = ChangePreview.Markdown(text, Path.GetDirectoryName(PathSafety.Combine(repo.Path, change.Path)));
+                rows = [];
+            }
+            else if (_fileMode)
             {
                 text = await Repos.FileTextAsync(repo, change.Path, c.Staged ? ":" : null);
                 var changed = doc.Lines.Where(l => l.Kind == DiffKind.Add && l.New is not null).Select(l => l.New!.Value).ToHashSet();
@@ -1370,6 +1486,7 @@ public sealed class RepositoriesPage : UserControl, IPage
             {
                 text = diff;
                 rows = DiffRows(doc);
+                if (await BinarySizesAsync(repo, change.Path, doc, (!change.Untracked, beforeRev), (!deleted, afterRev)) is { } sizes) rows.Add(sizes);
                 // Hunks and lines can be staged from a tracked file's own diff.
                 if (!change.Untracked && change.Description != "conflict" && doc.Files.Count == 1) { _doc = doc; _docRepo = repo; _docStaged = c.Staged; }
             }
@@ -1412,6 +1529,14 @@ public sealed class RepositoriesPage : UserControl, IPage
             rows = [];
         }
         if (gen != _generation) return;
+        // A picture zoomed in on stays while the same file is shown (a refresh), and goes with it.
+        var shownKey = _view is { } sv ? (_viewFile is { } svf ? PictureKey(sv.Repo, svf.File.Path) : null)
+            : _tab == Tab.Changes && _file is { } sf && Repos.Find(sf.RepoId) is { } sfr ? PictureKey(sfr, sf.Path)
+            : _tab == Tab.Changes && _change is { } sc && Repos.Find(sc.Change.RepoId) is { } sr ? PictureKey(sr, sc.Change.Path) : null;
+        if (_viewer is not null && (shown is null || _viewerKey != shownKey)) _viewer.Close();
+        _previewHost.Content = shown;
+        _previewHost.IsVisible = shown is not null;
+        _diff.IsVisible = shown is null;
         _diffText = text;
         const int max = 20000;
         if (rows.Count > max) { var more = rows.Count - max; rows = rows.Take(max).ToList(); rows.Add(new Row(RowKind.Info, $"… {more} more lines not shown …")); }
@@ -1422,6 +1547,7 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     private void ShowMerge(bool on)
     {
+        if (on) _viewer?.Close();
         if (!on) _merge.Collapse();
         _merge.IsVisible = on;
         _right.IsVisible = !on;

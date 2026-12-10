@@ -105,6 +105,98 @@ public sealed class EditorPictureViewerTests
         menu.Close();
     }
 
+    private static List<string?> Headers(ContextMenu menu) => menu.Items.OfType<MenuItem>().Select(i => i.Header as string).ToList();
+
+    /// <summary>A right-click as a person makes it: press, a moment, let go.</summary>
+    private static void RightClick(WikiHarness h, Point at)
+    {
+        h.Window.MouseMove(at);
+        h.Window.MouseDown(at, MouseButton.Right);
+        h.Settle();
+        h.Window.MouseUp(at, MouseButton.Right);
+        h.Settle();
+    }
+
+    [AvaloniaFact]
+    public void A_pictures_menu_opens_whatever_menu_was_open_before_and_in_any_order()
+    {
+        using var h = new WikiHarness(h2 =>
+        {
+            h2.WritePicture("Trips/img/sunset.png", 300, 150);
+            h2.WritePicture("Trips/img/dawn.png", 200, 100);
+            File.WriteAllText(h2.Full("Trips/Lake.md"), "# Lake\n\nSome words to select here.\n\n![sunset](img/sunset.png)\n\n![dawn](img/dawn.png)\n\nEnd\n");
+        }, open: "Trips/Lake.md");
+        var menu = h.Editor.TextArea.ContextMenu!;
+        // Fetched afresh each time: the editor builds them again as it redraws.
+        List<Control> Tiles() => h.Editor.GetVisualDescendants().OfType<Control>().Where(c => c.Tag is WikiPicture).OrderBy(c => c.TranslatePoint(default, h.Window)!.Value.Y).ToList();
+        Assert.Equal(2, Tiles().Count);
+        // Beside the text, at the right of the editor: the menus open down and to the right, and must not cover what is
+        // clicked next (a press on an open menu is the menu's).
+        var line3 = h.Editor.TextArea.TextView.GetVisualPosition(new AvaloniaEdit.TextViewPosition(3, 6), AvaloniaEdit.Rendering.VisualYPosition.LineMiddle) - h.Editor.TextArea.TextView.ScrollOffset;
+        var onWords = h.Editor.TextArea.TextView.TranslatePoint(new Point(h.Editor.TextArea.TextView.Bounds.Width - 20, line3.Y), h.Window)!.Value;
+        Point TopOf(Control c) => c.TranslatePoint(new Point(10, 10), h.Window)!.Value;
+
+        // Text selected, its menu open, then a picture: the picture's menu, at once.
+        h.Editor.Select(h.Text.IndexOf("Some", StringComparison.Ordinal), 10);
+        RightClick(h, onWords);
+        Assert.True(menu.IsOpen);
+        Assert.DoesNotContain("Show in Folder", Headers(menu));
+        RightClick(h, Center(h, Tiles()[1]));
+        Assert.True(menu.IsOpen);
+        Assert.Equal("Show in Folder", Headers(menu)[0]);
+        Assert.Equal("![dawn](img/dawn.png)", h.Editor.SelectedText);
+
+        // One picture's menu open, then the other picture: the other one's menu.
+        RightClick(h, TopOf(Tiles()[0]));
+        Assert.True(menu.IsOpen);
+        Assert.Equal("Show in Folder", Headers(menu)[0]);
+        Assert.Equal("![sunset](img/sunset.png)", h.Editor.SelectedText);
+
+        // Then the text again: no picture items.
+        RightClick(h, onWords);
+        Assert.True(menu.IsOpen);
+        Assert.DoesNotContain("Show in Folder", Headers(menu));
+        menu.Close();
+        h.Settle();
+
+        // Closed with Escape between two right-clicks on a picture: it opens again every time.
+        for (var i = 0; i < 3; i++)
+        {
+            RightClick(h, TopOf(Tiles()[i % 2]));
+            Assert.True(menu.IsOpen, $"right-click {i}");
+            Assert.Equal("Show in Folder", Headers(menu)[0]);
+            menu.Close();
+            h.Settle();
+        }
+    }
+
+    [AvaloniaFact]
+    public void The_viewers_menu_opens_when_the_right_button_is_let_go()
+    {
+        using var h = new WikiHarness(Folder, open: "Trips/Lake.md");
+        Click(h, Center(h, Tile(h)));
+        var viewer = View(h).Viewer!;
+        for (var i = 0; i < 100 && viewer.Scale <= 0; i++) h.Settle(minMs: 10);
+        var at = viewer.TranslatePoint(new Point(viewer.Bounds.Width / 2, viewer.Bounds.Height / 3), h.Window)!.Value;
+        h.Window.MouseDown(at, MouseButton.Right);
+        h.Settle();
+        Assert.Null(viewer.Menu);
+        h.Window.MouseUp(at, MouseButton.Right);
+        h.Settle();
+        var first = viewer.Menu;
+        Assert.True(first?.IsOpen);
+        Assert.Equal("Show in Folder", first!.Items.OfType<MenuItem>().First().Header);
+        Assert.True(viewer.IsOpen); // still zoomed in: a right-click does not close it
+        // A second right-click, the first menu still open: a menu again.
+        h.Window.MouseDown(at, MouseButton.Right);
+        h.Settle();
+        h.Window.MouseUp(at, MouseButton.Right);
+        h.Settle();
+        Assert.True(viewer.Menu?.IsOpen);
+        Assert.True(viewer.IsOpen);
+        viewer.Menu!.Close();
+    }
+
     [AvaloniaFact]
     public void The_viewer_closes_when_another_page_opens()
     {
@@ -211,6 +303,85 @@ public sealed class CommitWindowTests
             Until(window, () => window.Committed);
             Assert.Contains("Just the first", await Git("log", "-1", "--format=%s"));
             Assert.Equal("f00.txt", (await Git("show", "--name-only", "--format=", "HEAD")).Trim());
+        }
+        finally
+        {
+            window.Close();
+            try { await services.DisposeAsync(); } catch { }
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Pictures_show_before_and_after_markdown_renders_and_binary_files_give_their_sizes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "avamux-commit-preview-" + Guid.NewGuid().ToString("N")[..8]);
+        var dir = Path.Combine(root, "repo");
+        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(Path.Combine(root, "home"));
+        var services = new AppServices(new AppPaths(Path.Combine(root, "data"), Path.Combine(root, "home"), root));
+        typeof(App).GetProperty(nameof(App.Services))!.SetValue(null, services);
+        async Task<string> Git(params string[] args) { var r = await Shell.RunAsync("git", args, dir); Assert.True(r.ExitCode == 0, r.Stderr); return r.Stdout; }
+        void Picture(string name, int w, int h) { using var b = WikiHarness.Picture(w, h); b.Save(Path.Combine(dir, name), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default); }
+        await Git("init", "-q", "-b", "main");
+        await Git("config", "user.email", "t@example.com"); await Git("config", "user.name", "T"); await Git("config", "commit.gpgsign", "false");
+        Picture("a-photo.png", 40, 20);
+        File.WriteAllText(Path.Combine(dir, "b-notes.md"), "# Notes\n\nOld words.\n");
+        File.WriteAllBytes(Path.Combine(dir, "c-data.bin"), new byte[2048]);
+        await Git("add", "."); await Git("commit", "-q", "-m", "first");
+        Picture("a-photo.png", 60, 30);
+        await Git("add", "a-photo.png"); // staged: HEAD against the index
+        File.WriteAllText(Path.Combine(dir, "b-notes.md"), "# Notes\n\nNew **words**.\n");
+        File.WriteAllBytes(Path.Combine(dir, "c-data.bin"), new byte[4096]);
+        var repo = await services.Repos.AddAsync(dir);
+        var window = new CommitWindow(repo, everything: true) { Width = 1300, Height = 800 };
+        window.Show();
+        try
+        {
+            var page = window.Page;
+            var list = (ListBox)typeof(RepositoriesPage).GetField("_list", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(page)!;
+            ListBoxItem Row(string path) => list.Items.OfType<ListBoxItem>().First(i => i.Tag?.GetType().Name == "ChangeRef" && i.Tag.ToString()!.Contains(path, StringComparison.Ordinal));
+            var host = (ContentControl)typeof(RepositoriesPage).GetField("_previewHost", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(page)!;
+            Until(window, () => list.Items.OfType<ListBoxItem>().Count(i => i.Tag?.GetType().Name == "ChangeRef") == 3);
+            IEnumerable<string?> Texts() => host.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Inlines is { Count: > 0 } inlines ? string.Concat(inlines.OfType<Avalonia.Controls.Documents.Run>().Select(r => r.Text)) : t.Text);
+            Button Mode(string name) => page.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == name);
+
+            // The picture: before and after side by side, with their sizes; Diff and File have nothing to offer for it.
+            list.SelectedItem = Row("a-photo.png");
+            Until(window, () => host.IsVisible && host.GetVisualDescendants().OfType<Image>().Count() == 2);
+            Assert.Contains("40 × 20 → 60 × 30", string.Join("|", Texts()));
+            Assert.Contains("Before", Texts());
+            Assert.Contains("After", Texts());
+            Assert.False(Mode("Diff").IsVisible);
+            if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } caps) { Settle(window, 300); window.CaptureRenderedFrame()?.Save(Path.Combine(caps, "commit-picture.png")); }
+
+            // A click on the after picture zooms in on it; Escape lets go of it without closing the window.
+            var after = host.GetVisualDescendants().OfType<Border>().Where(b => b.Tag as string == "picture").Last();
+            var at = after.TranslatePoint(new Point(after.Bounds.Width / 2, after.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(at, MouseButton.Left); window.MouseUp(at, MouseButton.Left);
+            Settle(window, 100);
+            Assert.NotNull(page.Viewer);
+            Assert.Equal(new PixelSize(60, 30), ((Avalonia.Media.Imaging.Bitmap)page.Viewer!.GetVisualDescendants().OfType<Image>().First().Source!).PixelSize);
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Settle(window, 100);
+            Assert.Null(page.Viewer);
+            Assert.True(window.IsVisible);
+
+            // Markdown: Diff by default, and Preview renders it.
+            list.SelectedItem = Row("b-notes.md");
+            Until(window, () => !host.IsVisible && Mode("Preview").IsVisible);
+            Mode("Preview").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Until(window, () => host.IsVisible);
+            Assert.Contains("Notes", Texts());
+            if (Environment.GetEnvironmentVariable("AVAMUX_UI_CAPTURE") is { Length: > 0 } caps2) { Settle(window, 300); window.CaptureRenderedFrame()?.Save(Path.Combine(caps2, "commit-markdown.png")); }
+            Assert.DoesNotContain(Texts(), t => t?.Contains("**", StringComparison.Ordinal) == true);
+            Mode("Diff").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Until(window, () => !host.IsVisible);
+
+            // A binary file: its size before and after under git's "Binary files differ".
+            list.SelectedItem = Row("c-data.bin");
+            var diff = (ListBox)typeof(RepositoriesPage).GetField("_diff", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(page)!;
+            Until(window, () => diff.ItemsSource?.Cast<object>().Any(r => r.ToString()!.Contains("2 KB → 4 KB", StringComparison.Ordinal)) == true);
         }
         finally
         {

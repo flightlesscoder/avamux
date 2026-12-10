@@ -99,11 +99,11 @@ public sealed class EditorPictures
     /// <summary>A click on a picture that is shown (not Shift+click): the view zooms in on it. Without a handler a click selects its markdown.</summary>
     public event Action<PictureHit>? Clicked;
 
-    /// <summary>The picture a right-click was on, for the menu that opens; whoever shows the menu clears it when the menu closes.</summary>
+    /// <summary>
+    /// The picture the right mouse button was pressed on, for the editor's menu that opens when it is let go. Whoever
+    /// shows that menu clears it when the menu closes, and when the next press starts.
+    /// </summary>
     public PictureHit? MenuPicture { get; set; }
-
-    /// <summary>A right-click on a picture (<see cref="MenuPicture"/> is set): open the editor's menu for it. Without a handler the editor's menu just opens.</summary>
-    public event Action? MenuRequested;
 
     /// <summary>
     /// The picture at its full size, for zooming in: the editor keeps big ones smaller. Null when it cannot be read (the
@@ -596,13 +596,11 @@ public sealed class EditorPictures
                 return;
             }
             Select(line, index);
-            if (props.IsRightButtonPressed)
-            {
-                // The editor's menu, with the picture's own items at the top (whoever handles MenuRequested puts them there).
-                MenuPicture = hit;
-                if (MenuRequested is { } requested) requested();
-                else _editor.TextArea.ContextMenu?.Open(_editor.TextArea);
-            }
+            // The editor's menu opens when the button is let go, as it does over text (Avalonia raises ContextRequested
+            // then, and the menu's Opening puts the picture's items at the top). Opening it here, on the press, failed now
+            // and then: with a menu already open, the press reaches the picture while that menu is still open (so it
+            // could not open again) and is then closed, taking the picture with it.
+            if (props.IsRightButtonPressed) MenuPicture = hit;
         };
         return tile;
     }

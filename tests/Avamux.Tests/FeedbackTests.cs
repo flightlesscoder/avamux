@@ -306,3 +306,40 @@ public class HtmlPageTests
         Assert.Contains("iframe class=\"page\"", wiki.RenderFile(path));
     }
 }
+
+public class RepoFileVersionTests
+{
+    [Fact]
+    public async Task A_file_is_read_from_the_working_tree_the_index_or_a_commit_bytes_and_all()
+    {
+        using var box = new Sandbox();
+        using var config = new ConfigService(box.Paths);
+        var dir = Path.Combine(box.Root, "repo");
+        Directory.CreateDirectory(dir);
+        async Task Git(params string[] args) { var r = await Shell.RunAsync("git", args, dir); Assert.True(r.ExitCode == 0, r.Stderr); }
+        await Git("init", "-q", "-b", "main");
+        await Git("config", "user.email", "t@example.com"); await Git("config", "user.name", "T"); await Git("config", "commit.gpgsign", "false");
+        var repos = new RepoService(box.Paths, config);
+        var repo = await repos.AddAsync(dir);
+        byte[] committed = [0, 1, 2, 255, 10, 13, 0], staged = [9, 8, 7, 0, 255], working = [42];
+        File.WriteAllBytes(Path.Combine(dir, "p.bin"), committed);
+        File.WriteAllText(Path.Combine(dir, "t.md"), "committed\n");
+        await Git("add", "."); await Git("commit", "-q", "-m", "first");
+        File.WriteAllBytes(Path.Combine(dir, "p.bin"), staged);
+        File.WriteAllText(Path.Combine(dir, "t.md"), "staged\n");
+        await Git("add", ".");
+        File.WriteAllBytes(Path.Combine(dir, "p.bin"), working);
+        File.WriteAllText(Path.Combine(dir, "t.md"), "working\n");
+
+        Assert.Equal(committed, await repos.FileBytesAsync(repo, "p.bin", "HEAD"));
+        Assert.Equal(staged, await repos.FileBytesAsync(repo, "p.bin", ":"));
+        Assert.Equal(working, await repos.FileBytesAsync(repo, "p.bin"));
+        Assert.Equal(staged.Length, await repos.FileSizeAsync(repo, "p.bin", ":"));
+        Assert.Null(await repos.FileBytesAsync(repo, "missing.png", "HEAD"));
+        Assert.Null(await repos.FileBytesAsync(repo, "missing.png"));
+        Assert.Null(await repos.FileSizeAsync(repo, "p.bin", "HEAD^"));
+        // The index, for a staged file's File view (git wants ":path" for it, not "::path").
+        Assert.Equal("staged\n", await repos.FileTextAsync(repo, "t.md", ":"));
+        Assert.Equal("committed\n", await repos.FileTextAsync(repo, "t.md", "HEAD"));
+    }
+}

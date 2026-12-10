@@ -223,7 +223,8 @@ public sealed class HistoryFileViewTests
             Assert.Contains("Add", Kinds(page));
 
             Find("Files").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            for (var i = 0; i < 300 && !(Find("File").IsEffectivelyVisible && Kinds(page).Contains("Add") && page.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "a.txt")); i++) Settle(window, 30);
+            for (var i = 0; i < 300 && !(Find("File").IsEffectivelyVisible && Kinds(page).Contains("Add") && page.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "a.txt")
+                && page.GetVisualDescendants().OfType<ListBoxItem>().Any(i => i.Tag?.GetType().Name == "CommitFileRef")); i++) Settle(window, 30);
             var titles = page.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
             Assert.Contains("a.txt", titles);
             Assert.Contains(page.GetVisualDescendants().OfType<ListBoxItem>(), i => i.Tag?.GetType().Name == "CommitFileRef");

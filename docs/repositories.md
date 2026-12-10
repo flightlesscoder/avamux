@@ -13,6 +13,10 @@ windows (`avamux repo window [repo]`).
 - Stage or unstage whole files, hunks (right-click the coloured strip beside the diff) or single lines (right-click a
   line number).
 - See the diff, or the whole file with the changes marked.
+- A picture (PNG, JPEG, GIF, BMP, WebP, ICO) is shown as pictures, before and after side by side with their sizes; click
+  one to zoom and pan as in the wiki (Esc lets go). A markdown file has a **Preview** beside **Diff** and **File** that
+  renders it. Another binary file gets its size before and after under git's "Binary files differ". The same goes for
+  the files of a commit in History, and in the commit window.
 - The ⊕ and ⊖ at the end of a file's row stage and unstage it; **Stage All** and **Unstage All** do a whole group.
 - **Commit** opens the commit window: the changed files on the left (click through them for their diffs, stage and
   unstage files, hunks and lines there too) and, under them, what to commit (**everything that changed** or **only what

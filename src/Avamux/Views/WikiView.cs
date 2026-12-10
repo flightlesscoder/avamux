@@ -253,13 +253,13 @@ public sealed class WikiView : UserControl
         foreach (var o in new object[] { undo, redo, new Separator(), cut, copy, paste, delete, new Separator(), selectAll }) editMenu.Items.Add(o);
         // A link under the pointer (or the caret, for the menu key) puts its own items at the top, as in the preview.
         var linkItems = new List<Control>();
+        EditorPictures.PictureHit? shownFor = null; // the picture the menu on screen was made for
         void MenuItems()
         {
             foreach (var old in linkItems) editMenu.Items.Remove(old);
             linkItems.Clear();
             // A picture right-clicked: the preview's items for it (Show in Folder, Copy, Zoom…), above the editing ones.
-            // It is kept until the menu closes, however many times the menu is asked to open meanwhile.
-            var picture = _pictures.MenuPicture;
+            var picture = shownFor = _pictures.MenuPicture;
             var link = picture is not null ? null : _menuPoint is { } at ? LinkAtPoint(at) : LinkAtOffset(_editor.CaretOffset);
             _menuPoint = null;
             if (picture is not null)
@@ -276,15 +276,16 @@ public sealed class WikiView : UserControl
             }
         }
         editMenu.Opening += (_, _) => MenuItems();
-        editMenu.Closed += (_, _) => _pictures.MenuPicture = null;
-        _pictures.MenuRequested += () =>
+        // The picture is forgotten with the menu that was made for it, but not with an older menu: a right-click while a
+        // menu is open reaches the picture first, and the open menu closes after.
+        editMenu.Closed += (_, _) =>
         {
-            MenuItems();
-            EnableEditItems();
-            editMenu.Open(_editor.TextArea);
+            if (shownFor is not null && ReferenceEquals(_pictures.MenuPicture, shownFor)) _pictures.MenuPicture = null;
+            shownFor = null;
         };
         _editor.TextArea.AddHandler(PointerPressedEvent, (_, e) =>
         {
+            _pictures.MenuPicture = null; // a picture's own handler, after this one, says when the press is on one
             var point = e.GetCurrentPoint(_editor);
             if (point.Properties.IsRightButtonPressed) _menuPoint = point.Position;
             // Ctrl+click follows a link (a plain click places the caret, as in any editor); a middle click opens it in a new tab.

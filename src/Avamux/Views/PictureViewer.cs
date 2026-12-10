@@ -31,6 +31,9 @@ public sealed class PictureViewer : Panel
     /// <summary>Raised once it has closed (and taken itself out of its panel).</summary>
     public event Action? Closed;
 
+    /// <summary>For tests: the right-click menu opened last.</summary>
+    internal ContextMenu? Menu { get; private set; }
+
     /// <summary>For tests: the zoom (1 is actual size).</summary>
     public double Scale => _scale;
     public bool IsOpen => Parent is not null;
@@ -76,7 +79,7 @@ public sealed class PictureViewer : Panel
         {
             var point = e.GetCurrentPoint(_stage);
             Focus();
-            if (point.Properties.IsRightButtonPressed) { e.Handled = true; OpenMenu(); return; }
+            if (point.Properties.IsRightButtonPressed) { e.Handled = true; return; } // the menu opens when it is let go
             if (!point.Properties.IsLeftButtonPressed) return;
             e.Handled = true;
             if (e.ClickCount == 2) { DoubleClick(point.Position); return; }
@@ -92,7 +95,11 @@ public sealed class PictureViewer : Panel
             _fitted = false;
             Apply();
         };
-        _stage.PointerReleased += (_, e) => { _drag = null; _stage.Cursor = new Cursor(StandardCursorType.Hand); e.Pointer.Capture(null); };
+        _stage.PointerReleased += (_, e) =>
+        {
+            if (e.InitialPressMouseButton == MouseButton.Right) { e.Handled = true; OpenMenu(); return; }
+            _drag = null; _stage.Cursor = new Cursor(StandardCursorType.Hand); e.Pointer.Capture(null);
+        };
         _stage.PropertyChanged += (_, e) => { if (e.Property == BoundsProperty && _fitted) Fit(); };
         KeyDown += OnKey;
         AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() => { Fit(); Focus(); }, DispatcherPriority.Loaded);
@@ -184,7 +191,9 @@ public sealed class PictureViewer : Panel
         if (MenuItems?.Invoke() is not { } items) return;
         var menu = new ContextMenu();
         foreach (var item in items) menu.Items.Add(item);
-        if (menu.Items.Count > 0) menu.Open(_stage);
+        if (menu.Items.Count == 0) return;
+        Menu = menu;
+        menu.Open(_stage);
     }
 
     public void Close()
