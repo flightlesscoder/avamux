@@ -211,6 +211,17 @@ public static class TerminalLayout
         Changed?.Invoke();
     }
 
+    /// <summary>Moves a tab back to the main window, and shows it there: the main window comes forward on its terminals, with that tab selected.</summary>
+    public static void MoveToMain(string sessionId)
+    {
+        Move(sessionId, null);
+        if (Ui.Main is not { } main) return;
+        if (main.WindowState == WindowState.Minimized) main.WindowState = WindowState.Normal;
+        if (main.CurrentPage != "terminals") main.Navigate("terminals");
+        main.Terminals.Select(sessionId);
+        main.Activate();
+    }
+
     /// <summary>Opens a new terminal window and moves a tab into it (or starts a new terminal there).</summary>
     public static TerminalWindow OpenWindow(string? sessionId, Window? near = null)
     {
@@ -300,7 +311,7 @@ public sealed class TerminalsPage : UserControl, IPage
         var detach = Ui.IconButton(Icons.OpenInNew, group is null ? "Move this tab to a new window" : "Move this tab back to the main window", () =>
         {
             if (SelectedId is not { } id) return;
-            if (_group is null) TerminalLayout.OpenWindow(id, TopLevel.GetTopLevel(this) as Window); else TerminalLayout.Move(id, null);
+            if (_group is null) TerminalLayout.OpenWindow(id, TopLevel.GetTopLevel(this) as Window); else TerminalLayout.MoveToMain(id);
         });
         _globe = Ui.IconButton(Icons.Web, "Browser beside this tab (Ctrl+Shift+L)", ToggleBrowser);
         var strip = new Border
@@ -482,8 +493,14 @@ public sealed class TerminalsPage : UserControl, IPage
     {
         if (!_ready) return;
         var mine = MinePanes.Select(s => s.Id).ToHashSet();
-        foreach (var id in _opened.Where(id => !mine.Contains(id)).ToList()) { _opened.Remove(id); await Js($"avamux.remove({Q(id)})"); }
-        foreach (var id in mine.Where(id => _opened.Add(id))) await Js($"avamux.open({Q(id)})");
+        var gone = _opened.Where(id => !mine.Contains(id)).ToList();
+        var added = mine.Where(id => !_opened.Contains(id)).ToList();
+        // What the page shows changes with them: the layout has to be pushed again, even when it reads the same as the
+        // last one pushed (a tab that went to another window and came back: the page dropped it, and showed "No
+        // terminal open", while the layout last pushed was still that tab's).
+        if (gone.Count > 0 || added.Count > 0) _pushedLayout = null;
+        foreach (var id in gone) { _opened.Remove(id); await Js($"avamux.remove({Q(id)})"); }
+        foreach (var id in added) if (_opened.Add(id)) await Js($"avamux.open({Q(id)})");
     }
 
     private string? _pushedLayout;
@@ -755,7 +772,7 @@ public sealed class TerminalsPage : UserControl, IPage
     private void OnClosed(TerminalSession s)
     {
         TerminalLayout.Forget(s.Id);
-        if (_opened.Remove(s.Id) && _ready) _ = Js($"avamux.remove({Q(s.Id)})");
+        if (_opened.Remove(s.Id) && _ready) { _pushedLayout = null; _ = Js($"avamux.remove({Q(s.Id)})"); }
         if (SelectedId == s.Id)
         {
             SelectedId = null;
@@ -879,7 +896,7 @@ public sealed class TerminalsPage : UserControl, IPage
         }
         menu.Items.Add(new Separator());
         menu.Items.Add(Ui.Item("Move to New Window", () => { TerminalLayout.OpenWindow(s.Id, TopLevel.GetTopLevel(this) as Window); }, icon: Icons.OpenInNew));
-        if (_group is not null) menu.Items.Add(Ui.Item("Move to Main Window", () => TerminalLayout.Move(s.Id, null)));
+        if (_group is not null) menu.Items.Add(Ui.Item("Move to Main Window", () => TerminalLayout.MoveToMain(s.Id)));
         foreach (var w in TerminalLayout.OpenWindows.Where(w => w.Group != _group))
             menu.Items.Add(Ui.Item($"Move to \"{w.Title}\"", () => { TerminalLayout.Move(s.Id, w.Group); w.Page.Select(s.Id); w.Activate(); }));
         menu.Items.Add(Ui.Item("New Terminal in New Window", () => { TerminalLayout.OpenWindow(null, TopLevel.GetTopLevel(this) as Window); }));

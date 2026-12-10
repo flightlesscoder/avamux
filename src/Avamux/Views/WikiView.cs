@@ -137,6 +137,9 @@ public sealed class WikiView : UserControl
     private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,*") };
     private readonly Border _editorHost, _previewHost;
+    private readonly Panel _editorLayers;
+    /// <summary>The picture of the editor zoomed in on, while it is open.</summary>
+    private PictureViewer? _viewer;
     private readonly MarkdownToolbar _format;
     private readonly Action _renderSoon;
     private readonly Button[] _modeButtons;
@@ -207,7 +210,10 @@ public sealed class WikiView : UserControl
         EditorEnds.Attach(_editor);
         EditorCursor.Attach(_editor);
         _format = new MarkdownToolbar(_editor);
-        _editorHost = new Border { Child = new DockPanel { Children = { _format.Dock(Dock.Top), _editor } }, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
+        // A panel over the editor, so a picture zoomed in on covers the editor's pane as the preview's covers its own.
+        _editorLayers = new Panel { Children = { new DockPanel { Children = { _format.Dock(Dock.Top), _editor } } } };
+        _editorHost = new Border { Child = _editorLayers, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
+        _pictures.Clicked += ZoomPicture;
         _previewHost = new Border { Child = _preview };
         _split.Children.Add(_editorHost);
         _split.Children.Add(_previewHost.At(0, 1));
@@ -247,18 +253,35 @@ public sealed class WikiView : UserControl
         foreach (var o in new object[] { undo, redo, new Separator(), cut, copy, paste, delete, new Separator(), selectAll }) editMenu.Items.Add(o);
         // A link under the pointer (or the caret, for the menu key) puts its own items at the top, as in the preview.
         var linkItems = new List<Control>();
-        editMenu.Opening += (_, _) =>
+        void MenuItems()
         {
             foreach (var old in linkItems) editMenu.Items.Remove(old);
             linkItems.Clear();
-            var link = _menuPoint is { } at ? LinkAtPoint(at) : LinkAtOffset(_editor.CaretOffset);
+            // A picture right-clicked: the preview's items for it (Show in Folder, Copy, Zoom…), above the editing ones.
+            // It is kept until the menu closes, however many times the menu is asked to open meanwhile.
+            var picture = _pictures.MenuPicture;
+            var link = picture is not null ? null : _menuPoint is { } at ? LinkAtPoint(at) : LinkAtOffset(_editor.CaretOffset);
             _menuPoint = null;
-            if (link is not null)
+            if (picture is not null)
+            {
+                linkItems.AddRange(PictureMenuItems(picture, inViewer: false).OfType<Control>());
+                linkItems.Add(new Separator());
+                for (var i = 0; i < linkItems.Count; i++) editMenu.Items.Insert(i, linkItems[i]);
+            }
+            else if (link is not null)
             {
                 linkItems.AddRange(LinkMenuItems(link));
                 linkItems.Add(new Separator());
                 for (var i = 0; i < linkItems.Count; i++) editMenu.Items.Insert(i, linkItems[i]);
             }
+        }
+        editMenu.Opening += (_, _) => MenuItems();
+        editMenu.Closed += (_, _) => _pictures.MenuPicture = null;
+        _pictures.MenuRequested += () =>
+        {
+            MenuItems();
+            EnableEditItems();
+            editMenu.Open(_editor.TextArea);
         };
         _editor.TextArea.AddHandler(PointerPressedEvent, (_, e) =>
         {
@@ -276,7 +299,7 @@ public sealed class WikiView : UserControl
                 FollowLink(wiki, newTab: true);
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        editMenu.Opening += (_, _) =>
+        void EnableEditItems()
         {
             var selected = _editor.SelectionLength > 0;
             var writable = !_editor.IsReadOnly;
@@ -285,7 +308,8 @@ public sealed class WikiView : UserControl
             paste.IsEnabled = writable;
             undo.IsEnabled = writable && _editor.CanUndo;
             redo.IsEnabled = writable && _editor.CanRedo;
-        };
+        }
+        editMenu.Opening += (_, _) => EnableEditItems();
         _editor.TextArea.ContextMenu = editMenu;
         // Plugins (AI Actions …) add their items at the end, asked afresh each time the menu opens.
         PluginMenus.Attach(editMenu, () => _path is null ? null : new Avamux.Plugins.MenuContext
@@ -565,6 +589,7 @@ public sealed class WikiView : UserControl
         var found = Wiki.FindPage(path);
         if (found is null) { Ui.Toast(this, "Page not found", path); return; }
         if (found == _path && line == 0) return;
+        if (found != _path) _viewer?.Close();
         if (Dirty) Save();
         RememberPosition();
         if (!_navigating && _path is not null && found != _path)
@@ -985,6 +1010,55 @@ public sealed class WikiView : UserControl
                 Ui.Toast(this, ok ? "Picture copied" : "Could not copy the picture", ok ? Path.GetFileName(full) : "The clipboard did not accept it.");
                 break;
         }
+    }
+
+    // ---- pictures in the editor ----
+
+    /// <summary>Zooms in on a picture of the editor, over the editor's pane, as a click on one in the preview does.</summary>
+    private void ZoomPicture(EditorPictures.PictureHit hit)
+    {
+        _viewer?.Close();
+        var shown = hit.Shown;
+        var viewer = new PictureViewer(shown?.Bitmap, shown?.Pixels ?? default, _pictures.FullPicture(hit), hit.Picture.Alt.Length > 0 ? hit.Picture.Alt : null)
+        {
+            MenuItems = () => PictureMenuItems(hit, inViewer: true),
+        };
+        viewer.Closed += () =>
+        {
+            if (_viewer == viewer) _viewer = null;
+            if (_editorHost.IsVisible) _editor.TextArea.Focus();
+        };
+        _viewer = viewer;
+        _editorLayers.Children.Add(viewer);
+    }
+
+    /// <summary>For tests: the picture zoomed in on in the editor's pane, if one is.</summary>
+    internal PictureViewer? Viewer => _viewer;
+
+    /// <summary>What a right-click on a picture offers, as in the preview: the file's actions, or the address's for one on the web.</summary>
+    private List<object> PictureMenuItems(EditorPictures.PictureHit hit, bool inViewer)
+    {
+        var items = new List<object>();
+        if (hit.Source.WikiPath is { } path)
+        {
+            items.Add(Ui.Item("Show in Folder", () => _ = FileActionAsync("show", path), icon: Icons.FolderOpen));
+            items.Add(Ui.Item("Copy", () => _ = FileActionAsync("copy", path), icon: Icons.ContentCopy));
+            items.Add(Ui.Item("Copy Path", () => _ = FileActionAsync("copyPath", path)));
+            items.Add(new Separator());
+            items.Add(Ui.Item("Open in Default App", () => _ = FileActionAsync("open", path), icon: Icons.OpenInNew));
+            if (path != _path) items.Add(Ui.Item("Open in Wiki", () => FollowWikiPath(path)));
+        }
+        else if (hit.Source.Remote is { } url)
+        {
+            items.Add(Ui.Item("Copy Address", () => _ = App.Services.Host.SetClipboardAsync(url), icon: Icons.ContentCopy));
+            items.Add(Ui.Item("Open in Browser", () => Shell.Open(url), icon: Icons.OpenInNew));
+        }
+        if (!inViewer && hit.Shown is { Bitmap: not null })
+        {
+            if (items.Count > 0) items.Add(new Separator());
+            items.Add(Ui.Item("Zoom…", () => ZoomPicture(hit)));
+        }
+        return items;
     }
 
     // ---- links in the editor ----

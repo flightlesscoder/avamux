@@ -99,6 +99,20 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     /// <summary>The one repository this page is for (the wiki's), or null for the user's list of repositories.</summary>
     private readonly RepoEntry? _pinned;
+    private readonly bool _compose;
+    private DockPanel _leftDock = null!;
+    private Border _tabBar = null!;
+
+    /// <summary>Each time the Changes tab has read a repository's status: what is changed and staged now.</summary>
+    public event Action<RepoStatus>? StatusRead;
+
+    /// <summary>Puts a control (the commit window's message and buttons) under the list of changed files.</summary>
+    public void AddComposer(Control composer)
+    {
+        DockPanel.SetDock(composer, Dock.Bottom);
+        _leftDock.Children.Insert(_leftDock.Children.Count - 1, composer);
+    }
+
     private IReadOnlyList<RepoEntry> AllRepos => _pinned is null ? Repos.Items : [_pinned];
 
     /// <param name="pinned">
@@ -106,9 +120,14 @@ public sealed class RepositoriesPage : UserControl, IPage
     /// from, and no pull requests. This is how the wiki gets the same changes, history and branches screen.
     /// </param>
     /// <param name="windowed">The page is a window's of its own (<see cref="RepositoriesWindow"/>), not the main window's page.</param>
-    public RepositoriesPage(RepoEntry? pinned = null, bool windowed = false)
+    /// <param name="compose">
+    /// The commit window's page (<see cref="CommitWindow"/>): the changes of <paramref name="pinned"/> only, with buttons on
+    /// each file and group to stage and unstage, and room under the list for the commit's message (<see cref="AddComposer"/>).
+    /// </param>
+    public RepositoriesPage(RepoEntry? pinned = null, bool windowed = false, bool compose = false)
     {
         _pinned = pinned;
+        _compose = compose && pinned is not null;
         _repoId = pinned?.Id;
         _picker.ItemTemplate = new FuncDataTemplate<RepoChoice>((c, _) => new TextBlock { Text = c?.Label ?? "", TextTrimming = TextTrimming.CharacterEllipsis }, false);
         _branchPicker.ItemTemplate = new FuncDataTemplate<BranchChoice>((c, _) => new TextBlock { Text = c?.Label ?? "", TextTrimming = TextTrimming.CharacterEllipsis }, false);
@@ -245,15 +264,15 @@ public sealed class RepositoriesPage : UserControl, IPage
             },
         };
 
-        var left = new DockPanel
+        var left = _leftDock = new DockPanel
         {
             Children =
             {
-                new Border
+                (_tabBar = new Border
                 {
-                    Padding = new Thickness(6, 0), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1),
+                    Padding = new Thickness(6, 0), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), IsVisible = !_compose,
                     Child = new DockPanel { Children = { _commitButton.Dock(Dock.Right), Ui.Row(0, _tabs) } },
-                }.Dock(Dock.Top),
+                }).Dock(Dock.Top),
                 _prBar.Dock(Dock.Top),
                 _list,
             },
@@ -294,6 +313,7 @@ public sealed class RepositoriesPage : UserControl, IPage
                 new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Child = new Panel { Children = { right, _merge } } }.At(0, 1),
             },
         };
+        if (_compose) _main.ColumnDefinitions[0].Width = new GridLength(460);
         _empty = new StackPanel
         {
             Margin = new Thickness(28), Spacing = 10, MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left,
@@ -312,7 +332,9 @@ public sealed class RepositoriesPage : UserControl, IPage
         {
             Children =
             {
-                (_pinned is null
+                (_compose
+                    ? Ui.Header($"Commit to {_pinned!.Name}", "Pick a file to see what changed in it; stage or unstage files, hunks or lines; then write the message below the list.", branchRow, refresh)
+                    : _pinned is null
                     ? Ui.Header("Repositories", "Git changes, history, branches and pull requests for one repository or all of them.",
                         [branchRow, _picker, Ui.IconButton(Icons.Plus, "Add a repository", () => _ = AddAsync(), "Add"), _remove, refresh,
                             .. windowed ? Array.Empty<Control>() : [Ui.IconButton(Icons.OpenInNew, "Open Repositories in a new window", () => RepositoriesWindow.Show(this, _repoId))]])
@@ -461,9 +483,24 @@ public sealed class RepositoriesPage : UserControl, IPage
 
     private static ListBoxItem SubHeader(string text) => new()
     {
-        IsHitTestVisible = false, Focusable = false, Padding = new Thickness(10, 5, 8, 1), MinHeight = 0,
-        Content = new TextBlock { Text = text.ToUpperInvariant(), FontSize = 10.5, Foreground = Ui.Tk("faint"), FontWeight = FontWeight.SemiBold },
+        IsHitTestVisible = false, Focusable = false, Padding = new Thickness(10, 5, 8, 1), MinHeight = 0, Content = SubHeaderText(text),
     };
+
+    private static TextBlock SubHeaderText(string text) =>
+        new() { Text = text.ToUpperInvariant(), FontSize = 10.5, Foreground = Ui.Tk("faint"), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>A group's heading with a button at its end ("Stage All"); the row itself cannot be selected.</summary>
+    private ListBoxItem SubHeader(string text, (string Label, string Tip, Func<Task> Act) button)
+    {
+        var act = new Button { Content = button.Label, FontSize = 11, Padding = new Thickness(7, 1), MinHeight = 0, Classes = { "flat" }, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(act, button.Tip);
+        act.Click += (_, _) => _ = Ui.TryAsync(this, button.Act, "Git said no");
+        return new ListBoxItem
+        {
+            Focusable = false, Padding = new Thickness(10, 3, 8, 0), MinHeight = 0,
+            Content = new DockPanel { Children = { act.Dock(Dock.Right), SubHeaderText(text) } },
+        };
+    }
 
     private static ListBoxItem Note(string text) => new()
     {
@@ -520,7 +557,7 @@ public sealed class RepositoriesPage : UserControl, IPage
         ToolTip.SetTip(_picker, _repoId is null ? "Showing every repository" : Repos.Find(_repoId)?.Path);
         for (var i = 0; i < _tabs.Length; i++) _tabs[i].Classes.Set("on", i == (int)_tab);
         _prBar.IsVisible = _tab == Tab.PullRequests && _view is null;
-        _commitButton.IsVisible = _tab == Tab.Changes && _view is null;
+        _commitButton.IsVisible = _tab == Tab.Changes && _view is null && !_compose;
         if (repos.Count == 0) return;
 
         await RefreshBranchPickerAsync(gen);
@@ -621,11 +658,13 @@ public sealed class RepositoriesPage : UserControl, IPage
             foreach (var c in conflicted) rows.Add(ChangeRow(repo, c, false));
             var staged = st.Changes.Where(c => c.Staged && c.Description != "conflict").ToList();
             var unstaged = st.Changes.Where(c => (c.Unstaged || c.Untracked) && c.Description != "conflict").ToList();
-            if (staged.Count > 0) rows.Add(SubHeader($"Staged ({staged.Count})"));
+            if (staged.Count > 0) rows.Add(SubHeader($"Staged ({staged.Count})", ("Unstage All", "Unstage every file (the changes stay in the files)", () => Repos.UnstageAllAsync(repo))));
             foreach (var c in staged) rows.Add(ChangeRow(repo, c, true));
-            if (unstaged.Count > 0) rows.Add(SubHeader($"Changes ({unstaged.Count})"));
+            if (unstaged.Count > 0) rows.Add(SubHeader($"Changes ({unstaged.Count})", ("Stage All", "Stage every changed file, new ones included", () => Repos.StageAllAsync(repo))));
             foreach (var c in unstaged) rows.Add(ChangeRow(repo, c, false));
+            if (st.Error is null && st.Changes.Count == 0 && _compose) rows.Add(Note("Nothing has changed since the last commit."));
         }
+        foreach (var st in statuses) StatusRead?.Invoke(st);
     }
 
     /// <summary>The row that says a merge (or rebase, cherry-pick, revert) is under way, with what is left and how to finish.</summary>
@@ -759,11 +798,21 @@ public sealed class RepositoriesPage : UserControl, IPage
             _ => char.ToUpperInvariant(what[0]) + what[1..] + (staged ? ", staged for the next commit" : ", not staged"),
         };
         var reference = new ChangeRef(c, staged);
+        Control content = FileRow(c.Path, what, tip, staged ? c.OriginalPath : null);
+        if (what != "conflict")
+        {
+            // Stage or unstage it with one click, without selecting it first.
+            var toggle = Ui.IconButton(staged ? Icons.MinusCircle : Icons.PlusCircle, staged ? "Unstage this file" : "Stage this file", () =>
+                _ = Ui.TryAsync(this, () => staged ? Repos.UnstageAsync(repo, c.Path) : Repos.StageAsync(repo, c.Path), "Git said no"));
+            toggle.Padding = new Thickness(3);
+            toggle.Opacity = 0.75;
+            content = new DockPanel { Children = { toggle.Dock(Dock.Right), content } };
+        }
         var item = new ListBoxItem
         {
             Tag = reference, Padding = new Thickness(12, 4, 8, 4),
             IsSelected = _change is not null && _change.Staged == staged && _change.Change.RepoId == c.RepoId && _change.Change.Path == c.Path,
-            Content = FileRow(c.Path, what, tip, staged ? c.OriginalPath : null),
+            Content = content,
         };
         var full = Path.Combine(repo.Path, c.Path);
         var menu = new ContextMenu();
@@ -1650,66 +1699,14 @@ public sealed class RepositoriesPage : UserControl, IPage
     }
 
     /// <summary>
-    /// The commit dialog, shared by this page and the wiki. With <paramref name="everything"/> every change is
-    /// committed, staged or not (they are staged when the dialog is confirmed); otherwise only what is staged.
-    /// Returns true when a commit was made.
+    /// The commit window (<see cref="CommitWindow"/>), shared by this page and the wiki. With <paramref name="everything"/>
+    /// it starts out committing every change, staged or not; otherwise only what is staged. Returns true when a commit was made.
     /// </summary>
-    public static async Task<bool> CommitDialogAsync(Control from, RepoEntry repo, bool everything = false)
-    {
-        var status = await Repos.StatusAsync(repo);
-        var files = everything ? status.Changes.Select(c => c.Path).Distinct().ToList() : status.Changes.Where(c => c.Staged).Select(c => c.Path).Distinct().ToList();
-        if (files.Count == 0)
-        {
-            if (everything) Ui.Toast(from, "Nothing to commit", $"{repo.Name} has no changes since the last commit.");
-            else Ui.Toast(from, "Nothing is staged", $"Stage files, hunks or lines in {repo.Name} first.");
-            return false;
-        }
-        // The message is optional: without one, git gets a plain description of the files ("Update Home.md").
-        var fallback = RepoService.DefaultCommitMessage(status.Changes.Where(c => everything || c.Staged)
-            .Select(c => (c.Untracked ? 'A' : everything && !c.Staged ? c.WorkTree : c.Index, c.Path)).DistinctBy(c => c.Path).ToList());
-        var message = new TextBox { AcceptsReturn = true, MinHeight = 90, TextWrapping = TextWrapping.Wrap };
-        // Or no message at all, when that is what is wanted (Settings → Repositories gives the box's starting state).
-        var blank = new CheckBox { Content = "Leave the message blank", IsChecked = App.Services.Config.Settings.Repositories.BlankCommitMessage, FontSize = 12.5 };
-        ToolTip.SetTip(blank, "Commit with an empty message instead of one describing the files. Writing a message keeps it.");
-        void Hint() => message.PlaceholderText = blank.IsChecked == true ? "Optional. Left empty, the commit has no message." : $"Optional. Left empty: \"{fallback}\"";
-        blank.IsCheckedChanged += (_, _) => Hint();
-        Hint();
-        var summary = $"{files.Count} {(everything ? "changed" : "staged")} file{(files.Count == 1 ? "" : "s")} on {status.Branch ?? "?"}.";
-        var list = Ui.Apply(Ui.Text(string.Join("\n", files.Take(12)) + (files.Count > 12 ? $"\n… and {files.Count - 12} more" : ""), "dim", 12), t => { t.FontFamily = Ui.Mono; t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; });
-        var body = Ui.Column(10, Ui.Text(summary, "dim", 12.5), list);
-        // The wiki: point out big and binary files before git keeps them forever (Settings → Wiki can turn this off).
-        var wiki = App.Services.Config.Settings.Wiki;
-        CheckBox? leaveOut = null;
-        List<HeavyFile> heavy = [];
-        if (repo.Id == Avamux.Core.Wiki.WikiService.RepoId && wiki.CommitWarning)
-        {
-            var limit = (long)(Math.Max(0.01, wiki.CommitWarningMegabytes) * 1024 * 1024);
-            var candidates = status.Changes.Where(c => everything || c.Staged).Where(c => c.Description is not ("deleted" or "conflict")).Select(c => c.Path);
-            heavy = await Task.Run(() => RepoService.HeavyFiles(repo, candidates, limit));
-            if (heavy.Count > 0) body.Children.Add(HeavyWarning(heavy, wiki.CommitWarningMegabytes, out leaveOut));
-        }
-        body.Children.Add(Ui.Field("Message", message));
-        body.Children.Add(blank);
-        return await Ui.FormAsync(Ui.Owner(from), $"Commit to {repo.Name}", body, async () =>
-        {
-            if (leaveOut?.IsChecked == true)
-                foreach (var f in heavy)
-                {
-                    var change = status.Changes.First(c => c.Path == f.Path);
-                    await Repos.IgnoreAsync(repo, GitIgnore.PatternFor(f.Path), change.Untracked ? [] : [f.Path]);
-                }
-            if (leaveOut?.IsChecked == true && !everything) await Repos.StageAsync(repo, ".gitignore"); // the new patterns go in with this commit
-            if (everything) await Repos.StageAllAsync(repo);
-            else if (leaveOut?.IsChecked == true && (await Repos.StatusAsync(repo)).Changes.All(c => !c.Staged)) return "Nothing is left to commit: everything staged was left out.";
-            await Repos.CommitAsync(repo, message.Text, blank.IsChecked == true);
-            return null;
-        }, "Commit", 560);
-    }
+    public static Task<bool> CommitDialogAsync(Control from, RepoEntry repo, bool everything = false) => CommitWindow.ShowAsync(from, repo, everything);
 
     /// <summary>The commit dialog's note about big or binary files, with a box to leave them out (into the .gitignore).</summary>
-    private static Control HeavyWarning(List<HeavyFile> heavy, double megabytes, out CheckBox leaveOut)
+    internal static Control HeavyWarning(List<HeavyFile> heavy, double megabytes, out CheckBox leaveOut)
     {
-        var lines = string.Join("\n", heavy.Take(8).Select(f => $"{f.Path}  ({f.Why})")) + (heavy.Count > 8 ? $"\n… and {heavy.Count - 8} more" : "");
         leaveOut = new CheckBox { Content = heavy.Count == 1 ? "Leave it out: add it to .gitignore" : "Leave them out: add them to .gitignore", IsChecked = false };
         return new Border
         {
@@ -1719,10 +1716,30 @@ public sealed class RepositoriesPage : UserControl, IPage
                 Ui.Row(6, new PathIcon { Data = Icons.AlertCircle, Width = 14, Height = 14, Foreground = Ui.Tk("warn") },
                     Ui.Apply(Ui.Text(heavy.Count == 1 ? "This file is big or not text" : $"{heavy.Count} files are big or not text", "", 12.5), t => t.FontWeight = FontWeight.SemiBold)),
                 Ui.Apply(Ui.Text($"Git keeps every version of a file forever, so big ({megabytes:0.#} MB or more) and binary files make the wiki's history heavy to copy and back up. Pictures are fine.", "dim", 12), t => t.TextWrapping = TextWrapping.Wrap),
-                Ui.Apply(Ui.Text(lines, "", 12), t => { t.FontFamily = Ui.Mono; t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; }),
+                ExpandableList(heavy.Select(f => $"{f.Path}  ({f.Why})").ToList(), 8, ""),
                 leaveOut,
                 Ui.Text("This warning can be switched off in Settings → Wiki.", "faint", 11.5)),
         };
+    }
+
+    /// <summary>
+    /// Lines in a fixed-width font, the first <paramref name="shown"/> of them at first, and "… and N more" as a link
+    /// that shows the rest (and back again).
+    /// </summary>
+    internal static Control ExpandableList(IReadOnlyList<string> lines, int shown, string classes = "dim")
+    {
+        var text = Ui.Apply(Ui.Text("", classes, 12), t => { t.FontFamily = Ui.Mono; t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; });
+        var all = false;
+        var more = new Button { Classes = { "link" }, Padding = new Thickness(0, 1), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Left, IsVisible = lines.Count > shown };
+        void Fill()
+        {
+            text.Text = string.Join("\n", all ? lines : lines.Take(shown));
+            more.Content = all ? "Show fewer" : $"… and {lines.Count - shown} more";
+            ToolTip.SetTip(more, all ? null : "Show them all");
+        }
+        more.Click += (_, _) => { all = !all; Fill(); };
+        Fill();
+        return new StackPanel { Spacing = 2, Children = { text, more } };
     }
 
     private async Task SwitchAsync(RepoEntry repo, RepoBranch branch)

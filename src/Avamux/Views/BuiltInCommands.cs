@@ -35,7 +35,12 @@ internal static partial class BuiltInCommands
                 Run = _ => { CommandContext.Go(key); return Task.CompletedTask; },
             };
         }
-        yield return AppCommand.Of("page.today", "Today's Note", "Go to", Icons.CalendarToday, "g n", _ => { main.Activate(); main.OpenToday(); main.FocusPage(); });
+        yield return AppCommand.Of("page.today", "Today's Note", "Go to", Icons.CalendarToday, "g n", _ =>
+        {
+            // In a wiki window when that is the wiki used last (it comes to the front); otherwise the main window's.
+            if (WikiPage.LastUsed is { } last && Avalonia.Controls.TopLevel.GetTopLevel(last) is WikiWindow) { main.OpenToday(); return; }
+            main.Activate(); main.OpenToday(); main.FocusPage();
+        });
         yield return new AppCommand
         {
             Id = "page.previous", Title = "Previous Page", Topic = "Go to", Icon = Icons.ArrowLeft, Keys = "g -", Words = ["back", "last"],

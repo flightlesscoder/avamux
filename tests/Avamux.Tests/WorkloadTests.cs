@@ -94,6 +94,40 @@ public class WorkloadTests
     }
 
     [Fact]
+    public async Task A_profiles_details_show_what_it_starts_with_and_then_the_command_line_it_runs_with()
+    {
+        await using var box = new Box();
+        var port = FreePort();
+        var p = box.Server("gamma", port);
+        p.Args = ["--n-gpu-layers", "99", "--jinja"];
+        box.App.Workloads.PutProfile(p);
+        var stopped = (await box.Find(p))!;
+        Assert.False(stopped.Facts.ContainsKey(WorkloadFacts.Command));
+        var planned = stopped.Facts[WorkloadFacts.StartsWith];
+        Assert.Contains("FAKE_LLAMA_LOAD_SECONDS=0.5 \\\n", planned);
+        Assert.Contains("\n  --n-gpu-layers 99 \\\n", planned);
+        Assert.Contains($"\n  --port {port}", planned);
+        Assert.EndsWith("\n  --jinja", planned);
+
+        await box.App.Workloads.StartAsync(p.Id).WaitAsync(TimeSpan.FromSeconds(60));
+        var running = (await box.Find(p))!;
+        var command = running.Facts[WorkloadFacts.Command];
+        Assert.False(running.Facts.ContainsKey(WorkloadFacts.StartsWith));
+        Assert.Contains("\n  --ctx-size 8192 \\\n", command);
+        Assert.Contains("\n  --n-gpu-layers 99 \\\n", command);
+        Assert.True(WorkloadFacts.IsCode(WorkloadFacts.Command));
+    }
+
+    [Fact]
+    public void A_command_line_is_shown_one_option_a_line_quoted_as_a_shell_takes_it()
+    {
+        Assert.Equal("llama-server \\\n  --model '/m/a b.gguf' \\\n  --temp -0.5 \\\n  -ngl 99 \\\n  --jinja",
+            Launcher.Show(["llama-server", "--model", "/m/a b.gguf", "--temp", "-0.5", "-ngl", "99", "--jinja"]));
+        Assert.Equal("bash /s/start.sh 8192", Launcher.Show(["bash", "/s/start.sh", "8192"]));
+        Assert.Equal("", Launcher.Show([]));
+    }
+
+    [Fact]
     public async Task A_profile_whose_port_another_program_holds_is_refused_saying_which_program()
     {
         await using var box = new Box();

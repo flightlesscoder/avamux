@@ -339,6 +339,10 @@ public sealed class AiService : IAiService, IAsyncDisposable
         public StringBuilder Text { get; } = new();
         public StringBuilder Thinking { get; } = new();
         public string? Tool { get; set; }
+        /// <summary>What it was asked.</summary>
+        public string Prompt { get; init; } = "";
+        /// <summary>The options it runs with ("Model: …", "Effort: …", one per line), once they are known.</summary>
+        public string? Options { get; set; }
         public CancellationTokenSource Cts { get; init; } = new();
     }
 
@@ -347,6 +351,23 @@ public sealed class AiService : IAiService, IAsyncDisposable
 
     /// <summary>Runs in progress, then the last few that finished (newest first).</summary>
     public IReadOnlyList<Run> Runs { get { lock (_runs) return _runs.OrderBy(r => r.Finished is not null).ThenByDescending(r => r.Started).ToList(); } }
+
+    /// <summary>A run's options for AI Workloads, one "Name: value" per line, with what the provider fills in for the ones left out.</summary>
+    private string RunOptions(string providerId, string? model, string? effort, string folder, AiRunRequest request)
+    {
+        var config = Config(providerId);
+        var lines = new List<string>
+        {
+            "Provider: " + (config?.Name is { } name ? $"{name} ({providerId})" : providerId),
+            "Model: " + (model ?? (config is { Model.Length: > 0 } ? config.Model + " (the provider's)" : "the provider's default")),
+            "Effort: " + (effort ?? (config is { Effort.Length: > 0 } ? config.Effort + " (the provider's)" : "the provider's default")),
+            "Tools: " + (request.AllowTools ? "allowed" : "off (text in, text out)"),
+            "Folder: " + folder,
+        };
+        if (request.Attachments.Count > 0) lines.Add($"Attachments: {request.Attachments.Count}");
+        if (request.SystemPrompt is { Length: > 0 } sp) lines.Add("System prompt: " + (sp.Length > 600 ? sp[..600] + "…" : sp).Replace("\n", "\n  "));
+        return string.Join('\n', lines);
+    }
 
     /// <summary>Stops a run in progress.</summary>
     public bool CancelRun(string id)
@@ -360,11 +381,11 @@ public sealed class AiService : IAiService, IAsyncDisposable
     public async Task<AiRunResult> RunAsync(AiRunRequest request, Action<AiEvent>? onEvent = null, CancellationToken ct = default)
     {
         var label = request.Label ?? (request.Prompt.Split('\n', 2)[0] is var first && first.Length > 60 ? first[..60] + "…" : first);
-        var run = new Run { Id = "run-" + Interlocked.Increment(ref _runSeq), Label = label, ProviderId = request.ProviderId ?? DefaultProviderId ?? "", Model = request.Model, Cts = CancellationTokenSource.CreateLinkedTokenSource(ct) };
+        var run = new Run { Id = "run-" + Interlocked.Increment(ref _runSeq), Label = label, ProviderId = request.ProviderId ?? DefaultProviderId ?? "", Model = request.Model, Prompt = request.Prompt, Cts = CancellationTokenSource.CreateLinkedTokenSource(ct) };
         lock (_runs) { _runs.Add(run); var done = _runs.Where(r => r.Finished is not null).OrderBy(r => r.Finished).ToList(); for (var i = 0; i < done.Count - 20; i++) _runs.Remove(done[i]); }
         try
         {
-            var result = await RunCoreAsync(request, e =>
+            var result = await RunCoreAsync(request, run, e =>
             {
                 switch (e)
                 {
@@ -383,7 +404,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
         finally { run.Finished = DateTime.Now; }
     }
 
-    private async Task<AiRunResult> RunCoreAsync(AiRunRequest request, Action<AiEvent>? onEvent, CancellationToken ct)
+    private async Task<AiRunResult> RunCoreAsync(AiRunRequest request, Run? run, Action<AiEvent>? onEvent, CancellationToken ct)
     {
         var providerId = request.ProviderId ?? DefaultProviderId;
         if (providerId is null) return new AiRunResult { Ok = false, Error = "No AI provider is set up. Add one under Settings → AI Chat." };
@@ -394,6 +415,7 @@ public sealed class AiService : IAiService, IAsyncDisposable
         var folder = request.WorkingDirectory ?? DefaultFolder;
         var state = Path.Combine(Dir, "runs");
         Directory.CreateDirectory(state);
+        if (run is not null) run.Options = RunOptions(providerId, model, effort, folder, request);
         IAiSession session;
         try { session = Start(providerId, model, effort, folder, request.SystemPrompt, noTools: !request.AllowTools, stateDirectory: state); }
         catch (Exception ex) { return new AiRunResult { Ok = false, Error = ex.Message, ProviderId = providerId }; }

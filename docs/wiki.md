@@ -82,8 +82,9 @@ Paste a picture or drop any file onto a page: it is saved next to the page and l
 **In the editor**, a page's pictures are shown too, each under the line that embeds it. That covers
 `![alt](file.png)`, reference pictures and `<img>` tags, from the wiki, the web or `data:` addresses (not inside
 code blocks), drawn at most `wiki.editorPictureHeight` (220) pixels tall. The text stays exactly as written: the
-arrow keys step over a picture, and clicking one selects its markdown to cut, copy or delete. `wiki.editorPictures`
-switches this off.
+arrow keys step over a picture. Click one to zoom and pan it over the editor, as in the preview (below); Shift+click
+selects its markdown to cut, copy or delete. Right-click it for the preview's items (Show in Folder, Copy, Copy Path,
+Open in Default App, Open in Wiki, Zoom…) above the editing ones. `wiki.editorPictures` switches this off.
 
 **In the preview**, click a picture to zoom and pan (`+`, `-`, `0` to fit, `1` for actual size, the arrow keys to
 move, Esc to close). Right-click it for Show in Folder, Copy and Copy Path.
@@ -121,7 +122,9 @@ command line: into the front matter's `tags:` when the page has one, else onto a
 
 ## Daily notes
 
-The **Today** page (and `avamux wiki today`) opens today's note, creating it if needed.
+The **Today** page (and `avamux wiki today`) opens today's note, creating it if needed. **Today** opens it in the wiki
+you used last: a wiki window of its own, when that is where you were, comes to the front with it (`avamux wiki
+today` always uses the Wiki page).
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -141,7 +144,8 @@ The wiki folder can be a git repository of its own. The **Git** button in the wi
 many files changed since the last commit, and opens a menu:
 
 - **Start Keeping History with Git** runs `git init` in the wiki folder (only offered until it is a repository).
-- **Commit All Changes…** stages everything and opens the commit dialog, the same one the Repositories page uses.
+- **Commit All Changes…** opens the commit window, the same one the Repositories page uses (see
+  [Repositories](repositories.md#changes)), set to commit everything that changed.
 - **Review Changes…**, **History…** and **Branches…** open the wiki in the Repositories screen, in a window of its
   own and showing the wiki alone. Everything that screen does works here: stage files, hunks or lines; view a commit
   file by file; revert, cherry-pick, reset (soft, mixed, hard), check out a commit, tag; create, merge, delete and

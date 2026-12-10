@@ -73,5 +73,23 @@ public static class Launcher
     public static async Task<Shell.RunResult> RunAsync(string program, IEnumerable<string> args, string? cwd, TimeSpan timeout, CancellationToken ct = default) =>
         await Shell.RunAsync(program, args, cwd, timeout: timeout, ct: ct);
 
-    private static string Quote(string s) => s.Length > 0 && s.All(c => char.IsLetterOrDigit(c) || "-_./=:,+@%".Contains(c)) ? s : "'" + s.Replace("'", "'\\''") + "'";
+    /// <summary>
+    /// A command line to show people: quoted the way a shell would take it, with each option (and its value) on a line of
+    /// its own, continued with backslashes, so a long llama-server command reads as a list and still pastes into a shell.
+    /// </summary>
+    public static string Show(IReadOnlyList<string> args)
+    {
+        if (args.Count == 0) return "";
+        var lines = new List<string> { Quote(args[0]) };
+        for (var i = 1; i < args.Count; i++)
+        {
+            var a = args[i];
+            var flag = a.Length > 1 && a[0] == '-' && !double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+            if (flag) lines.Add("  " + Quote(a));
+            else lines[^1] += " " + Quote(a);
+        }
+        return string.Join(" \\\n", lines);
+    }
+
+    public static string Quote(string s) => s.Length > 0 && s.All(c => char.IsLetterOrDigit(c) || "-_./=:,+@%".Contains(c)) ? s : "'" + s.Replace("'", "'\\''") + "'";
 }
