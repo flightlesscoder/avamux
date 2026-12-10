@@ -11,14 +11,34 @@ prints where that is.
   and Up on the first line to its start (Shift selects to there). With the editor and the preview side by side,
   scrolling one scrolls the other to the same place (`wiki.syncScroll`).
 - **Formatting bar**: above the editor of a markdown page: bold, italic, underline (`<u>…</u>`), strikethrough,
-  highlight (`==…==`), inline code, link, headings 1 to 3, bulleted and numbered lists, checkboxes (task lists), quotes
-  and code blocks. A button works on the selection, or with none on the word at the caret (inline styles) or the
+  highlight (`==…==`), inline code, link, headings 1 to 3, bulleted and numbered lists, checkboxes (task lists), quotes,
+  code blocks and tables. A button works on the selection, or with none on the word at the caret (inline styles) or the
   caret's line (headings, lists, quotes); pressed again it takes its formatting away, and one Undo takes back one
   button. Ctrl+B, Ctrl+I, Ctrl+U and Ctrl+K do bold, italic, underline and link from the keyboard, even with the bar
   hidden (`wiki.formattingBar`).
 - **In the editor**, `==highlighted==` text has the highlight's colour behind it, as in the preview, and a divider
   line (`---`, `***` or `___` alone on a line) is drawn as a line across the editor. A `---` right under a line of text
   is that line's heading underline, not a divider, and the front matter's `---` lines are left as they are.
+- **Tables**: a pipe table (`| a | b |` over `|---|---|`) is drawn in the editor as a table: a light frame, the header
+  row shaded and bold, every other row striped, the pipes in the accent colour and the delimiter's alignment colons
+  picked out. With the caret in it, its column is tinted and its cell more so. Only what the preview draws as a table
+  counts (not one in code, and not one with a line of text straight after it, which makes the lot a paragraph).
+  `wiki.tableStyling` (Settings → Wiki → Table styling in the editor) turns the drawing off; the rest stays.
+  - **Right-click** a table for **Add Row Before** / **After** (above or below), **Duplicate Row**, **Delete Row**,
+    **Add Column Before** / **After** (to the left or right), **Delete Column**, **Align Column** (left, center,
+    right or default), **Sort by Column** (numbers by value, empty cells last), **Move** (a row up or down, a column
+    left or right), **Reformat Table** (pad the cells so the pipes line up), **Select Table**, **Copy Table As**
+    (markdown, CSV, or tab-separated to paste into a spreadsheet) and **Delete Table**. The editing items (cut, copy,
+    paste …) stay below them. Each change is one step of undo, and lines the table up.
+  - **Tab** and **Shift+Tab** in a table go to the next or previous cell, selecting what is in it (and lining the
+    table up on the way); Tab in the last cell adds a row. Outside a table, or with a selection over several lines,
+    Tab indents as usual.
+  - **The table button** on the formatting bar puts in a new table (after the table the caret is in, if any), or
+    makes the selection into one: comma- or tab-separated lines (as copied from a spreadsheet, the first line the
+    header), or JSON or YAML of a table's shape: a list of objects (a column for each key), a list of lists (the
+    first the header), an object of objects (a row for each, its key first), an object (its keys and values) or a
+    list of values. An object holding just one list (`{"items": […]}`) is that list; values that are lists or
+    objects themselves are written into their cell as compact JSON.
 - **Checkboxes**: clicking a task's checkbox in the preview ticks or unticks it in the page (`- [ ]` ↔ `- [x]`), as an
   edit that can be undone.
 - **Saving**: edits are saved automatically after `wiki.autoSaveSeconds` (2) without a change (`wiki.autoSave`), and
@@ -202,6 +222,7 @@ avamux wiki today
 | `wiki.commitWarning` | true | Warn about big or binary files before a commit. |
 | `wiki.commitWarningMegabytes` | 5 | What counts as big. |
 | `wiki.formattingBar` | true | Show the formatting bar above the editor (its shortcuts work either way). |
+| `wiki.tableStyling` | true | Draw tables in the editor as tables (frame, shaded header, stripes, the caret's cell); off, plain text. |
 | `wiki.openMarkdownLinks` | `ask` | Where a markdown file opened from a link goes: `ask`, `avamux` or `app`. |
 | `wiki.openHtmlLinks` | `ask` | Where an HTML file opened from a link goes: `ask`, `avamux` or `app`. |
 

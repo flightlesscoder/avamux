@@ -106,7 +106,8 @@ While the page has the keyboard.
 | Ctrl+\\ / Ctrl+Shift+\\ | Split the page in front to the right / below |
 | Ctrl+Shift+click, middle click on a link | Open the page it links to in a new tab |
 | Down on the last line / Up on the first | To the end / the start of the page (with Shift: select to there) |
-| Right-click | Undo, redo, cut, copy, paste, delete, select all (editor menu) |
+| Tab / Shift+Tab in a table | Next / previous cell, its text selected (Tab in the last cell adds a row) |
+| Right-click | Undo, redo, cut, copy, paste, delete, select all (editor menu); in a table also rows, columns, sorting, reformat |
 | Alt+Left, mouse back button | Back through visited pages |
 | Alt+Right, mouse forward button | Forward through visited pages |
 

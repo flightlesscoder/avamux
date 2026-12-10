@@ -160,6 +160,8 @@ public sealed class WikiSettings
     public string OpenHtmlLinks { get; set; } = "ask";
     /// <summary>Show the formatting bar (bold, italic, lists, tasks …) above the editor of a markdown page.</summary>
     public bool FormattingBar { get; set; } = true;
+    /// <summary>Draw markdown tables in the editor as tables: a frame, a shaded header, striped rows, the caret's cell and column marked.</summary>
+    public bool TableStyling { get; set; } = true;
 }
 
 public sealed class UiSettings

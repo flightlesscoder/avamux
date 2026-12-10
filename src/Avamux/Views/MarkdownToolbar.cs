@@ -61,6 +61,7 @@ public sealed class MarkdownToolbar : Border
                 Glyph("☐", MarkdownStyle.Task, "Checkbox (task list): tick it in the preview", t => t.FontSize = 15),
                 Glyph("❝", MarkdownStyle.Quote, "Quote", t => t.FontSize = 15),
                 Glyph("{ }", MarkdownStyle.CodeBlock, "Code block", t => t.FontFamily = Ui.Mono),
+                TableButton(),
             },
         };
 
@@ -79,6 +80,69 @@ public sealed class MarkdownToolbar : Border
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
+    private Button TableButton()
+    {
+        var b = new Button { Content = new PathIcon { Data = Icons.Table, Width = 14, Height = 14 }, Classes = { "flat" }, Padding = new Thickness(5, 2), MinWidth = 24, Focusable = false };
+        ToolTip.SetTip(b, "Table: a new one, or the selection made into one: comma- or tab-separated lines (as a spreadsheet copies them), JSON or YAML (a list of objects, an object, a list …).\nIn a table, Tab and Shift+Tab go from cell to cell; right-click for rows, columns, sorting and more.");
+        b.Click += (_, _) => InsertTable();
+        return b;
+    }
+
+    /// <summary>
+    /// Puts a table in on lines of its own: the selected lines made into one (comma- or tab-separated as a
+    /// spreadsheet copies them, JSON or YAML), or with nothing selected a new one with its first header cell selected.
+    /// In a table, the new one goes after it.
+    /// </summary>
+    public void InsertTable()
+    {
+        if (_editor.IsReadOnly) return;
+        var doc = _editor.Document;
+        string table;
+        int start, end;
+        // In a table (or a selection reaching into one), a new table goes after it rather than making a table of a table.
+        var selStart = _editor.SelectionStart;
+        var selEnd = selStart + _editor.SelectionLength;
+        var inTable = MarkdownTables.Find(doc.Text).FirstOrDefault(t => t.Start <= selEnd && t.End >= selStart);
+        var fromSelection = _editor.SelectionLength > 0 && inTable is null;
+        if (inTable is not null)
+        {
+            start = end = inTable.End;
+            table = MarkdownTables.NewTable();
+        }
+        else if (fromSelection)
+        {
+            start = doc.GetLineByOffset(selStart).Offset;
+            var last = doc.GetLineByOffset(selEnd);
+            // A selection ending at the start of a line leaves that line out.
+            if (last.Offset == selEnd && last.PreviousLine is { } before && last.Offset > start) last = before;
+            end = last.EndOffset;
+            if (MarkdownTables.FromText(doc.GetText(start, end - start)) is not { } made) return;
+            table = made;
+        }
+        else
+        {
+            var line = doc.GetLineByOffset(_editor.CaretOffset);
+            // On a line with text, the table goes after it.
+            start = end = doc.GetText(line).Trim().Length > 0 ? line.EndOffset : line.Offset;
+            if (doc.GetText(line).Trim().Length == 0) end = line.EndOffset;
+            table = MarkdownTables.NewTable();
+        }
+        // A blank line before and after: text straight after a table would make it a paragraph.
+        var prefix = start == 0 ? ""
+            : doc.GetCharAt(start - 1) != '\n' ? "\n\n"            // after the text of a line
+            : start == 1 || doc.GetCharAt(start - 2) == '\n' ? ""   // the line before is blank
+            : "\n";
+        var rest = doc.GetText(end, doc.TextLength - end);
+        var suffix = rest.Length == 0 ? "\n" : rest.StartsWith("\n\n") || rest.Trim().Length == 0 ? "" : rest.StartsWith('\n') ? "\n" : "\n\n";
+        doc.Replace(start, end - start, prefix + table + suffix);
+        var at = start + prefix.Length;
+        if (!fromSelection && MarkdownTables.At(doc.Text, at) is { Lines: [{ Cells: [var first, ..] }, ..] })
+            _editor.Select(first.ContentStart, first.ContentEnd - first.ContentStart);
+        else { _editor.SelectionLength = 0; _editor.CaretOffset = at + 2; }
+        _editor.TextArea.Caret.BringCaretToView();
+        _editor.TextArea.Focus();
+    }
+
     /// <summary>Whether the editor holds markdown to format: the shortcuts work then, whether or not the bar is shown.</summary>
     public bool Active { get; set; } = true;
 
@@ -93,6 +157,6 @@ public sealed class MarkdownToolbar : Border
         if (edit.SelectionLength > 0) _editor.Select(edit.SelectionStart, edit.SelectionLength);
         else { _editor.SelectionLength = 0; _editor.CaretOffset = edit.SelectionStart; }
         _editor.TextArea.Caret.BringCaretToView();
-        _editor.Focus();
+        _editor.TextArea.Focus();
     }
 }

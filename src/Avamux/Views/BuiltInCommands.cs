@@ -379,6 +379,8 @@ internal static partial class BuiltInCommands
             SetSetting("ui.navStyle", JsonValue.Create(App.Services.Config.Settings.Ui.NavStyle.Trim().Equals("mini", StringComparison.OrdinalIgnoreCase) ? "standard" : "mini"))),
         AppCommand.Of("options.formattingBar", "Wiki Formatting Bar On or Off", "Wiki", Icons.Pencil, "o f", _ =>
             SetSetting("wiki.formattingBar", JsonValue.Create(!App.Services.Config.Settings.Wiki.FormattingBar))),
+        AppCommand.Of("options.tableStyling", "Wiki Table Styling On or Off", "Wiki", Icons.Table, "o g", _ =>
+            SetSetting("wiki.tableStyling", JsonValue.Create(!App.Services.Config.Settings.Wiki.TableStyling))),
         AppCommand.Of("options.paletteKey", "Palette Key and Mode…", "Settings", Icons.Cog, "o k", _ =>
         {
             CommandContext.Go("settings");
