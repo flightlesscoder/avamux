@@ -198,7 +198,14 @@ public sealed class WikiView : UserControl
         _editor.Options.ConvertTabsToSpaces = true;
         _editor.TextArea.TextView.LineTransformers.Add(_colorizer);
         _editor.TextArea.TextView.LineTransformers.Add(_code);
+        _editor.TextArea.TextView.BackgroundRenderers.Add(_colorizer.Tables);
         _editor.TextArea.TextView.BackgroundRenderers.Add(_colorizer.Rules);
+        _colorizer.Caret = () => _editor.CaretOffset;
+        // The caret's cell and column are shaded: moving it draws them again.
+        _editor.TextArea.Caret.PositionChanged += (_, _) =>
+        {
+            if (_colorizer.Enabled && _colorizer.TableStyling && _colorizer.FoundTables(_editor.Document).Count > 0) _editor.TextArea.TextView.InvalidateLayer(AvaloniaEdit.Rendering.KnownLayer.Background);
+        };
         _pictures = new EditorPictures(_editor,
             folder: () => _path is { } open && WikiService.IsMarkdown(open) ? FolderOf(open) : null,
             fullPath: p => { try { return Wiki.Resolve(p); } catch { return null; } },
@@ -237,6 +244,7 @@ public sealed class WikiView : UserControl
         // Paste goes through here first: a picture or a copied file becomes a file next to the page plus a link to it.
         _editor.TextArea.AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift && TabInTable(e.KeyModifiers == KeyModifiers.Shift)) { e.Handled = true; return; }
             var paste = e.Key == Key.V && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) || e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift;
             if (!paste || _editor.IsReadOnly) return;
             e.Handled = true;
@@ -261,19 +269,25 @@ public sealed class WikiView : UserControl
             // A picture right-clicked: the preview's items for it (Show in Folder, Copy, Zoom…), above the editing ones.
             var picture = shownFor = _pictures.MenuPicture;
             var link = picture is not null ? null : _menuPoint is { } at ? LinkAtPoint(at) : LinkAtOffset(_editor.CaretOffset);
+            // A table under the pointer (or the caret) adds its rows' and columns' items after the link's.
+            var tableAt = picture is not null ? null : _menuPoint is { } p ? OffsetAtPoint(p) : _editor.CaretOffset;
             _menuPoint = null;
             if (picture is not null)
             {
                 linkItems.AddRange(PictureMenuItems(picture, inViewer: false).OfType<Control>());
                 linkItems.Add(new Separator());
-                for (var i = 0; i < linkItems.Count; i++) editMenu.Items.Insert(i, linkItems[i]);
             }
             else if (link is not null)
             {
                 linkItems.AddRange(LinkMenuItems(link));
                 linkItems.Add(new Separator());
-                for (var i = 0; i < linkItems.Count; i++) editMenu.Items.Insert(i, linkItems[i]);
             }
+            if (tableAt is { } offset && TableMenuItems(offset) is { Count: > 0 } tableItems)
+            {
+                linkItems.AddRange(tableItems);
+                linkItems.Add(new Separator());
+            }
+            for (var i = 0; i < linkItems.Count; i++) editMenu.Items.Insert(i, linkItems[i]);
         }
         editMenu.Opening += (_, _) => MenuItems();
         // The picture is forgotten with the menu that was made for it, but not with an older menu: a right-click while a
@@ -358,8 +372,8 @@ public sealed class WikiView : UserControl
         _modeButtons = new[] { "Edit", "Split", "Preview" }.Select((label, i) => Ui.TextButton(label, () => SetMode(i))).ToArray();
         _backButton = Ui.IconButton(Icons.ArrowLeft, "Back (Alt+Left)", GoBack);
         _forwardButton = Ui.IconButton(Icons.ArrowRight, "Forward (Alt+Right)", GoForward);
-        _undoButton = Ui.IconButton(Icons.Undo, "Undo (Ctrl+Z)", () => { _editor.Undo(); _editor.Focus(); }, "Undo");
-        _redoButton = Ui.IconButton(Icons.Redo, "Redo (Ctrl+Y)", () => { _editor.Redo(); _editor.Focus(); }, "Redo");
+        _undoButton = Ui.IconButton(Icons.Undo, "Undo (Ctrl+Z)", () => { _editor.Undo(); _editor.TextArea.Focus(); }, "Undo");
+        _redoButton = Ui.IconButton(Icons.Redo, "Redo (Ctrl+Y)", () => { _editor.Redo(); _editor.TextArea.Focus(); }, "Redo");
         _saveButton = Ui.IconButton(Icons.ContentSave, "Save (Ctrl+S)", Save, "Save");
         _git = new WikiGitMenu(this, () => _path, () => { if (Dirty) Save(); });
         _imageButton = Ui.IconButton(Icons.Image, "Copy a picture or file into the wiki and link it here. Pictures can also be pasted straight into the page.", () => _ = InsertFileAsync(), "Insert");
@@ -392,7 +406,7 @@ public sealed class WikiView : UserControl
         // Git moved files underneath the wiki (a branch switch, a revert, a restored version): show what is there now.
         var gitChanged = Ui.Debounced(() => { OnWikiChanged(fromGit: true); _pictures.Refresh(); _ = _git.RefreshAsync(); }, 150);
         Action theme = () => { _editor.Background = Ui.Tk("bgEditor"); _editor.Foreground = Ui.Tk("textCode"); WikiPage.TintSelection(_editor); _pictures.Refresh(); _ = PushThemeAsync(); };
-        // Settings → Wiki → Pictures in the editor (and their height) apply at once.
+        // Settings → Wiki → Pictures in the editor (and their height), the formatting bar and table styling apply at once.
         var settingsChanged = Ui.Debounced(() => { _pictures.Refresh(); ApplyMode(); }, 100);
         Action config = settingsChanged;
         Action<WikiDocument> docState = d => { if (ReferenceEquals(d, _doc)) UpdateTitle(); };
@@ -510,6 +524,11 @@ public sealed class WikiView : UserControl
         _imageButton.IsEnabled = _path is not null && WikiService.IsMarkdown(_path);
         _format.Active = _editable && _path is not null && WikiService.IsMarkdown(_path);
         _format.IsVisible = _format.Active && App.Services.Config.Settings.Wiki.FormattingBar;
+        if (_colorizer.TableStyling != App.Services.Config.Settings.Wiki.TableStyling)
+        {
+            _colorizer.TableStyling = App.Services.Config.Settings.Wiki.TableStyling;
+            _editor.TextArea.TextView.Redraw();
+        }
         // A file outside the wiki is not in the wiki's git.
         _git.Button.IsVisible = !WikiService.IsExternal(_path);
         if (mode != 0) _ = RenderAsync();
@@ -1074,6 +1093,10 @@ public sealed class WikiView : UserControl
         return MarkdownLinks.At(_editor.Document.GetText(line), pos.Column - 1);
     }
 
+    /// <summary>The offset of the character at a point of the editor (or just past a line's end), if it is over text.</summary>
+    private int? OffsetAtPoint(Point point) =>
+        _editor.GetPositionFromPoint(point) is { } pos ? _editor.Document.GetOffset(pos.Line, Math.Min(pos.Column, _editor.Document.GetLineByNumber(pos.Line).Length + 1)) : null;
+
     private MarkdownLink? LinkAtOffset(int offset)
     {
         if (_path is null || !WikiService.IsMarkdown(_path)) return null;
@@ -1102,6 +1125,111 @@ public sealed class WikiView : UserControl
     private static string? LocalFile(string url)
     {
         try { return new Uri(url).LocalPath; } catch { return null; }
+    }
+
+    // ---- tables ----
+
+    /// <summary>
+    /// The items for the table at an offset (none when there is no table there): rows and columns added, inserted
+    /// and deleted, a column aligned, rows sorted, things moved, the table lined up, copied or deleted.
+    /// </summary>
+    private List<Control> TableMenuItems(int offset)
+    {
+        var items = new List<Control>();
+        if (_path is null || !_editable || !WikiService.IsMarkdown(_path)) return items;
+        var text = _editor.Document.Text;
+        if (MarkdownTables.At(text, offset) is not { } table || table.CellAt(offset) is not var (row, column)) return items;
+        var writable = !_editor.IsReadOnly;
+        MenuItem Do(string header, TableAction action, string? tip = null, Geometry? icon = null)
+        {
+            var item = Ui.Item(header, () => ApplyTable(offset, action), writable && MarkdownTables.CanApply(table, row, column, action), icon);
+            if (tip is not null) ToolTip.SetTip(item, tip);
+            return item;
+        }
+        MenuItem Sub(string header, params Control[] children)
+        {
+            var sub = new MenuItem { Header = header };
+            foreach (var child in children) sub.Items.Add(child);
+            return sub;
+        }
+        items.Add(Do("Add Row Before", TableAction.AddRowBefore, row < 2 ? "Rows go under the header: this one is the first of them" : "A new row above this one", Icons.Table));
+        items.Add(Do("Add Row After", TableAction.AddRowAfter, "A new row below this one"));
+        items.Add(Do("Duplicate Row", TableAction.DuplicateRow));
+        items.Add(Do("Delete Row", TableAction.DeleteRow, row < 2 ? "The header row stays: delete the table instead" : null));
+        items.Add(new Separator());
+        items.Add(Do("Add Column Before", TableAction.AddColumnBefore, "A new column to the left of this one"));
+        items.Add(Do("Add Column After", TableAction.AddColumnAfter, "A new column to the right of this one"));
+        items.Add(Do("Delete Column", TableAction.DeleteColumn));
+        var align = table.Lines[1].Cells is var d && column < d.Count ? text[d[column].ContentStart..d[column].ContentEnd] : "";
+        MenuItem Align(string header, TableAction action, bool current)
+        {
+            var item = Do(header, action);
+            if (current) { item.ToggleType = MenuItemToggleType.Radio; item.IsChecked = true; }
+            return item;
+        }
+        var (leftColon, rightColon) = (align.StartsWith(':'), align.Length > 1 && align.EndsWith(':'));
+        items.Add(Sub("Align Column",
+            Align("Left", TableAction.AlignLeft, leftColon && !rightColon),
+            Align("Center", TableAction.AlignCenter, leftColon && rightColon),
+            Align("Right", TableAction.AlignRight, !leftColon && rightColon),
+            Align("Default", TableAction.AlignNone, !leftColon && !rightColon)));
+        items.Add(new Separator());
+        items.Add(Sub("Sort by Column",
+            Do("Ascending (A → Z, 1 → 9)", TableAction.SortAscending),
+            Do("Descending (Z → A, 9 → 1)", TableAction.SortDescending)));
+        items.Add(Sub("Move",
+            Do("Row Up", TableAction.MoveRowUp), Do("Row Down", TableAction.MoveRowDown),
+            new Separator(),
+            Do("Column Left", TableAction.MoveColumnLeft), Do("Column Right", TableAction.MoveColumnRight)));
+        items.Add(Do("Reformat Table", TableAction.Reformat, "Pad the cells so the pipes line up"));
+        items.Add(Ui.Item("Select Table", () =>
+        {
+            if (MarkdownTables.At(_editor.Document.Text, offset) is not { } t) return;
+            _editor.Select(t.Start, t.End - t.Start);
+            _editor.TextArea.Focus();
+        }));
+        void CopyAs(char separator)
+        {
+            var now = _editor.Document.Text;
+            if (MarkdownTables.At(now, offset) is { } t) _ = App.Services.Host.SetClipboardAsync(MarkdownTables.ToDelimited(t, now, separator));
+        }
+        items.Add(Sub("Copy Table As",
+            Ui.Item("Markdown", () =>
+            {
+                var now = _editor.Document.Text;
+                if (MarkdownTables.At(now, offset) is { } t) _ = App.Services.Host.SetClipboardAsync(now[t.Start..t.End] + "\n");
+            }),
+            Ui.Item("CSV", () => CopyAs(',')),
+            Ui.Item("Tab-Separated (for spreadsheets)", () => CopyAs('\t'))));
+        items.Add(Do("Delete Table", TableAction.Delete));
+        return items;
+    }
+
+    /// <summary>Changes the table at an offset as one step of undo, and leaves the caret where the change happened.</summary>
+    private void ApplyTable(int offset, TableAction action) => ApplyTableEdit(MarkdownTables.Apply(_editor.Document.Text, offset, action));
+
+    private void ApplyTableEdit(MarkdownEdit? edit)
+    {
+        if (edit is null || _editor.IsReadOnly) return;
+        var doc = _editor.Document;
+        if (doc.GetText(edit.Start, edit.Length) != edit.Text) doc.Replace(edit.Start, edit.Length, edit.Text);
+        if (edit.SelectionLength > 0) _editor.Select(edit.SelectionStart, edit.SelectionLength);
+        else { _editor.SelectionLength = 0; _editor.CaretOffset = edit.SelectionStart; }
+        _editor.TextArea.Caret.BringCaretToView();
+        _editor.TextArea.Focus();
+    }
+
+    /// <summary>Tab and Shift+Tab in a table go from cell to cell (lining the table up); true when the key was used so.</summary>
+    private bool TabInTable(bool back)
+    {
+        if (_path is null || !_editable || _editor.IsReadOnly || !WikiService.IsMarkdown(_path)) return false;
+        var doc = _editor.Document;
+        // A selection over several lines is indented as usual.
+        if (_editor.SelectionLength > 0 && doc.GetLineByOffset(_editor.SelectionStart).LineNumber != doc.GetLineByOffset(_editor.SelectionStart + _editor.SelectionLength).LineNumber) return false;
+        var edit = MarkdownTables.NextCell(doc.Text, _editor.CaretOffset, back);
+        if (edit is null) return false;
+        ApplyTableEdit(edit);
+        return true;
     }
 
     private List<Control> LinkMenuItems(MarkdownLink link)
@@ -1176,7 +1304,7 @@ public sealed class WikiView : UserControl
     {
         // Through the selection so the insert is one undo step and keeps the scroll position.
         _editor.TextArea.Selection.ReplaceSelectionWithText(text);
-        _editor.Focus();
+        _editor.TextArea.Focus();
     }
 
     /// <summary>

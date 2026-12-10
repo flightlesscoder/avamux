@@ -90,6 +90,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `wiki.openMarkdownLinks` | `ask` | `ask`, `avamux` or `app`. |
 | `wiki.openHtmlLinks` | `ask` | `ask`, `avamux` or `app`. |
 | `wiki.formattingBar` | true | |
+| `wiki.tableStyling` | true | |
 | **repositories** | | [Repositories](repositories.md#settings) |
 | `repositories.editor` | `nvim` | |
 | `repositories.logCount` | 50 | |

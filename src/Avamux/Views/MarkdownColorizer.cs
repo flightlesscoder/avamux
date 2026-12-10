@@ -18,7 +18,31 @@ public sealed partial class MarkdownColorizer : DocumentColorizingTransformer
     /// <summary>Lines (counted from 1) that are dividers (---, ***, ___), found with the tokens.</summary>
     private HashSet<int> _dividers = [];
 
-    public MarkdownColorizer() => Rules = new RuleRenderer(this);
+    /// <summary>The pipe tables, found with the tokens, and each table line's table and row (by line number, counted from 1).</summary>
+    private List<MarkdownTable> _tables = [];
+    private Dictionary<int, (MarkdownTable Table, int Row)> _tableRows = [];
+
+    public MarkdownColorizer()
+    {
+        Rules = new RuleRenderer(this);
+        Tables = new TableRenderer(this);
+    }
+
+    /// <summary>Shades tables behind their text: a frame, the header, every other row, and the caret's cell and column.</summary>
+    public IBackgroundRenderer Tables { get; }
+
+    /// <summary>Whether tables are drawn as tables (Settings → Wiki → Table styling); off, they are coloured as any text.</summary>
+    public bool TableStyling { get; set; } = true;
+
+    /// <summary>Where the caret is, for <see cref="Tables"/> to mark its cell.</summary>
+    public Func<int>? Caret { get; set; }
+
+    /// <summary>The tables of the text as last coloured.</summary>
+    public IReadOnlyList<MarkdownTable> FoundTables(TextDocument document)
+    {
+        Tokenize(document);
+        return _tables;
+    }
 
     /// <summary>Draws the dividers as a line across the editor: add it to the text view's background renderers.</summary>
     public IBackgroundRenderer Rules { get; }
@@ -43,6 +67,10 @@ public sealed partial class MarkdownColorizer : DocumentColorizingTransformer
         var text = document.Text;
         _lines = Syntax.Highlight(text, "markdown");
         _dividers = Dividers(text, _lines);
+        _tables = MarkdownTables.Find(text);
+        _tableRows = [];
+        foreach (var table in _tables)
+            for (var r = 0; r < table.Lines.Count; r++) _tableRows[table.FirstLine + r + 1] = (table, r);
     }
 
     /// <summary>
@@ -110,6 +138,7 @@ public sealed partial class MarkdownColorizer : DocumentColorizingTransformer
             }
             at += length;
         }
+        if (TableStyling && _tableRows.TryGetValue(line.LineNumber, out var row)) TableLine(row.Table, row.Row);
         // #tags and links: only on the lines drawn, and not in code (the highlighter marks fenced lines as one span).
         var lineSpans = _lines[index];
         if (lineSpans.Count == 1 && lineSpans[0].Kind is Tok.String or Tok.Meta) return;
@@ -131,6 +160,34 @@ public sealed partial class MarkdownColorizer : DocumentColorizingTransformer
             if (l.Label.Length > 0)
                 ChangeLinePart(line.Offset + l.LabelStart, line.Offset + l.LabelStart + l.Label.Length, element => element.TextRunProperties.SetTextDecorations(TextDecorations.Underline));
         }
+    }
+
+    /// <summary>
+    /// A table's line: its pipes in a muted accent, the header's cells bold, the delimiter's dashes faint with its
+    /// colons (which say how a column is aligned) in the accent.
+    /// </summary>
+    private void TableLine(MarkdownTable table, int row)
+    {
+        var line = table.Lines[row];
+        var doc = CurrentContext.Document;
+        if (row == 1)
+        {
+            var faint = Ui.Tk("faint");
+            var accent = Ui.Tk("accent");
+            ChangeLinePart(line.Start, line.End, element => element.TextRunProperties.SetForegroundBrush(faint));
+            for (var i = line.Start; i < line.End; i++)
+                if (doc.GetCharAt(i) == ':') ChangeLinePart(i, i + 1, element => element.TextRunProperties.SetForegroundBrush(accent));
+        }
+        else if (row == 0)
+        {
+            foreach (var cell in line.Cells)
+                if (cell.ContentEnd > cell.ContentStart)
+                    ChangeLinePart(cell.ContentStart, cell.ContentEnd, element =>
+                        element.TextRunProperties.SetTypeface(new Typeface(element.TextRunProperties.Typeface.FontFamily, element.TextRunProperties.Typeface.Style, FontWeight.Bold)));
+        }
+        var pipe = new SolidColorBrush(Ui.Color("accent"), 0.7);
+        foreach (var at in line.Pipes)
+            ChangeLinePart(at, at + 1, element => element.TextRunProperties.SetForegroundBrush(pipe));
     }
 
     /// <summary>==highlighted== text gets the background the preview gives it (the theme's warning colour); the == marks stay faint.</summary>
@@ -177,6 +234,65 @@ public sealed partial class MarkdownColorizer : DocumentColorizingTransformer
                 var y = Math.Round((top + bottom) / 2) + 0.5;
                 drawingContext.DrawLine(pen, new Point(2, y), new Point(Math.Max(2, textView.Bounds.Width - 8), y));
             }
+        }
+    }
+
+    /// <summary>
+    /// Draws each table on screen as a light frame around its lines, the header shaded, every other body row
+    /// striped, and (with the caret in it) the caret's column tinted and its cell more so.
+    /// </summary>
+    private sealed class TableRenderer(MarkdownColorizer owner) : IBackgroundRenderer
+    {
+        public KnownLayer Layer => KnownLayer.Background;
+
+        public void Draw(TextView textView, DrawingContext drawingContext)
+        {
+            if (!owner.Enabled || !owner.TableStyling || textView.Document is not { } doc || !textView.VisualLinesValid || textView.VisualLines.Count == 0) return;
+            owner.Tokenize(doc);
+            if (owner._tables.Count == 0) return;
+            var firstShown = textView.VisualLines[0].FirstDocumentLine.LineNumber - 1;
+            var lastShown = textView.VisualLines[^1].LastDocumentLine.LineNumber - 1;
+            var accent = Ui.Color("accent");
+            var frameFill = new SolidColorBrush(accent, 0.035);
+            var headerFill = new SolidColorBrush(accent, 0.13);
+            var stripe = new SolidColorBrush(accent, 0.06);
+            var columnFill = new SolidColorBrush(accent, 0.07);
+            var cellFill = new SolidColorBrush(accent, 0.16);
+            var frame = new Pen(new SolidColorBrush(Ui.Color("accent"), 0.35), 1);
+            var caret = owner.Caret?.Invoke() ?? -1;
+            foreach (var table in owner._tables)
+            {
+                if (table.LastLine < firstShown || table.FirstLine > lastShown) continue;
+                var lines = table.Lines.Select(l => Bounds(textView, l.Start, l.End)).ToList();
+                var shown = lines.Where(r => r is not null).Select(r => r!.Value).ToList();
+                if (shown.Count == 0) continue;
+                var all = shown.Aggregate((a, b) => a.Union(b)).Inflate(new Thickness(4, 1));
+                drawingContext.DrawRectangle(frameFill, frame, all.Deflate(0.5), 3, 3);
+                for (var r = 0; r < lines.Count; r++)
+                {
+                    if (lines[r] is not { } box || r == 1) continue;
+                    var band = new Rect(all.X + 1, box.Y, all.Width - 2, box.Height);
+                    if (r == 0) drawingContext.DrawRectangle(headerFill, null, band, 2, 2);
+                    else if (r % 2 == 1) drawingContext.DrawRectangle(stripe, null, band);
+                }
+                if (!table.Contains(caret) || table.CellAt(caret) is not var (row, column)) continue;
+                for (var r = 0; r < table.Lines.Count; r++)
+                {
+                    var cells = table.Lines[r].Cells;
+                    if (column >= cells.Count) continue;
+                    foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, new TextSegment { StartOffset = cells[column].Start, EndOffset = cells[column].End }))
+                        drawingContext.DrawRectangle(r == row ? cellFill : columnFill, null, rect);
+                }
+            }
+        }
+
+        /// <summary>The box a stretch of text is drawn in (all its wrapped lines), or null when it is off screen.</summary>
+        private static Rect? Bounds(TextView textView, int start, int end)
+        {
+            Rect? box = null;
+            foreach (var rect in BackgroundGeometryBuilder.GetRectsForSegment(textView, new TextSegment { StartOffset = start, EndOffset = Math.Max(start, end) }))
+                box = box is { } b ? b.Union(rect) : rect;
+            return box;
         }
     }
 
