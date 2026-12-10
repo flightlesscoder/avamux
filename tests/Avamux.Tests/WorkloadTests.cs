@@ -418,6 +418,39 @@ public class WorkloadTests
         Assert.Empty((await box.App.Workloads.ListAsync()).Problems);
     }
 
+    [Theory]
+    [InlineData("{\"status\": \"error\", \"error\": \"RuntimeError: unable to allocate CUDA0 buffer\"}", "RuntimeError: unable to allocate CUDA0 buffer")]
+    [InlineData("{\"error\": {\"message\": \"Loading model\"}}", "Loading model")]
+    [InlineData("{\"detail\": \"warming up\"}", "warming up")]
+    [InlineData("[\"odd\"]", "HTTP 503")]
+    public async Task A_server_that_says_no_in_its_own_shape_is_probed_not_thrown_on(string body, string detail)
+    {
+        // A speech server answers a failed load with {"error": "<text>"}: reading it as llama.cpp's
+        // {"error": {"message": …}} threw, and the throw took every local workload off the page.
+        var port = FreePort();
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        var serving = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                System.Net.HttpListenerContext c;
+                try { c = await listener.GetContextAsync(); } catch { return; }
+                c.Response.StatusCode = c.Request.Url!.AbsolutePath == "/health" ? 503 : 404;
+                var bytes = System.Text.Encoding.UTF8.GetBytes(c.Request.Url.AbsolutePath == "/health" ? body : "{\"error\": \"not found\"}");
+                c.Response.ContentType = "application/json";
+                await c.Response.OutputStream.WriteAsync(bytes);
+                c.Response.Close();
+            }
+        });
+        var s = await ServerProbe.ProbeAsync(ServerProbe.LocalUrl(port));
+        listener.Stop();
+        Assert.True(s.Answering);
+        Assert.False(s.Ready);
+        Assert.Equal(detail, s.Detail);
+    }
+
     /// <summary>A source that never answers (podman hung, a machine that is off).</summary>
     private sealed class HungSource : IWorkloadSource
     {
