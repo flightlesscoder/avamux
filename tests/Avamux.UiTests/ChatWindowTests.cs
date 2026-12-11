@@ -54,4 +54,21 @@ public class ChatWindowTests
         try { Assert.Equal(640, second.Width); }
         finally { second.Close(); }
     }
+
+    [AvaloniaFact]
+    public void A_plugin_can_show_the_same_content_again_after_its_window_was_closed()
+    {
+        using var h = new ChatHarness();
+        var ui = new AppPluginUi();
+        var board = new Border { Child = new TextBlock { Text = "pictures" } };
+        var first = (PluginWindow)ui.ShowWindow("Pictures", board, new PluginWindowOptions { Standalone = true, Width = 500, Height = 400 });
+        h.Settle();
+        first.Close(); // by hand, say: the plugin still has the content and shows it again
+        h.Settle();
+        Assert.Null(board.Parent);
+        var second = (PluginWindow)ui.ShowWindow("Pictures", board, new PluginWindowOptions { Standalone = true, Width = 500, Height = 400 });
+        h.Settle();
+        try { Assert.Same(board, second.Body); Assert.True(board.IsAttachedToVisualTree()); }
+        finally { second.Close(); }
+    }
 }

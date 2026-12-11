@@ -25,7 +25,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["terminal.fontSize"] = ("Font size", "In pixels."),
         ["terminal.shell"] = ("Shell", "Program started in new tabs. Empty uses $SHELL."),
         ["terminal.defaultProfile"] = ("Default profile", "The profile Ctrl+Shift+T and the new-tab button start (Profiles, above). Empty: the first."),
-        ["terminal.detectProfiles"] = ("Offer the shells and containers found here", "The new-tab menu also lists the shells installed (from /etc/shells and the PATH) and the distrobox and toolbox containers."),
+        ["terminal.detectProfiles"] = ("Offer the shells, containers and agents found here", "The new-tab menu also lists the shells installed (from /etc/shells and the PATH), the distrobox and toolbox containers, and the coding agents installed (Claude Code, Codex, Gemini CLI …) under a heading of their own."),
         ["terminal.term"] = ("TERM", "Value of the TERM variable inside terminals."),
         ["terminal.copyOnSelect"] = ("Copy on select", "Copy text to the clipboard as soon as it is selected."),
         ["terminal.cursorBlink"] = ("Blinking cursor", "Not used while the heartbeat cursor is on."),
@@ -169,6 +169,22 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ("logs", "Logs"), ("dashboard", "Dashboard"), ("repositories", "Repositories"), ("ai", "AI Chat"), ("speech", "Speech"),
     ];
 
+    /// <summary>The sections the list on the left offers, in its order: a key, a name and an icon.</summary>
+    private static readonly (string Key, string Title, Geometry Icon)[] SectionList =
+    [
+        ("all", "All Settings", Icons.Apps), ("files", "Settings Files", Icons.FolderOpen), ("ui", "Window", Icons.Monitor),
+        ("pages", "Pages", Icons.Layers), ("plugins", "Plugins", Icons.Puzzle), ("theme", "Themes", Icons.Palette), ("caffeine", "Caffeine", Icons.Coffee),
+        ("terminal", "Terminals", Icons.Console), ("browser", "Browser Panes", Icons.Web), ("watching", "Watching", Icons.Eye),
+        ("events", "Events", Icons.CalendarClock), ("wiki", "Wiki", Icons.BookOpenVariant), ("openwith", "Open with avamux", Icons.OpenInNew),
+        ("logs", "Logs", Icons.TextBoxOutline), ("dashboard", "Dashboard", Icons.ViewDashboard), ("repositories", "Repositories", Icons.SourceBranch),
+        ("ai", "AI Chat", Icons.Forum), ("speech", "Speech", Icons.VolumeHigh), ("hotkeys", "Hotkeys", Icons.Key),
+    ];
+
+    private readonly ListBox _sectionList = new() { Classes = { "nav", "mini" }, Background = Brushes.Transparent };
+    /// <summary>Which section each part of the page belongs to.</summary>
+    private readonly Dictionary<Control, string> _sectionOf = [];
+    private string _section = "all";
+
     private readonly ComboBox _scope = new() { MinWidth = 250 };
     private readonly TextBlock _scopeFile = new() { Foreground = Ui.Dim, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _files = new() { Spacing = 3 };
@@ -212,7 +228,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         _scope.SelectionChanged += (_, _) => UpdateScopeFile();
 
         var body = new StackPanel { Spacing = 14, Margin = new Thickness(20, 0, 20, 28), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
-        body.Children.Add(Ui.Card(new StackPanel
+        body.Children.Add(In("files", Ui.Card(new StackPanel
         {
             Spacing = 8,
             Children =
@@ -223,7 +239,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
                 new DockPanel { Children = { Ui.Text("Save changes to").Dock(Dock.Left), Ui.Apply(_scope, c => c.Margin = new Thickness(10, 0)).Dock(Dock.Left), _scopeFile } },
                 _files,
             },
-        }));
+        })));
 
         var all = Config.Describe();
         foreach (var (prefix, title) in Sections)
@@ -258,12 +274,12 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
             if (rows.Children.Count > 1)
             {
                 var card = Ui.Card(rows);
-                body.Children.Add(card);
+                body.Children.Add(In(prefix, card));
                 _cards.Add((card, all.Where(v => v.Path.StartsWith(prefix + ".", StringComparison.Ordinal)).Select(v => v.Path).ToList()));
             }
             // The navigation is part of the window, so the user's own pages come right after its settings.
-            if (prefix == "ui") { body.Children.Add(_customPages); body.Children.Add(_plugins); }
-            if (prefix == "wiki") body.Children.Add(_openWith);
+            if (prefix == "ui") { body.Children.Add(In("pages", _customPages)); body.Children.Add(In("plugins", _plugins)); }
+            if (prefix == "wiki") body.Children.Add(In("openwith", _openWith));
         }
         _hotkeysCard = Ui.Card(new StackPanel
         {
@@ -275,7 +291,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
                 _hotkeys,
             },
         });
-        body.Children.Add(_hotkeysCard);
+        body.Children.Add(In("hotkeys", _hotkeysCard));
         _filterHidden.Add(_themeTiles);
 #if EASTER_EGGS
         EasterEggs.DriveA.Attach(_find, body, _filterHidden, () => { if (_find.Text?.Length > 0) _find.Text = ""; });
@@ -290,9 +306,15 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
                 Ui.Header("Settings", "Changes apply immediately unless noted.",
                     Ui.IconButton(Icons.Refresh, "Re-read the configuration files", () => Config.Reload(), "Reload")).Dock(Dock.Top),
                 new DockPanel { Margin = new Thickness(20, 0, 20, 10), Width = 860, HorizontalAlignment = HorizontalAlignment.Left, Children = { _findStatus.Dock(Dock.Right), Ui.Apply(_find, f => f.Margin = new Thickness(0, 0, 12, 0)) } }.Dock(Dock.Top),
+                new Border
+                {
+                    Width = 200, Margin = new Thickness(14, 0, 0, 12), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0),
+                    Child = new ScrollViewer { Content = _sectionList },
+                }.Dock(Dock.Left),
                 Ui.Apply(_scroll, v => v.Content = body),
             },
         };
+        BuildSectionList();
         _filterSoon = Ui.Debounced(() => _ = ApplyFilterAsync(), 150);
         Config.Changed += Ui.Debounced(Refresh);
         App.Services.Ai.Changed += Ui.Debounced(Refresh); // providers added, renamed or removed: the AI dropdowns list them
@@ -302,8 +324,65 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
 
     public bool FocusDefault() => _find.Focus();
 
+    /// <summary>The section shown ("all", "terminal", "hotkeys" …).</summary>
+    public string Section => _section;
+
+    /// <summary>Shows one section of the page (a key of the list on the left; "all" for every one).</summary>
+    public void ShowSection(string key)
+    {
+        if (!SectionList.Any(s => s.Key == key)) key = "all";
+        _section = key;
+        if (App.Services.Ui.Data.SettingsSection != key) { App.Services.Ui.Data.SettingsSection = key; App.Services.Ui.SaveSoon(); }
+        var index = Array.FindIndex(SectionList, s => s.Key == key);
+        if (_sectionList.SelectedIndex != index) _sectionList.SelectedIndex = index;
+        _scroll.Offset = default;
+        _filterRun++;
+        _ = ApplyFilterAsync();
+    }
+
+    private T In<T>(string section, T part) where T : Control
+    {
+        _sectionOf[part] = section;
+        return part;
+    }
+
+    private void BuildSectionList()
+    {
+        foreach (var (key, title, icon) in SectionList)
+            _sectionList.Items.Add(new ListBoxItem
+            {
+                Tag = key, Padding = new Thickness(10, 6),
+                Content = Ui.Row(9, new PathIcon { Data = icon, Width = 14, Height = 14, Foreground = Ui.Dim }, new TextBlock { Text = title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }),
+            });
+        _section = SectionList.Any(s => s.Key == App.Services.Ui.Data.SettingsSection) ? App.Services.Ui.Data.SettingsSection : "all";
+        _sectionList.SelectedIndex = Array.FindIndex(SectionList, s => s.Key == _section);
+        _sectionList.SelectionChanged += (_, _) =>
+        {
+            if ((_sectionList.SelectedItem as ListBoxItem)?.Tag is not string key || key == _section && (_find.Text ?? "").Length == 0) return;
+            // Picking a section while searching leaves the search for that section.
+            if ((_find.Text ?? "").Length > 0) { _find.Text = ""; }
+            ShowSection(key);
+        };
+    }
+
+    /// <summary>
+    /// Shows only the section picked on the left (while nothing is searched for: a search looks through every section),
+    /// and dims the sections a search found nothing in.
+    /// </summary>
+    private void ApplySection(bool searching)
+    {
+        foreach (var (part, section) in _sectionOf)
+            if (!searching && _section != "all" && section != _section) part.IsVisible = false;
+        foreach (var item in _sectionList.Items.OfType<ListBoxItem>())
+        {
+            var key = (string)item.Tag!;
+            item.Opacity = !searching || key == "all" || _sectionOf.Any(p => p.Value == key && p.Key.IsVisible) ? 1 : 0.4;
+        }
+    }
+
     public void OnShown()
     {
+        Regions.Mark(_sectionList, "Sections");
         Regions.Mark(_find, "Search box");
         Regions.Mark(_scroll, "Settings");
         Refresh();
@@ -364,6 +443,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         if (shown > 0) counts.Add($"{shown} setting{(shown == 1 ? "" : "s")}");
         if (hotkeys > 0) counts.Add($"{hotkeys} hotkey{(hotkeys == 1 ? "" : "s")}");
         _findStatus.Text = hits is null ? "" : counts.Count > 0 ? string.Join(", ", counts) : _customPages.IsVisible || _plugins.IsVisible || _openWith.IsVisible || providersMatch || profilesMatch ? "" : "Nothing found";
+        ApplySection(searching: hits is not null);
         if (hits is not null) _scroll.Offset = default;
     }
 
@@ -399,7 +479,8 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
             }
             _hotkeys.Children.Add(block);
         }
-        _hotkeysCard.IsVisible = count > 0;
+        // Rebuilt when the settings change too: it stays hidden while another section is shown.
+        _hotkeysCard.IsVisible = count > 0 && (_hotkeyQuery.Length > 0 || _section is "all" or "hotkeys");
         return count;
     }
 
@@ -414,8 +495,11 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
     public void Reveal(string key)
     {
         if (!_rows.TryGetValue(key, out var row)) return;
-        // A filter left in the box would hide the very setting being revealed.
-        if (_find.Text?.Length > 0) { _find.Text = ""; _filterRun++; _ = ApplyFilterAsync(); }
+        // A filter left in the box would hide the very setting being revealed, and so would another section.
+        if (_find.Text?.Length > 0) _find.Text = "";
+        var section = key[..Math.Max(0, key.IndexOf('.'))];
+        if (_section != "all" && _section != section) ShowSection(SectionList.Any(s => s.Key == section) ? section : "all");
+        else { _filterRun++; _ = ApplyFilterAsync(); }
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             row.BringIntoView();

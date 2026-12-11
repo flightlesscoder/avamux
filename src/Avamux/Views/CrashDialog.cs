@@ -62,7 +62,8 @@ public static class CrashDialog
         if (!App.Services.Config.Settings.Logs.ShowCrashReports || _open) return;
         // The same error again (a handler failing on every frame) is not shown again; its reports stay in Logs.
         var signature = ex.GetType().FullName + "|" + ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim();
-        if (!ShownThisRun.Add(signature)) return;
+        // Nor brought up at the next start: that kind was shown already.
+        if (!ShownThisRun.Add(signature)) { App.Services.Crashes.MarkSeen(System.IO.Path.GetFileName(reportPath)); return; }
         Dispatcher.UIThread.Post(async () =>
         {
             if (_open || Ui.Main is not { } owner || App.Services.Crashes.Read(reportPath) is not { } report) return;

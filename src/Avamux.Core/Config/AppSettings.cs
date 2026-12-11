@@ -72,7 +72,7 @@ public sealed class TerminalSettings
     public List<Terminal.TerminalProfile> Profiles { get; set; } = [];
     /// <summary>Name of the profile Ctrl+Shift+T and the new-tab button start. Empty: the first.</summary>
     public string DefaultProfile { get; set; } = "";
-    /// <summary>Also offer the shells installed here and the distrobox and toolbox containers.</summary>
+    /// <summary>Also offer the shells installed here, the distrobox and toolbox containers, and the coding agents (Claude Code, Codex …).</summary>
     public bool DetectProfiles { get; set; } = true;
 }
 

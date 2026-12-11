@@ -70,6 +70,7 @@ public partial class App : Application
             Timeline.Note("services started");
             Views.CommandPalette.Install();
             Views.AppKeys.Install();
+            Views.TextBoxClear.Install();
             var window = new MainWindow();
             Timeline.Note("window created");
             window.Opened += (_, _) =>

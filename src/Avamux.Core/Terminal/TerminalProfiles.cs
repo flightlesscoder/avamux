@@ -36,6 +36,10 @@ public sealed class TerminalProfile
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Detected { get; init; }
 
+    /// <summary>For a found one, the heading it is listed under in menus (<see cref="TerminalProfiles.AgentsGroup"/>); null: shells and containers.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Group { get; init; }
+
     public TerminalProfile Clone()
     {
         var c = (TerminalProfile)MemberwiseClone();
@@ -63,7 +67,7 @@ public sealed record TerminalLook(string? FontFamily = null, double? FontSize = 
     public bool IsEmpty => FontFamily is null && FontSize is null && Background is null && Foreground is null;
 }
 
-/// <summary>The profiles offered for new tabs: the user's, the shells and containers found here, and a fallback.</summary>
+/// <summary>The profiles offered for new tabs: the user's, the shells, containers and coding agents found here, and a fallback.</summary>
 public static partial class TerminalProfiles
 {
     /// <summary>Used when no profile is configured, or the one asked for is missing: the shell from the settings.</summary>
@@ -153,13 +157,24 @@ public static partial class TerminalProfiles
 
     private static List<TerminalProfile>? _shellsOnly;
 
-    /// <summary>What the last detection found; until one has finished, the installed shells (quick to find: no programs run).</summary>
+    /// <summary>The heading coding agents (Claude Code, Codex …) found here are listed under.</summary>
+    public const string AgentsGroup = "Coding agents";
+
+    /// <summary>Coding agents (AI harnesses that run in a terminal) worth offering, by program name, with how they are shown.</summary>
+    private static readonly (string File, string Name)[] KnownAgents =
+    [
+        ("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini CLI"), ("opencode", "opencode"), ("aider", "Aider"),
+        ("goose", "Goose"), ("amp", "Amp"), ("cursor-agent", "Cursor Agent"), ("copilot", "GitHub Copilot CLI"),
+        ("qwen", "Qwen Code"), ("crush", "Crush"), ("droid", "Droid"), ("kiro-cli", "Kiro"), ("pi", "pi"),
+    ];
+
+    /// <summary>What the last detection found; until one has finished, the installed shells and agents (quick to find: no programs run).</summary>
     public static IReadOnlyList<TerminalProfile> Detected
     {
         get
         {
             if (_detected is { } done) return done;
-            try { return _shellsOnly ??= Shells(ReadShellsFile(), PathDirs()); }
+            try { return _shellsOnly ??= [.. Shells(ReadShellsFile(), PathDirs()), .. Agents(PathDirs(), AgentDirs())]; }
             catch { return []; }
         }
     }
@@ -180,8 +195,9 @@ public static partial class TerminalProfiles
                 {
                     found.AddRange(Shells(ReadShellsFile(), PathDirs()));
                     found.AddRange(await ContainersAsync());
+                    found.AddRange(Agents(PathDirs(), AgentDirs()));
                 }
-                catch (Exception ex) { Log.Warn("terminal", "Could not look for shells and containers: " + ex.Message); }
+                catch (Exception ex) { Log.Warn("terminal", "Could not look for shells, containers and agents: " + ex.Message); }
                 lock (KnownShells) { _detected = found; _detectedAt = DateTime.UtcNow; _detecting = null; }
                 return found;
             });
@@ -210,6 +226,51 @@ public static partial class TerminalProfiles
             if (path is not null) result.Add(new TerminalProfile { Name = name, Shell = Path.GetFullPath(path), Detected = true });
         }
         return result;
+    }
+
+    /// <summary>
+    /// Where agents' installers put them that a desktop session's PATH can lack (avamux started from a launcher has
+    /// no ~/.local/bin, say), looked in after the PATH.
+    /// </summary>
+    private static IEnumerable<string> AgentDirs()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (home.Length == 0) yield break;
+        foreach (var d in new[] { ".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".cargo/bin", ".opencode/bin", ".deno/bin", ".volta/bin" })
+            yield return Path.Combine(home, d);
+        yield return "/home/linuxbrew/.linuxbrew/bin";
+        yield return "/opt/homebrew/bin";
+        yield return "/usr/local/bin";
+    }
+
+    /// <summary>
+    /// One profile per coding agent installed here, listed under <see cref="AgentsGroup"/>. One on the PATH is run by
+    /// name; one found only in <paramref name="moreDirs"/> by its full path.
+    /// </summary>
+    public static List<TerminalProfile> Agents(IEnumerable<string> pathDirs, IEnumerable<string> moreDirs, Func<string, bool>? exists = null)
+    {
+        exists ??= IsProgram;
+        var dirs = pathDirs.ToList();
+        var more = moreDirs.ToList();
+        var result = new List<TerminalProfile>();
+        foreach (var (file, name) in KnownAgents)
+        {
+            string? command = dirs.Any(d => exists(Path.Combine(d, file))) ? file : null;
+            if (command is null && more.Select(d => Path.Combine(d, file)).FirstOrDefault(exists) is { } full)
+                command = full.Contains(' ') ? "'" + full.Replace("'", "'\\''") + "'" : full;
+            if (command is not null) result.Add(new TerminalProfile { Name = name, Command = command, Detected = true, Group = AgentsGroup });
+        }
+        return result;
+    }
+
+    private static bool IsProgram(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return false;
+            return OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+        }
+        catch { return false; }
     }
 
     private static async Task<List<TerminalProfile>> ContainersAsync()

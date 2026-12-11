@@ -45,7 +45,14 @@ prints where that is.
   Ctrl+S saves at once.
 - **Preview**: live, with `[[Page]]` links, front matter, syntax-highlighted code blocks with a copy button, and
   pictures.
-- **Edit, Split, Preview**: the choice is remembered, between runs too, and used by new tabs and wiki windows.
+- **Edit, Split, Preview**: the choice is remembered, between runs too, and used by new tabs and wiki windows. Code
+  and other text whose preview would only show the same text again (not markdown, HTML or CSV) opens in Edit; a mode
+  picked for such a file is for that file alone.
+- **HTML in markdown**: tags and `<!-- comments -->` are coloured in the editor, and the preview renders them, HTML
+  tables included (nested ones too, and a markdown table inside an HTML cell when blank lines surround it).
+- **Explorer**: the page in front is selected in the sidebar's tree, wherever it was opened from (Search, a link, a
+  command), and folders holding it open to show it. Enter on a page in the tree opens it and puts the keyboard in its
+  editor.
 - **Sidebar**: drag the line between the folder tree and the editor to make it wider or narrower; the chevron at its
   top right (or Ctrl+Shift+E) folds it away, and the sidebar button at the start of the top-left tabs brings it back.
   Its width and whether it is folded are remembered.
@@ -64,7 +71,8 @@ prints where that is.
   group to the right or below. Splits can be split again, either way, halving the group split, as long as both
   halves still have room (a group is at least 160 wide and 90 high). Drag a divider to share out the room (a group
   split further inside keeps room for all its groups), use **Make This Split Bigger / Smaller** (`w +` / `w -` in
-  which-key), or **Even Out Splits** from a tab's menu. The same page in two groups is one document: typing in one
+  which-key), or **Even Out Splits** from a tab's menu. **Next Split** / **Previous Split** (`w j` / `w k`) move the
+  keyboard round every split, those in wiki windows included. The same page in two groups is one document: typing in one
   shows in the other at once, and Undo works across both.
 - **Moving tabs**: drag a tab along its strip to reorder it, or onto another group to move it there. A tab's
   right-click menu also moves it to another group, closes the tabs beside it, or copies its file's path.

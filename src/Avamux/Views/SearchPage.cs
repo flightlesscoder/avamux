@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Avamux.Core;
 using Avamux.Core.Search;
 
@@ -34,10 +35,16 @@ public sealed class SearchPage : UserControl, IPage
             else if (e.Key == Key.Enter) { e.Handled = true; _ = SearchAsync(); }
             else if (e.Key == Key.Escape) { e.Handled = true; _query.Text = ""; }
         };
-        _results.KeyDown += (_, e) =>
+        // Enter opens the result that has the keyboard: Tab can bring it there without selecting it, and the list
+        // itself must not get the key first.
+        _results.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Enter && (_results.SelectedItem as Control)?.Tag is SearchHit hit) { e.Handled = true; Open(hit); }
-        };
+            if (e.Key is not (Key.Enter or Key.Return) || e.KeyModifiers != KeyModifiers.None) return;
+            var focused = (e.Source as Avalonia.Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+            if ((focused?.Tag ?? (_results.SelectedItem as Control)?.Tag) is not SearchHit hit) return;
+            e.Handled = true;
+            Open(hit);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         var sourceRow = new WrapPanel { Orientation = Orientation.Horizontal };
         _all.IsCheckedChanged += (_, _) =>
@@ -194,7 +201,7 @@ public sealed class SearchPage : UserControl, IPage
 
     private void Open(SearchHit hit)
     {
-        var main = Ui.Main;
+        var main = TopLevel.GetTopLevel(this) as MainWindow ?? Ui.Main;
         if (main is null) return;
         Ui.Try(this, () =>
         {

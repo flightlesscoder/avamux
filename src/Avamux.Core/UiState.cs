@@ -45,6 +45,8 @@ public sealed class UiStateData
     public bool MergeSyncScroll { get; set; } = true;
     /// <summary>What the wiki's left pane shows: "explorer" (the folder tree) or "tags".</summary>
     public string WikiPane { get; set; } = "explorer";
+    /// <summary>The section the Settings page shows ("all": every one).</summary>
+    public string SettingsSection { get; set; } = "all";
     /// <summary>The wiki's Edit, Split or Preview choice for files that can be edited: "edit", "split" or "preview".</summary>
     public string WikiMode { get; set; } = "split";
     /// <summary>Width of the wiki's left pane (the folder tree and tags), in pixels.</summary>

@@ -686,15 +686,16 @@ public sealed class TerminalsPage : UserControl, IPage
         var settings = App.Services.Config.Settings.Terminal;
         var all = Manager.Profiles();
         var chosen = TerminalProfiles.Default(settings, TerminalProfiles.Detected);
-        var shownDetected = false;
+        string? heading = null;
         for (var i = 0; i < all.Count; i++)
         {
             var p = all[i];
-            if (p.Detected && !shownDetected)
+            // Found ones under headings of their own: shells and containers, then coding agents.
+            if (p.Detected && (p.Group ?? "Found on this computer") is var group && group != heading)
             {
-                shownDetected = true;
+                heading = group;
                 if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-                menu.Items.Add(new MenuItem { Header = "Found on this computer", IsEnabled = false });
+                menu.Items.Add(new MenuItem { Header = group, IsEnabled = false });
             }
             var item = Ui.Item(p == chosen ? p.Name + "  (default)" : p.Name, () => NewTerminal(p));
             if (i < 9) item.InputGesture = new KeyGesture(Key.D1 + i, KeyModifiers.Control | KeyModifiers.Shift);
@@ -711,7 +712,7 @@ public sealed class TerminalsPage : UserControl, IPage
             main.Navigate("settings");
             main.Page<SettingsPage>("settings")?.Find("terminal profile");
         }, icon: Icons.Pencil));
-        menu.Items.Add(Ui.Item("Look for Shells and Containers Again", async () =>
+        menu.Items.Add(Ui.Item("Look for Shells, Containers and Agents Again", async () =>
         {
             await TerminalProfiles.DetectAsync(force: true);
             Ui.Toast(this, "Profiles", $"{TerminalProfiles.Detected.Count} found on this computer");

@@ -50,7 +50,7 @@ public sealed class CrashReports(AppPaths paths)
 
     /// <summary>
     /// Looks at how the last run ended and leaves this run's marker. Returns the newest report not shown yet (writing
-    /// one first for a run that ended without a word), or null. With <paramref name="show"/> off, every report counts
+    /// one first for a run that ended without a word), or null; from then on every report there counts as shown. With <paramref name="show"/> off, every report counts
     /// as shown, so switching the dialog on later does not bring up old ones.
     /// </summary>
     public CrashReport? CheckLastRun(bool show, DateTime? thisRunStarted = null)
@@ -74,6 +74,9 @@ public sealed class CrashReports(AppPaths paths)
             if (firstTime || !show) { seen.UnionWith(reports.Select(System.IO.Path.GetFileName)!); SaveSeen(seen); return null; }
             seen.UnionWith(quiet);
             var unseen = reports.Where(r => !seen.Contains(System.IO.Path.GetFileName(r))).ToList();
+            // One dialog for them all: the newest is shown, the rest count as seen with it (the dialog points to
+            // Logs → Crashes for them). Otherwise every start would bring up the next one, many from one bad run.
+            seen.UnionWith(unseen.Select(System.IO.Path.GetFileName)!);
             SaveSeen(seen);
             if (unseen.Count == 0) return null;
             var report = Read(unseen[0], last.Pid == PidOf(unseen[0]) ? last.Started : null);
