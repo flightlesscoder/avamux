@@ -64,6 +64,11 @@ when the command does not say; empty asks `gh`).
 The wiki can keep its history in git, and opens in this same screen, in a window of its own. See
 [The wiki in git](wiki.md#the-wiki-in-git).
 
+## Patches
+
+A `.patch` or `.diff` file opened with avamux can be applied to one of your repositories, as commits (`git am`) or
+as changes to commit later (`git apply`). See [Open with avamux](open-with.md#patches).
+
 ## From the command line
 
 ```sh

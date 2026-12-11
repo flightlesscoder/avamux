@@ -66,6 +66,8 @@ internal static class Cli
             if (a[key] is JsonValue v && v.TryGetValue<string>(out var p)) a[key] = Path.GetFullPath(p);
         if (cmd.Name is "media run" && a["file"] is JsonArray mediaFiles)
             a["file"] = new JsonArray(mediaFiles.Select(f => f!.GetValue<string>()).Where(f => f.Length > 0).Select(f => (JsonNode)Path.GetFullPath(f)).ToArray());
+        if (cmd.Name is "open" && a["paths"] is JsonArray openPaths)
+            a["paths"] = new JsonArray(openPaths.Select(f => f!.GetValue<string>()).Where(f => f.Length > 0).Select(f => (JsonNode)Path.GetFullPath(f)).ToArray());
         if (cmd.Name is "browser upload" && a["files"] is JsonArray files)
             a["files"] = new JsonArray(files.Select(f => (JsonNode)Path.GetFullPath(f!.GetValue<string>())).ToArray());
         // The terminal tab this runs in, so browser commands act on the pane beside it.
@@ -87,6 +89,17 @@ internal static class Cli
         {
             Console.Error.WriteLine("Could not talk to avamux: " + ex.Message);
             return 3;
+        }
+        if (response is null && cmd.Name is "open" && a["paths"] is JsonArray toOpen)
+        {
+            // Not running: start it with the files, as the desktop's "Open with" does.
+            var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath ?? "avamux") { UseShellExecute = false };
+            start.ArgumentList.Add("--open");
+            if (a["as"] is JsonValue how && how.TryGetValue<string>(out var asWhat)) { start.ArgumentList.Add("--as"); start.ArgumentList.Add(asWhat); }
+            foreach (var f in toOpen) start.ArgumentList.Add(f!.GetValue<string>());
+            System.Diagnostics.Process.Start(start);
+            Console.WriteLine("Starting avamux to open " + (toOpen.Count == 1 ? toOpen[0]!.GetValue<string>() : $"{toOpen.Count} files") + ".");
+            return 0;
         }
         if (response is null)
         {

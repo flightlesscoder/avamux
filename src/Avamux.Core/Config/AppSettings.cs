@@ -16,6 +16,7 @@ public sealed class AppSettings
     public AiSettings Ai { get; set; } = new();
     public BrowserSettings Browser { get; set; } = new();
     public SpeechSettings Speech { get; set; } = new();
+    public OpenWithSettings OpenWith { get; set; } = new();
 }
 
 public sealed class TerminalSettings
@@ -299,4 +300,28 @@ public sealed class BrowserSettings
     public bool DeveloperTools { get; set; } = true;
     /// <summary>Set BROWSER in new terminals, so programs that open a web page open it in the tab's browser pane.</summary>
     public bool SetBrowserVariable { get; set; }
+}
+
+/// <summary>
+/// How avamux opens a file the system's "Open with" (or `avamux open`) hands it, by kind: an action id from
+/// <see cref="OpenWith.FileKinds"/>, a plugin's handler id, or "choose" to ask each time. Settings → Open with avamux
+/// also adds avamux to the system's lists.
+/// </summary>
+public sealed class OpenWithSettings
+{
+    public string Folders { get; set; } = "terminal";
+    public string Csharp { get; set; } = "editor";
+    public string Sql { get; set; } = "editor";
+    public string Html { get; set; } = "editor";
+    public string Styles { get; set; } = "editor";
+    public string Pictures { get; set; } = "viewer";
+    public string Calendar { get; set; } = "import";
+    public string Patches { get; set; } = "editor";
+
+    /// <summary>The chosen action for a kind (by its id), or null for a kind with only one way to open it.</summary>
+    public string? For(string kind) => kind.ToLowerInvariant() switch
+    {
+        "folders" => Folders, "csharp" => Csharp, "sql" => Sql, "html" => Html, "styles" => Styles,
+        "pictures" => Pictures, "calendar" => Calendar, "patches" => Patches, _ => null,
+    };
 }

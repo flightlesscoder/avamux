@@ -67,6 +67,7 @@ adds there:
 | `SetToolHost(IAiToolHost)` | Becomes what hands tools to models. MCP tools does this; one plugin at a time. |
 | `AddPage(PluginPage)` | A page in the navigation, after avamux's own. [More below](#pages-and-commands). |
 | `AddCommand(PluginCommand)` | A command for the command line, the dashboard and other plugins: `avamux <group> …`. |
+| `AddFileHandler(PluginFileHandler)` | A way to open a kind of file handed to avamux, offered in [Settings → Open with avamux](open-with.md) beside avamux's own (the Data plugin adds one for `.sql`). |
 | `AddAction(PluginAction)` | An action for the command palette and which-key, with the keys it would like. [More below](#actions). |
 
 `Deactivate()` is called when the plugin is switched off, reloaded, or avamux quits. avamux takes every registration

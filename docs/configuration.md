@@ -147,6 +147,10 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `ai.chatProvider`, `ai.chatFolder` | empty | |
 | `ai.expandThinking` | false | |
 | `ai.actionsProvider`, `ai.actionsModel`, `ai.actionsEffort` | `claude-code`, `haiku`, `low` | |
+| **openWith** | | [Open with avamux](open-with.md) |
+| `openWith.folders` | `terminal` | `terminal`, `repository`, `diskmap` or `choose`. |
+| `openWith.csharp`, `openWith.sql`, `openWith.html`, `openWith.styles`, `openWith.patches` | `editor` | See [the kinds](open-with.md#the-kinds-and-the-ways-to-open-them); `choose` asks. |
+| `openWith.pictures`, `openWith.calendar` | `viewer`, `import` | |
 | **speech** | | [Speech](speech.md) |
 | `speech.enabled`, `speech.engine` | false, `kokoro` | |
 | `speech.voice`, `speech.speed`, `speech.volume` | empty (the engine's own), 1.05, 0.85 | |

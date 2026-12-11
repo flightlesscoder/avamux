@@ -36,6 +36,11 @@ asleep is skipped rather than run late.
 - Each kind has a colour (`events.calendarColor`, `events.taskColor`, `events.timerColor`; empty follows the theme).
   An event's own colour wins.
 
+## Calendar files
+
+An `.ics` file (an invitation, an exported calendar) can be imported: open it with avamux (see
+[Open with avamux](open-with.md#calendar-files)) or run `avamux open invite.ics`.
+
 ## Scripts
 
 An event's start and end scripts run through the shell in your home folder, for at most

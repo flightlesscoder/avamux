@@ -78,6 +78,7 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | `ports` | What is listening on which port: list, who, kill, owners. (The Ports plugin.) | [Ports](ports.md) |
 | `startup` | What runs at login: list, enable, disable, add, remove, start, stop, snapshots, diff and the daily check, and `startup avamux on`. (The Startup plugin.) | [Startup](startup.md) |
 | `theme` | Themes and theme files. | [Themes](themes.md) |
+| `open`, `openwith` | Open files and folders the way their kind is set to; avamux in the system's Open with: status, kinds, add, set, remove. | [Open with avamux](open-with.md) |
 | `settings` | Every setting, and which file it comes from. | [Configuration](configuration.md) |
 
 ## A taste

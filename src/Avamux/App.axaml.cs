@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
 using System.Runtime.InteropServices;
 using Avalonia.Threading;
 using Avamux.Core;
@@ -22,11 +23,23 @@ public partial class App : Application
         Resources["MonoFont"] = Views.Ui.Mono;
     }
 
+    /// <summary>Files avamux was started with (avamux --open …), opened once the window is up.</summary>
+    public static (List<string> Paths, string? As) PendingOpen { get; set; } = ([], null);
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             Timeline.Note("ui toolkit ready");
+            // macOS hands files from Finder (Open With, a double-click, a drop on the Dock icon) to the running app as
+            // events, at launch too; they wait for the window (see OpenFiles).
+            if (this.TryGetFeature<IActivatableLifetime>() is { } activatable)
+                activatable.Activated += (_, e) =>
+                {
+                    if (e is FileActivatedEventArgs files)
+                        Views.OpenFiles.Open(files.Files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList());
+                };
+            if (PendingOpen.Paths.Count > 0) Views.OpenFiles.Open(PendingOpen.Paths, PendingOpen.As);
             Services = new AppServices();
             Timeline.Note("services created");
             Log.Info("app", $"avamux starting (pid {Environment.ProcessId}, data {Services.Paths.DataDir})");
@@ -62,6 +75,7 @@ public partial class App : Application
             window.Opened += (_, _) =>
             {
                 Timeline.NoteOnce("window opened");
+                Views.OpenFiles.Ready();
                 window.RequestAnimationFrame(_ => Timeline.NoteOnce("first frame"));
             };
             Services.Host = new AppHost(window, desktop);

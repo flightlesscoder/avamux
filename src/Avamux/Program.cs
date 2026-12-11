@@ -15,13 +15,24 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length > 0 && args[0] != "--gui") return Cli.RunAsync(args).GetAwaiter().GetResult();
+        if (args.Length > 0 && args[0] is not ("--gui" or "--open")) return Cli.RunAsync(args).GetAwaiter().GetResult();
 
         Avamux.Core.Diagnostics.Timeline.Note("main");
         var paths = new AppPaths();
+        // avamux --open [--as <way>] <files…>: what the desktop's "Open with" runs (its Exec line ends in --open %F).
+        var (open, openAs) = args.Length > 0 && args[0] == "--open" ? OpenArgs(args[1..]) : ([], null);
         // Only one instance: if one answers on the socket, bring it forward and leave.
         if (IpcClient.IsRunningAsync(paths.SocketPath).GetAwaiter().GetResult())
         {
+            if (open.Count > 0)
+            {
+                var request = new JsonObject { ["paths"] = new JsonArray(open.Select(p => (JsonNode)p).ToArray()) };
+                if (openAs is not null) request["as"] = openAs;
+                var answer = IpcClient.SendAsync(paths.SocketPath, "open", request).GetAwaiter().GetResult();
+                if (answer?["ok"]?.GetValue<bool>() != true) Console.Error.WriteLine("Could not open: " + (answer?["error"]?.GetValue<string>() ?? "no answer"));
+                Avamux.Core.Diagnostics.Timeline.Save();
+                return 0;
+            }
             IpcClient.SendAsync(paths.SocketPath, "app activate", new JsonObject()).GetAwaiter().GetResult();
             Console.WriteLine("avamux is already running; brought it to the front. Use `avamux /?` for commands.");
             Avamux.Core.Diagnostics.Timeline.Note("handed over to the running instance");
@@ -50,6 +61,7 @@ internal static class Program
             setenv("JSC_usePollingTraps", "1", 0);
         }
 
+        App.PendingOpen = (open, openAs);
         try
         {
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
@@ -63,6 +75,23 @@ internal static class Program
             Console.Error.WriteLine($"avamux crashed: {ex.Message}\nCrash report: {file}");
             return 1;
         }
+    }
+
+    /// <summary>The files after --open (made absolute: they are relative to where avamux was started), and a --as way to open them.</summary>
+    private static (List<string> Paths, string? As) OpenArgs(string[] rest)
+    {
+        var files = new List<string>();
+        string? how = null;
+        for (var i = 0; i < rest.Length; i++)
+        {
+            if (rest[i] == "--as" && i + 1 < rest.Length) { how = rest[++i]; continue; }
+            if (rest[i].StartsWith("--as=", StringComparison.Ordinal)) { how = rest[i][5..]; continue; }
+            if (rest[i].Length == 0) continue;
+            // A file: URL (a desktop that passes %U-style arguments) is a path too.
+            var path = rest[i].StartsWith("file://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(rest[i], UriKind.Absolute, out var u) ? u.LocalPath : rest[i];
+            files.Add(Path.GetFullPath(path));
+        }
+        return (files, how);
     }
 
     [DllImport("libc", EntryPoint = "_exit")]

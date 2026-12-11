@@ -123,3 +123,24 @@ public sealed class PluginArgs(JsonObject raw)
         var n => [n.ToString()],
     };
 }
+
+/// <summary>
+/// A way a plugin opens files of one kind that are handed to avamux, offered beside avamux's own (Settings → Open with
+/// avamux; `avamux open --as &lt;id&gt;`).
+/// </summary>
+public sealed class PluginFileHandler
+{
+    /// <summary>What settings and `avamux open --as` call it: lower case letters, digits and dashes ("data").</summary>
+    public required string Id { get; init; }
+    /// <summary>
+    /// The kind of file it opens, as `avamux openwith kinds` lists them: folders, markdown, text, csharp, sql, html,
+    /// styles, pictures, pdf, calendar or patches.
+    /// </summary>
+    public required string Kind { get; init; }
+    /// <summary>What the dropdown shows ("Data page").</summary>
+    public required string Title { get; init; }
+    /// <summary>A sentence on what it does, shown as its tooltip.</summary>
+    public string Help { get; init; } = "";
+    /// <summary>Opens a file (its full path); called on the UI thread.</summary>
+    public required Func<string, Task> Open { get; init; }
+}

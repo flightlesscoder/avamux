@@ -65,6 +65,11 @@ public interface IPluginContext
     void AddCommand(PluginCommand command);
     /// <summary>Adds an action to the command palette and the which-key panel (see <see cref="PluginAction"/>).</summary>
     void AddAction(PluginAction action);
+    /// <summary>
+    /// Adds a way to open a kind of file that is handed to avamux (the system's Open with, `avamux open`): it is offered
+    /// in Settings → Open with avamux beside avamux's own ways for that kind (see <see cref="PluginFileHandler"/>).
+    /// </summary>
+    void AddFileHandler(PluginFileHandler handler);
     /// <summary>Adds a panel of the plugin's own settings, shown under the plugin in Settings → Plugins. The factory runs on the UI thread and returns an Avalonia Control.</summary>
     void AddSettingsView(Func<object> createView);
     /// <summary>
