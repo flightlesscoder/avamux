@@ -333,6 +333,15 @@ public sealed class InteractivePage : UserControl, IPage
     }
 
     // ---- for commands (which-key, the palette) ----
+    /// <summary>Puts code (a file opened with avamux) in the input, ready to run: nothing runs until Enter is pressed.</summary>
+    public void LoadCode(string code, string from)
+    {
+        Append(ReplOutputKind.Info, $"{from} is in the input below. Press Enter (or Ctrl+Enter) to run it.");
+        _input.Text = code.Replace("\r\n", "\n").TrimEnd();
+        _input.CaretOffset = _input.Text.Length;
+        Dispatcher.UIThread.Post(() => _input.TextArea.Focus());
+    }
+
     public void ClearScreen() => ClearTerminal();
     public void ResetSession() => Reset();
     public void StopRunning() => _session.Stop();

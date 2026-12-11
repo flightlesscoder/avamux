@@ -605,6 +605,10 @@ public sealed class PluginService
     public List<(PluginEntry Plugin, PluginAction Action)> Actions() =>
         Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Actions.Select(a => (e, a))).ToList();
 
+    /// <summary>The ways to open files that switched-on plugins add (Settings → Open with avamux).</summary>
+    public List<(PluginEntry Plugin, PluginFileHandler Handler)> FileHandlers() =>
+        Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.FileHandlers.Select(h => (e, h))).ToList();
+
     public List<(PluginEntry Plugin, PluginPage Page)> Pages() =>
         Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Pages.Select(p => (e, p))).ToList();
 
@@ -663,6 +667,7 @@ internal sealed class PluginContext : IPluginContext
     public List<PluginPage> Pages { get; } = [];
     public List<PluginCommand> Commands { get; } = [];
     public List<PluginAction> Actions { get; } = [];
+    public List<PluginFileHandler> FileHandlers { get; } = [];
     public List<AiToolPack> Packs { get; } = [];
     public IAiToolHost? Host { get; private set; }
 
@@ -671,6 +676,7 @@ internal sealed class PluginContext : IPluginContext
         if (Pages.Count > 0) yield return (Pages.Count == 1 ? "a page: " : "pages: ") + string.Join(", ", Pages.Select(p => p.Name));
         if (Commands.Count > 0) yield return "commands: " + string.Join(", ", Commands.Select(c => c.Name.Split(' ')[0]).Distinct().Select(g => "avamux " + g));
         if (Actions.Count > 0) yield return "palette actions";
+        if (FileHandlers.Count > 0) yield return "ways to open files: " + string.Join(", ", FileHandlers.Select(h => h.Title));
         if (MenuContributors.Count > 0) yield return "menu items";
         if (WatchProviders.Count > 0) yield return "watch kinds: " + string.Join(", ", WatchProviders.Select(w => w.Kind));
         if (AiProviders.Count > 0) yield return "AI providers: " + string.Join(", ", AiProviders.Select(p => p.DisplayName));
@@ -686,7 +692,7 @@ internal sealed class PluginContext : IPluginContext
     {
         foreach (var w in WatchProviders) _app.Watches.RemoveProvider(w);
         foreach (var c in Commands) _app.Commands.RemovePlugin(c.Name);
-        Commands.Clear(); Pages.Clear(); Actions.Clear();
+        Commands.Clear(); Pages.Clear(); Actions.Clear(); FileHandlers.Clear();
         MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear();
         if (AiSetups.Count > 0) { _app.Ai.Unprovide("plugin:" + _entry.Id); AiSetups.Clear(); }
         var tools = Packs.Count > 0 || Host is not null;
@@ -762,6 +768,18 @@ internal sealed class PluginContext : IPluginContext
         if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.'))) throw new ArgumentException($"An action id is lower case letters, digits, dashes and dots, not '{action.Id}'.");
         if (Actions.Any(a => a.Id == id)) throw new InvalidOperationException($"The plugin already has an action '{id}'.");
         Actions.Add(new PluginAction { Id = id, Title = action.Title, Topic = action.Topic, Icon = action.Icon, Keys = action.Keys, Page = action.Page, Words = action.Words, Run = action.Run });
+        _owner.ContributionsChanged();
+    }
+
+    public void AddFileHandler(PluginFileHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        var id = handler.Id.Trim().ToLowerInvariant();
+        if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))) throw new ArgumentException($"A file handler id is lower case letters, digits and dashes, not '{handler.Id}'.");
+        if (OpenWith.FileKinds.Find(handler.Kind) is not { } kind) throw new ArgumentException($"No kind of file '{handler.Kind}'. Kinds: {string.Join(", ", OpenWith.FileKinds.All.Select(k => k.Id))}.");
+        if (kind.Actions.Any(a => a.Id == id) || id == OpenWith.FileKinds.Choose) throw new ArgumentException($"'{id}' is one of avamux's own ways to open {kind.InText}.");
+        if (_owner.FileHandlers().Any(h => h.Handler.Kind == kind.Id && h.Handler.Id == id)) throw new InvalidOperationException($"Another plugin already opens {kind.InText} as '{id}'.");
+        FileHandlers.Add(new PluginFileHandler { Id = id, Kind = kind.Id, Title = handler.Title, Help = handler.Help, Open = handler.Open });
         _owner.ContributionsChanged();
     }
 

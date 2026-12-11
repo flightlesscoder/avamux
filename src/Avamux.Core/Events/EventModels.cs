@@ -46,6 +46,8 @@ public sealed class EventItem
     public string? LastRunSummary { get; set; }
     /// <summary>Set once a non-repeating item has finished.</summary>
     public bool Completed { get; set; }
+    /// <summary>The iCalendar UID of the event it was imported from (an .ics file), so importing it again is noticed.</summary>
+    public string? Uid { get; set; }
 }
 
 public sealed record Occurrence(DateTime Start, DateTime? End)

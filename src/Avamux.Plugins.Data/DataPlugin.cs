@@ -52,6 +52,12 @@ public sealed class DataPlugin : IAvamuxPlugin
         });
         context.AddSettingsView(() => SettingsView(look));
         foreach (var c in Commands()) context.AddCommand(c);
+        context.AddFileHandler(new PluginFileHandler
+        {
+            Id = "data", Kind = "sql", Title = "Data page",
+            Help = "The Data page, in the editor of the connection open there (it does not run until you press Run).",
+            Open = file => On(context, p => p.OpenFile(file)),
+        });
         context.AddAction(new PluginAction { Id = "new-connection", Title = "Add a Connection…", Keys = "d n", Icon = "plus", Page = "data", Run = () => On(context, p => p.AddConnection()) });
         context.AddAction(new PluginAction { Id = "run", Title = "Run the Query", Keys = "d r", Icon = "play", Page = "data", Run = () => On(context, p => p.RunQuery()) });
         context.AddAction(new PluginAction { Id = "stop", Title = "Stop the Query", Keys = "d x", Icon = "stop", Page = "data", Run = () => On(context, p => { p.StopQuery(); return Task.CompletedTask; }) });

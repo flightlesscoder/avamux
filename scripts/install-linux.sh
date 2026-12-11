@@ -26,13 +26,17 @@ for size in 48 64 128 256 512; do
   elif [ "$size" = 512 ]; then cp "$repo/src/Avamux/Assets/avamux.png" "$dir/avamux.png"; fi
 done
 
-cat > "$data/applications/avamux.desktop" <<DESKTOP
+# The kinds of file Settings → Open with avamux added (its MimeType line) survive the rewrite below.
+desktop="$data/applications/avamux.desktop"
+mime=""
+[ -f "$desktop" ] && mime="$(grep '^MimeType=' "$desktop" || true)"
+cat > "$desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=avamux
 GenericName=Terminal Multiplexer
 Comment=Terminals, watches, events, a dashboard, logs, a wiki and repositories in one window
-Exec=$lib/avamux
+Exec=$lib/avamux --open %F
 Path=$HOME
 Icon=avamux
 Terminal=false
@@ -41,6 +45,7 @@ Keywords=terminal;tmux;shell;wiki;git;
 StartupNotify=true
 StartupWMClass=avamux
 DESKTOP
+[ -n "$mime" ] && echo "$mime" >> "$desktop"
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$data/applications" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "$data/icons/hicolor" >/dev/null 2>&1 || true

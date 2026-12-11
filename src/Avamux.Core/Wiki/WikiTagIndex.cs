@@ -55,12 +55,13 @@ public sealed class WikiTagIndex : IDisposable
             try
             {
                 LoadCache();
+                // Watch before the first pass, so nothing changed during it, or the moment it is Ready, is missed.
+                Watch();
                 await RefreshAsync();
                 Diagnostics.Timeline.Note("wiki tags indexed", $"{_pages.Count} pages");
             }
             catch (Exception ex) { Log.Warn("wiki", "Tag index: " + ex.Message); }
             finally { _ready.TrySetResult(); }
-            Watch();
         });
     }
 
@@ -318,6 +319,7 @@ public sealed class WikiTagIndex : IDisposable
             w.Error += (_, _) => RefreshSoon(); // too many changes at once: check everything
             w.EnableRaisingEvents = true;
             _watcher = w;
+            if (_disposed) w.Dispose(); // disposed while this was starting
         }
         catch (Exception ex) { Log.Warn("wiki", "Tag index cannot watch the wiki folder: " + ex.Message); }
     }

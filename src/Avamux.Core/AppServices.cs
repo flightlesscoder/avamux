@@ -60,6 +60,7 @@ public sealed class AppServices : IAsyncDisposable
         Speech = new SpeechService(this);
         Workloads = new Workloads.WorkloadService(this);
         Media = new Media.MediaService(this);
+        OpenWith = new OpenWith.OpenWithService(Paths);
         Workloads.Notice += (title, message) => Host.Notify(title, message);
         // A chat on the avamux harness whose server is not answering gets the bar that starts it.
         Workloads.EndpointResolvers.Add(Ai.Harness.EndpointOf);
@@ -122,6 +123,8 @@ public sealed class AppServices : IAsyncDisposable
     /// <summary>Media work (pictures, video, speech, transcription, vision, receipts) on the workloads that serve it.</summary>
     public Media.MediaService Media { get; }
     public DashboardService Dashboard { get; }
+    /// <summary>avamux in the system's "Open with" lists (Settings → Open with avamux).</summary>
+    public OpenWith.OpenWithService OpenWith { get; }
     public CommandRegistry Commands { get; }
     public DateTime Started { get; } = DateTime.Now;
 

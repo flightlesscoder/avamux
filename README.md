@@ -13,6 +13,9 @@ dotnet run --project src/Avamux          # start the app (a second start just br
 dotnet test                              # core tests, and UI tests run headless
 ```
 
+`scripts/install-linux.sh` installs a release build with a menu entry; on a Mac, `scripts/install-mac.sh` builds and
+installs `avamux.app`.
+
 Linux needs WebKitGTK 4.1 (`libwebkit2gtk-4.1`). macOS uses the system WKWebView.
 
 The built executable is `src/Avamux/bin/Debug/net10.0/avamux`. Put it (or a `dotnet publish` output) on your `PATH`
@@ -48,6 +51,7 @@ to use the CLI as `avamux`. The load tests, the startup suite and the other opt-
 | [Ports](docs/ports.md) | What is listening on which port: the program, who started it, its service or container, and whether the network can reach it. Look it up, kill it or its whole tree, stop its service, or ask AI about it. |
 | [MCP tools](docs/mcp.md) | Tools for models in AI Chat's avamux harness: files and a shell (as pi has them), the web, AI workloads, avamux's terminals, wiki and browser, questions to you, and tools from other plugins; each on, ask or off, avamux-wide, per provider, per chat or by profile. A plugin to install when you want it. |
 | [Data](docs/data.md) | Database connections (SQLite, PostgreSQL, SQL Server, MySQL, MongoDB, Redis), a query editor beside the schema, C# snippets against a connection, results to sort, copy and export. A plugin to install when you want it. |
+| [Open with avamux](docs/open-with.md) | avamux in your file manager's (or Finder's) Open with, for the kinds of file you choose, each opened the way you choose: folders in a terminal, patches applied to a repository, calendar files imported into Events, and more. |
 | [Custom pages](docs/custom-pages.md) | Your own entries in the navigation: a terminal running one command, a web page, or a .NET plugin. |
 | [Themes](docs/themes.md) | Built-in themes, theme files in YAML or JSON, a live theme editor, a neon glow and sounds. |
 

@@ -43,6 +43,11 @@ public interface IAppHost
     Task<string> ScreenshotAsync(string file, string? title);
     /// <summary>Opens the map window of a disk scan.</summary>
     void OpenDiskMap(string scanId);
+    /// <summary>
+    /// Opens files and folders as Settings → Open with avamux says (or with <paramref name="action"/>, an action id
+    /// or "choose"), as the system's Open with does. Returns at once; asking which way happens in the window.
+    /// </summary>
+    void OpenFiles(IReadOnlyList<string> paths, string? action) => throw new NotSupportedException("Opening files needs the running app.");
 }
 
 public class NullAppHost : IAppHost

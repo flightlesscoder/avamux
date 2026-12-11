@@ -440,6 +440,17 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
         Dispatcher.UIThread.Post(() => _saved.SelectedItem = null);
     }
 
+    /// <summary>
+    /// A query file handed to avamux (Open with, `avamux open`): into the editor of the connection that is open, as a
+    /// saved query opens. It does not run.
+    /// </summary>
+    public Task OpenFile(string file)
+    {
+        OpenSaved(file);
+        if (_current is null) _status.Text = $"Opened {Path.GetFileName(file)}. Add or pick a connection to run it.";
+        return Task.CompletedTask;
+    }
+
     private async Task SaveAsync()
     {
         if (_current is not { } c || SavedFolder() is not { } dir) return;

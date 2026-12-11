@@ -4,6 +4,10 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Themes.Fluent;
 
 [assembly: AvaloniaTestApplication(typeof(Avamux.UiTests.TestApp))]
+// One application for the whole run. Per test, Avalonia drops its UI dispatcher between tests, and a timer or task
+// left over from the test before that touches Dispatcher.UIThread in that gap makes its own thread the new UI thread:
+// the next test then fails to start ("The calling thread cannot access this object").
+[assembly: AvaloniaTestIsolation(AvaloniaTestIsolationLevel.PerAssembly)]
 
 namespace Avamux.UiTests;
 

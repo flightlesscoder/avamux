@@ -16,13 +16,22 @@ public class WorkloadTests
 {
     private static string FakeServer => Path.Combine(AppRun.RepoRoot, "tests", "Shared", "llama-server");
 
+    private static readonly HashSet<int> GivenPorts = [];
+
+    /// <summary>
+    /// A port nothing listens on now, for a server started later. Tests run side by side, and the system can hand
+    /// a port it just freed to the next caller: no port is given twice in one run.
+    /// </summary>
     public static int FreePort()
     {
-        var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
+        while (true)
+        {
+            var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            var port = ((IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            lock (GivenPorts) if (GivenPorts.Add(port)) return port;
+        }
     }
 
     private sealed class Box : IAsyncDisposable
@@ -461,25 +470,14 @@ public class WorkloadTests
     {
         // A speech server answers a failed load with {"error": "<text>"}: reading it as llama.cpp's
         // {"error": {"message": …}} threw, and the throw took every local workload off the page.
-        var port = FreePort();
-        using var listener = new System.Net.HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-        listener.Start();
-        var serving = Task.Run(async () =>
+        // A server that holds its port from the start: a port picked free and bound later can be taken in between.
+        await using var server = new Http
         {
-            while (listener.IsListening)
-            {
-                System.Net.HttpListenerContext c;
-                try { c = await listener.GetContextAsync(); } catch { return; }
-                c.Response.StatusCode = c.Request.Url!.AbsolutePath == "/health" ? 503 : 404;
-                var bytes = System.Text.Encoding.UTF8.GetBytes(c.Request.Url.AbsolutePath == "/health" ? body : "{\"error\": \"not found\"}");
-                c.Response.ContentType = "application/json";
-                await c.Response.OutputStream.WriteAsync(bytes);
-                c.Response.Close();
-            }
-        });
-        var s = await ServerProbe.ProbeAsync(ServerProbe.LocalUrl(port));
-        listener.Stop();
+            Handle = (_, path, _) => path == "/health"
+                ? (503, "application/json", Encoding.UTF8.GetBytes(body))
+                : (404, "application/json", "{\"error\": \"not found\"}"u8.ToArray()),
+        };
+        var s = await ServerProbe.ProbeAsync(server.Url);
         Assert.True(s.Answering);
         Assert.False(s.Ready);
         Assert.Equal(detail, s.Detail);

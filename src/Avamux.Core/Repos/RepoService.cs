@@ -417,6 +417,41 @@ public sealed class RepoService
         finally { try { File.Delete(file); } catch { } }
     }
 
+    /// <summary>Whether a patch is a series of mailed commits (git format-patch, GitHub's .patch of a pull request or commit): it starts "From &lt;hash&gt; ".</summary>
+    public static bool IsMailPatch(string text) => System.Text.RegularExpressions.Regex.IsMatch(text, @"\AFrom [0-9a-f]{40} ");
+
+    /// <summary>The files a patch changes, from its diff headers.</summary>
+    public static IReadOnlyList<string> PatchFiles(string text) =>
+        System.Text.RegularExpressions.Regex.Matches(text, @"^(?:\+\+\+ b/(\S.*)|diff --git a/\S+ b/(\S.*))$", System.Text.RegularExpressions.RegexOptions.Multiline)
+            .Select(m => (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim()).Distinct().ToList();
+
+    /// <summary>
+    /// Applies a patch file to a repository: as commits (git am, which keeps their authors and messages; on failure
+    /// the repository is put back as it was) or as changes in the working tree to commit later (git apply).
+    /// With <paramref name="checkOnly"/>, only tries (git apply --check). Returns what git said.
+    /// </summary>
+    public async Task<string> ApplyFileAsync(RepoEntry repo, string file, bool asCommits, bool checkOnly = false)
+    {
+        file = System.IO.Path.GetFullPath(file);
+        if (checkOnly)
+        {
+            Check(await GitAsync(repo.Path, 60, "apply", "--check", "--whitespace=nowarn", file));
+            return "It applies cleanly.";
+        }
+        if (asCommits)
+        {
+            var am = await GitAsync(repo.Path, 180, "am", "--3way", file);
+            if (am.ExitCode != 0 || am.TimedOut) await GitAsync(repo.Path, 60, "am", "--abort");
+            Check(am);
+            Changed?.Invoke();
+            return am.Stdout.Trim();
+        }
+        var apply = await GitAsync(repo.Path, 60, "apply", "--whitespace=nowarn", file);
+        Check(apply);
+        Changed?.Invoke();
+        return (apply.Stdout + apply.Stderr).Trim() is { Length: > 0 } said ? said : "Applied.";
+    }
+
     /// <summary>
     /// Commits what is staged. With no message, one is made up from the staged files (<see cref="DefaultCommitMessage"/>),
     /// or the commit is left with an empty message when <paramref name="blank"/> says so (by default

@@ -16,7 +16,7 @@ using Avamux.Plugins;
 namespace Avamux.Views;
 
 /// <summary>Every setting, grouped, with the file it currently comes from. Edits are written to the chosen file.</summary>
-public sealed class SettingsPage : UserControl, IPage
+public sealed class SettingsPage : UserControl, IPage, ISubPage
 {
     private static readonly Dictionary<string, (string Label, string Help)> Docs = new()
     {
@@ -186,6 +186,7 @@ public sealed class SettingsPage : UserControl, IPage
     private readonly PluginsCard _plugins = new();
     private readonly AiProvidersCard _aiProviders = new();
     private readonly TerminalProfilesCard _terminalProfiles = new();
+    private readonly OpenWithCard _openWith = new();
     private readonly StackPanel _hotkeys = new() { Spacing = 16 };
     private readonly Border _hotkeysCard;
     private string _hotkeyQuery = "";
@@ -262,6 +263,7 @@ public sealed class SettingsPage : UserControl, IPage
             }
             // The navigation is part of the window, so the user's own pages come right after its settings.
             if (prefix == "ui") { body.Children.Add(_customPages); body.Children.Add(_plugins); }
+            if (prefix == "wiki") body.Children.Add(_openWith);
         }
         _hotkeysCard = Ui.Card(new StackPanel
         {
@@ -310,6 +312,9 @@ public sealed class SettingsPage : UserControl, IPage
     /// <summary>Narrows the page to what matches <paramref name="query"/>, as typing it in the search box does.</summary>
     public void Find(string query) => _find.Text = query;
 
+    /// <summary>settings:&lt;words&gt; (`avamux app nav "settings:open with"`) searches the page for them.</summary>
+    public void OpenPart(string part) => Find(part);
+
     private Action _filterSoon = () => { };
     private int _filterRun;
 
@@ -350,6 +355,7 @@ public sealed class SettingsPage : UserControl, IPage
         _speechTools.IsVisible = hits is null || hits.Any(k => k.StartsWith("speech.", StringComparison.Ordinal));
         _customPages.IsVisible = hits is null || _customPages.Matches(query);
         _plugins.IsVisible = hits is null || _plugins.Matches(query);
+        _openWith.IsVisible = hits is null || _openWith.Matches(query);
         _aiProviders.IsVisible = providersMatch;
         _terminalProfiles.IsVisible = profilesMatch;
         _hotkeyQuery = query;
@@ -357,7 +363,7 @@ public sealed class SettingsPage : UserControl, IPage
         var counts = new List<string>();
         if (shown > 0) counts.Add($"{shown} setting{(shown == 1 ? "" : "s")}");
         if (hotkeys > 0) counts.Add($"{hotkeys} hotkey{(hotkeys == 1 ? "" : "s")}");
-        _findStatus.Text = hits is null ? "" : counts.Count > 0 ? string.Join(", ", counts) : _customPages.IsVisible || _plugins.IsVisible || providersMatch || profilesMatch ? "" : "Nothing found";
+        _findStatus.Text = hits is null ? "" : counts.Count > 0 ? string.Join(", ", counts) : _customPages.IsVisible || _plugins.IsVisible || _openWith.IsVisible || providersMatch || profilesMatch ? "" : "Nothing found";
         if (hits is not null) _scroll.Offset = default;
     }
 

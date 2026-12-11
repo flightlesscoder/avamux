@@ -250,6 +250,7 @@ public sealed partial class CommandRegistry
         r.AddWorkloadCommands(s!);
         r.AddMediaCommands(s!);
         r.AddKeyCommands(s!);
+        r.AddOpenCommands(s!);
         return r;
     }
 }

@@ -132,7 +132,7 @@ public sealed partial class CommandRegistry
             ["repositories"] = s.Repos.Items.Count,
             ["webServer"] = s.Web.BaseUrl,
         });
-        Add("app nav", $"Switch the window to a page: {string.Join(", ", Pages)}, or the name of a custom page. Some pages take a part after a colon (workloads:models, system:processes:memory).", [P("page", "Page name.", true)], a =>
+        Add("app nav", $"Switch the window to a page: {string.Join(", ", Pages)}, or the name of a custom page. Some pages take a part after a colon (workloads:models, system:processes:memory, settings:<words to search for>).", [P("page", "Page name.", true)], a =>
         {
             // A custom page (see `avamux page list`) is found by its exact name or key; built-in pages by a prefix.
             if (s.Nav.Find(a.Require("page")) is { Enabled: true } custom) { s.Host.Navigate(custom.Key); return custom.Name; }

@@ -36,6 +36,8 @@ public sealed class AppHost(MainWindow window, IClassicDesktopStyleApplicationLi
         return target.Title ?? "";
     }).GetTask();
 
+    public void OpenFiles(IReadOnlyList<string> paths, string? action) => Views.OpenFiles.Open(paths, action);
+
     public void OpenDiskMap(string scanId) => Ui(() =>
     {
         if (App.Services.Disks.Find(scanId) is { } scan) Views.DiskMapWindow.Open(scan, start: false);
