@@ -185,6 +185,39 @@ public sealed class WhichKeySearchTests
         }
         finally { Close(h, window); }
     }
+
+    [AvaloniaFact]
+    public void Left_and_Right_move_between_columns_while_filtering()
+    {
+        var (h, window) = Over();
+        try
+        {
+            window.Width = 1400;
+            var panel = Panel(h, window);
+            panel.Press("w");
+            panel.Press("/");
+            h.Settle();
+            var count = Math.Min(panel.Filtered.Count, 36);
+            Assert.True(count > 8, $"only {count} entries");
+            Assert.Equal(0, panel.Chosen);
+            panel.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            h.Settle();
+            var rows = panel.Chosen;
+            Assert.True(rows > 0 && rows < count, $"Right went to {rows}");
+            panel.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+            panel.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+            h.Settle();
+            Assert.Equal(1, panel.Chosen); // same row, one column back
+            panel.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+            h.Settle();
+            var last = (count - 1) / rows * rows; // round to the last column, same row (or its last entry)
+            Assert.Equal(Math.Min(last + 1, count - 1), panel.Chosen);
+            panel.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            h.Settle(minMs: 450);
+            Assert.False(panel.IsVisible);
+        }
+        finally { Close(h, window); }
+    }
 }
 
 /// <summary>Feedback round 5: moving between wiki splits, across windows too.</summary>

@@ -155,7 +155,8 @@ public class PluginWindow : AppWindow, IPluginWindow
         Body = content;
         ShowActivated = options.Activate;
         Topmost = options.Topmost;
-        Closed += (_, _) => { IsOpen = false; WindowClosed?.Invoke(); };
+        // Let go of the content: a plugin may keep it and show it again in a new window.
+        Closed += (_, _) => { IsOpen = false; Body = null; WindowClosed?.Invoke(); };
         if (options.RememberAs is { Length: > 0 } key)
         {
             _rememberSoon = Ui.Debounced(() =>

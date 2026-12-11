@@ -112,6 +112,8 @@ public class CrashReportTests
         Assert.Equal("System.Exception: second", report.Summary);
         Assert.False(report.Fatal);
         Assert.Equal(1, report.MoreUnseen);
+        // The next start does not bring up the older one: it was counted with the one shown.
+        Assert.Null(crashes.CheckLastRun(show: true));
     }
 
     [Fact]

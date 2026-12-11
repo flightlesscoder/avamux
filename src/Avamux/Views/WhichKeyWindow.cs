@@ -184,6 +184,8 @@ public sealed class WhichKeyWindow : Window
             case Key.Enter: e.Handled = true; if (_picking is not null) Choose(_chosen); else if (_filtering) RunFiltered(_chosen); else Press("enter"); break;
             case Key.Down when _picking is not null || _filtering: e.Handled = true; MoveChoice(1); break;
             case Key.Up when _picking is not null || _filtering: e.Handled = true; MoveChoice(-1); break;
+            case Key.Right when _picking is not null || _filtering: e.Handled = true; MoveAcross(1); break;
+            case Key.Left when _picking is not null || _filtering: e.Handled = true; MoveAcross(-1); break;
             // Keys that are typed (letters, Space) come as text: that follows the keyboard's layout.
         }
     }
@@ -382,6 +384,23 @@ public sealed class WhichKeyWindow : Window
         _chosen = ((_chosen + by) % count + count) % count;
         Fill();
     }
+
+    /// <summary>Left and Right: to the same row of the next or previous column, round to the other side at the ends.</summary>
+    private void MoveAcross(int by)
+    {
+        var count = Math.Min(_filtering ? LevelMatches().Count : Narrowed().Count, MaxChoices);
+        var rows = _body.RowDefinitions.Count;
+        if (count == 0 || rows == 0) return;
+        var columns = (count + rows - 1) / rows;
+        var row = _chosen % rows;
+        var column = ((_chosen / rows + by) % columns + columns) % columns;
+        // The last column can be shorter: land on its last entry.
+        _chosen = Math.Min(column * rows + row, count - 1);
+        Fill();
+    }
+
+    /// <summary>The entry chosen while choosing or filtering, counted top to bottom then left to right.</summary>
+    public int Chosen => _chosen;
 
     private void Choose(int index)
     {
