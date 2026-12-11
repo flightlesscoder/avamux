@@ -149,7 +149,7 @@ internal static partial class BuiltInCommands
     private static IEnumerable<AppCommand> SettingsPage() =>
     [
         P<Views.SettingsPage>("settings", "Settings", "settings.find", "Find a Setting", "S f", p => p.Find(""), Icons.Magnify),
-        P<Views.SettingsPage>("settings", "Settings", "settings.hotkeys", "Hotkeys", "S h", p => p.Find("hotkeys"), Icons.Key, words: ["shortcuts", "keyboard"]),
+        P<Views.SettingsPage>("settings", "Settings", "settings.hotkeys", "Hotkeys", "S h", p => { p.Find(""); p.ShowSection("hotkeys"); }, Icons.Key, words: ["shortcuts", "keyboard"]),
         AppCommand.Of("settings.themeEditor", "Theme Editor", "Settings", Icons.Palette, "S t", c => ThemeEditorWindow.Open(c.Window), "settings"),
         AppCommand.Of("settings.keyFile", "Edit the Key File", "Settings", Icons.Key, "S k", c => Ui.Try(c.Window, () => Ui.OpenInEditor(KeyFile())), "settings"),
         AppCommand.Of("settings.files", "Open the Settings Folder", "Settings", Icons.FolderOpen, "S o", _ => Shell.Open(App.Services.Paths.HomeDir), "settings"),

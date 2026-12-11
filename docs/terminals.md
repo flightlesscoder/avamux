@@ -34,8 +34,10 @@ Terminal: …" for each. Ctrl+Shift+T and + start the default one (`terminal.def
 profiles, tabs start your shell, as they always did.
 
 Settings → Terminal → Profiles adds, edits, reorders and removes them, and **Add Found…** turns a shell installed here
-(from `/etc/shells` and the `PATH`) or a distrobox or toolbox container into a profile. The new-tab menu offers
-those by itself too (`terminal.detectProfiles`).
+(from `/etc/shells` and the `PATH`), a distrobox or toolbox container, or a coding agent into a profile. The new-tab
+menu offers those by itself too (`terminal.detectProfiles`): the shells and containers under "Found on this
+computer", and the coding agents installed (Claude Code, Codex, Gemini CLI, opencode, Aider and others, from the
+`PATH` or where their installers put them, such as `~/.local/bin`) under "Coding agents".
 
 | Field | What it is |
 |---|---|

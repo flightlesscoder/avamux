@@ -103,6 +103,7 @@ public sealed class WikiPage : UserControl, IPage
     internal WikiPage(string? standalone, (List<string> Back, List<string> Forward)? history)
     {
         _window = standalone is not null;
+        if (!_window) _primary = new WeakReference<WikiPage>(this);
         Focusable = true;
         // Which wiki was used last (this page or a wiki window's): a click or the keyboard anywhere in it.
         AddHandler(GotFocusEvent, (_, _) => MarkUsed(), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
@@ -199,7 +200,9 @@ public sealed class WikiPage : UserControl, IPage
         ListKeys.Attach(_tree, new ListActions
         {
             Selected = () => (_tree.SelectedItem as TreeViewItem)?.Tag,
-            Open = o => { if (o is WikiNode n) { if (n.IsFolder) { if (_tree.SelectedItem is TreeViewItem ti) ti.IsExpanded = !ti.IsExpanded; } else Open(n.Path); } },
+            // Enter on a page opens it and moves on to its editor, ready to type (the tree is built again, so the
+            // entry that had the keyboard is gone anyway).
+            Open = o => { if (o is WikiNode n) { if (n.IsFolder) { if (_tree.SelectedItem is TreeViewItem ti) ti.IsExpanded = !ti.IsExpanded; } else { Open(n.Path); FocusActiveSoon(); } } },
             OpenLabel = "Open",
             Delete = o => { if (o is WikiNode n) _ = DeleteAsync(n); },
             Rename = o => { if (o is WikiNode n) _ = RenameAsync(n); }, RenameLabel = "Rename or move",
@@ -353,9 +356,37 @@ public sealed class WikiPage : UserControl, IPage
             if (Wiki.FindPage(path) is not { } found) { Ui.Toast(this, "Page not found", path); return; }
             _active.Add(new WikiTab { Path = found }, select: true);
             if (line > 0) _active.Selected?.View?.Open(found, line);
+            RevealCurrent();
             return;
         }
         view.Open(path, line);
+        RevealCurrent();
+    }
+
+    /// <summary>Gives the active tab's editor the keyboard once the page has settled (after the tree is built again).</summary>
+    private void FocusActiveSoon() => Dispatcher.UIThread.Post(() => ActiveView?.FocusEditor(), DispatcherPriority.Background);
+
+    /// <summary>
+    /// Shows the open page in the explorer, wherever it was opened from (Search, a link, a command): the folders
+    /// holding it open (and stay open), and the tree scrolls to it.
+    /// </summary>
+    private void RevealCurrent()
+    {
+        if (CurrentPath is not { } path || WikiService.IsExternal(path)) return;
+        var opened = false;
+        for (var folder = FolderOf(path); folder.Length > 0; folder = FolderOf(folder))
+        {
+            // Only a folder the user closed is closed here: a big one opens by itself while it holds the open page.
+            if (!State.WikiFolderMarked(folder, big: false)) continue;
+            State.WikiFolderOpen(folder, open: true);
+            opened = true;
+        }
+        if (opened) BuildTree();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!SidebarShown) return;
+            _tree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(i => i.IsSelected)?.BringIntoView();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>Opens a wiki file in a new tab, beside the active group, below it or in a window of its own.</summary>
@@ -370,6 +401,7 @@ public sealed class WikiPage : UserControl, IPage
             default: Split(_active, place == WikiPlace.Below, found); break;
         }
         if (line > 0) ActiveView?.Open(found, line);
+        RevealCurrent();
     }
 
     /// <summary>A tab asks for a page somewhere else (a link opened in a new tab, or to the side).</summary>
@@ -416,6 +448,8 @@ public sealed class WikiPage : UserControl, IPage
     }
 
     private static WeakReference<WikiPage>? _lastUsed;
+    /// <summary>The last wiki made that is not a wiki window's: the main window's.</summary>
+    private static WeakReference<WikiPage>? _primary;
 
     private void MarkUsed()
     {
@@ -437,6 +471,46 @@ public sealed class WikiPage : UserControl, IPage
     }
 
     internal bool IsActive(WikiGroup group) => ReferenceEquals(_active, group);
+
+    /// <summary>Every group of tabs (split) of every wiki open: the main window's first, then each wiki window's, in the order they opened.</summary>
+    internal List<(WikiPage Page, WikiGroup Group)> AllGroups()
+    {
+        var pages = new List<WikiPage>();
+        if ((Ui.Main?.MadePage<WikiPage>("wiki") ?? (_primary?.TryGetTarget(out var p) == true ? p : null)) is { } main && TopLevel.GetTopLevel(main) is { }) pages.Add(main);
+        if (!_window && !pages.Contains(this)) pages.Insert(0, this);
+        pages.AddRange(WikiWindow.All.Where(w => w.IsVisible).Select(w => w.Page));
+        return pages.SelectMany(p => p.Groups().Select(g => (p, g))).ToList();
+    }
+
+    /// <summary>
+    /// Moves the keyboard to the next (1) or previous (-1) split, round the end, across windows: the main window's wiki
+    /// and every wiki window. False when there is only the one.
+    /// </summary>
+    public bool CycleSplit(int by)
+    {
+        var all = AllGroups();
+        if (all.Count < 2) return false;
+        var at = all.FindIndex(x => ReferenceEquals(x.Page, this) && ReferenceEquals(x.Group, _active));
+        var next = at < 0 ? 0 : ((at + by) % all.Count + all.Count) % all.Count;
+        all[next].Page.FocusGroup(all[next].Group);
+        return true;
+    }
+
+    /// <summary>Makes <paramref name="group"/> the active one and gives its page the keyboard, bringing its window to the front.</summary>
+    internal void FocusGroup(WikiGroup group)
+    {
+        Activate(group);
+        if (TopLevel.GetTopLevel(this) is not Window window) return;
+        if (window is MainWindow main && main.CurrentPage != "wiki") main.Navigate("wiki");
+        void Focus()
+        {
+            if (!ReferenceEquals(_active, group)) return;
+            if (group.Selected?.View is { } view) view.FocusDefault();
+            else group.Focus();
+        }
+        if (window.IsActive) Dispatcher.UIThread.Post(Focus, DispatcherPriority.Background);
+        else CommandCatalog.WhenActive(window, () => { }, Focus);
+    }
 
     /// <summary>A view was made for a tab: the page hears what it opens and when it is used.</summary>
     internal WikiView MakeView(WikiGroup group, WikiTab tab)

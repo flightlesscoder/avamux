@@ -17,7 +17,8 @@ lives: a wiki page or a terminal at the matching line, an event in the calendar,
 Matching ignores case. Sources are searched side by side, and each gives a limited number of results, so a broad
 word does not bury the rest.
 
-Enter searches, Esc clears the box, ↓ moves from the box to the results, and Enter opens the selected one.
+Enter searches, Esc clears the box, ↓ moves from the box to the results, and Enter opens the result that has the
+keyboard (reached with ↓ ↑ or Tab).
 
 From the command line:
 

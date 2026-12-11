@@ -25,6 +25,9 @@ When something needs attention while avamux is in the background (an agent waiti
 changed), the taskbar or dock icon flashes or gets a badge (`ui.taskbarAlert`). `avamux app notify <title> [message]`
 raises a notification of your own.
 
+One-line text boxes (searches, names, settings) show an × at their right end while they hold text: it empties the box
+and leaves the keyboard in it.
+
 ## The command palette
 
 The palette key (`ui.commandPaletteKey`: by default **Shift pressed twice** quickly) opens the command palette from

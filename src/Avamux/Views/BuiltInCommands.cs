@@ -63,11 +63,6 @@ internal static partial class BuiltInCommands
         },
         new()
         {
-            Id = "palette.search.slash", OpensWindow = true, Title = "Search All Commands", Topic = "Palette", Icon = Icons.Magnify, Keys = "/", HiddenInPalette = true, HiddenInPanel = true,
-            Run = c => { CommandPalette.OpenPalette(c); return Task.CompletedTask; },
-        },
-        new()
-        {
             Id = "keys.all", OpensWindow = true, Title = "All Keys", Topic = "Help", Icon = Icons.Key, Keys = "?", Words = ["which-key", "shortcuts", "help"],
             Run = c => { CommandPalette.OpenKeys(c); return Task.CompletedTask; },
         },
@@ -188,6 +183,8 @@ internal static partial class BuiltInCommands
         W("split.right", "Split Right", "v", p => p.SplitActive(down: false), Icons.SplitRight, words: ["vertical", "side"]),
         W("split.down", "Split Down", "s", p => p.SplitActive(down: true), Icons.SplitDown, words: ["horizontal", "below"]),
         W("evenOut", "Even Out Splits", "=", p => p.EvenOutSplits()),
+        W("split.next", "Next Split", "j", p => { if (!p.CycleSplit(1)) Ui.Toast(p, "Only one split", "Split first (w v), or move a tab to a window (w W)."); }, Icons.ChevronRight, words: ["pane", "focus", "cycle", "window"]),
+        W("split.previous", "Previous Split", "k", p => { if (!p.CycleSplit(-1)) Ui.Toast(p, "Only one split", "Split first (w v), or move a tab to a window (w W)."); }, Icons.ChevronLeft, words: ["pane", "focus", "cycle", "window"]),
         W("tab.window", "Move the Tab to a New Window", "W", p => p.MoveTabToWindow(), Icons.OpenInNew, words: ["detach"]),
         W("mode.edit", "Edit Mode", "e", p => p.SetMode(0), Icons.Pencil, words: ["editor"]),
         W("mode.both", "Edit and Preview Side by Side", "b", p => p.SetMode(1), Icons.SplitRight, words: ["split", "mode"]),

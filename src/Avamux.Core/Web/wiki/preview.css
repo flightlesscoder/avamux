@@ -12,7 +12,9 @@ pre { background: var(--bgEditor); color: var(--textCode); padding: 12px 14px; b
 pre code { background: none; padding: 0; }
 pre[data-lang]::after { content: attr(data-lang); position: absolute; top: 4px; right: 40px; font: 10.5px system-ui, sans-serif; color: var(--faint); text-transform: lowercase; }
 blockquote { margin: 0; padding: 0 1em; border-left: 3px solid var(--lineStrong); color: var(--textMute); }
-table { border-collapse: collapse; }
+/* Browsers give a table no margin, so two tables with only blank lines between them would touch. */
+table { border-collapse: collapse; margin: 0 0 1em; }
+td > table:last-child, th > table:last-child { margin-bottom: 0; }
 th, td { border: 1px solid var(--scroll); padding: 5px 11px; }
 th { background: var(--lineSoft); }
 hr { border: 0; border-top: 1px solid var(--line); }

@@ -108,6 +108,13 @@ public sealed partial class WikiService
     /// <summary>A web page: edited as text, previewed as the page it makes.</summary>
     public static bool IsHtml(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() is ".html" or ".htm" or ".xhtml";
 
+    /// <summary>
+    /// A text file whose preview only shows its text again (code, config, logs): not markdown, HTML (a page) or CSV
+    /// (a table). The editor opens such a file in Edit mode.
+    /// </summary>
+    public static bool PreviewAddsNothing(string path) =>
+        KindOf(path) == WikiKind.Text && !IsHtml(path) && System.IO.Path.GetExtension(path).ToLowerInvariant() is not (".csv" or ".tsv");
+
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".txt", ".text", ".log", ".csv", ".tsv", ".rst", ".org", ".adoc", ".tex", ".bib", ".srt", ".vtt", ".gitignore", ".gitattributes", ".dockerignore",

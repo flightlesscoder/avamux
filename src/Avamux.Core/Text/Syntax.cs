@@ -316,7 +316,13 @@ public static class Syntax
     private static void MarkdownLine(string line, List<Span> spans, State st)
     {
         var t = line.TrimStart();
-        if (t.StartsWith("```") || t.StartsWith("~~~"))
+        if (st.Fence is null && (st.InTag || st.Until is not null))
+        {
+            // An HTML tag or comment that started on a line above.
+            var at = HtmlTag(line, 0, spans, st);
+            Inline(line[at..], spans, st);
+        }
+        else if (t.StartsWith("```") || t.StartsWith("~~~"))
         {
             st.Fence = st.Fence is null ? t[..3] : t.StartsWith(st.Fence) ? null : st.Fence;
             spans.Add(new Span(Tok.Meta, line));
@@ -328,22 +334,93 @@ public static class Syntax
         {
             var marker = line.Length - t.Length + t.IndexOf(' ') + 1;
             spans.Add(new Span(Tok.Keyword, line[..marker]));
-            Inline(line[marker..], spans);
+            Inline(line[marker..], spans, st);
         }
-        else Inline(line, spans);
+        else Inline(line, spans, st);
     }
 
-    private static void Inline(string text, List<Span> spans)
+    /// <summary>
+    /// Where an HTML tag (&lt;td&gt;, &lt;/table&gt;, &lt;br/&gt;) or comment starts in markdown text at or after
+    /// <paramref name="from"/>, or -1. An autolink (&lt;https://…&gt;) or a lone &lt; is not one.
+    /// </summary>
+    private static int NextHtml(string text, int from)
+    {
+        for (var lt = text.IndexOf('<', from); lt >= 0; lt = text.IndexOf('<', lt + 1))
+        {
+            if (string.CompareOrdinal(text, lt, "<!--", 0, 4) == 0) return lt;
+            var j = lt + 1;
+            if (j < text.Length && text[j] == '/') j++;
+            if (j >= text.Length || !char.IsAsciiLetter(text[j])) continue;
+            while (j < text.Length && (char.IsAsciiLetterOrDigit(text[j]) || text[j] == '-')) j++;
+            if (j < text.Length && text[j] is not ('>' or '/') && !char.IsWhiteSpace(text[j])) continue;
+            // "a <b and c" is not a tag: one is closed on its line, or starts the line (and goes on below).
+            if (text.IndexOf('>', j) >= 0 || text.AsSpan(0, lt).IsWhiteSpace()) return lt;
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// Colours an HTML tag or comment in markdown, from <paramref name="i"/> (its &lt;, or the start of a line it
+    /// carries on to) to its end or the end of the line; returns where it stopped.
+    /// </summary>
+    private static int HtmlTag(string line, int i, List<Span> spans, State st)
+    {
+        var n = line.Length;
+        if (!st.InTag && st.Until is null)
+        {
+            if (string.CompareOrdinal(line, i, "<!--", 0, 4) == 0) st.Until = "-->";
+            else
+            {
+                var j = i + 1;
+                while (j < n && (line[j] == '/' || char.IsAsciiLetterOrDigit(line[j]) || line[j] == '-')) j++;
+                spans.Add(new Span(Tok.Tag, line[i..j]));
+                i = j;
+                st.InTag = true;
+            }
+        }
+        while (i < n)
+        {
+            if (st.Until is { } closing)
+            {
+                var end = line.IndexOf(closing, i, StringComparison.Ordinal);
+                if (end < 0) { spans.Add(new Span(Tok.Comment, line[i..])); return n; }
+                spans.Add(new Span(Tok.Comment, line[i..(end + closing.Length)]));
+                st.Until = null;
+                return end + closing.Length;
+            }
+            var c = line[i];
+            if (c == '>') { spans.Add(new Span(Tok.Tag, ">")); st.InTag = false; return i + 1; }
+            if (c == '/' && i + 1 < n && line[i + 1] == '>') { spans.Add(new Span(Tok.Tag, "/>")); st.InTag = false; return i + 2; }
+            if (c is '"' or '\'')
+            {
+                var end = line.IndexOf(c, i + 1);
+                end = end < 0 ? n : end + 1;
+                spans.Add(new Span(Tok.String, line[i..end])); i = end;
+            }
+            else if (IsIdStart(c))
+            {
+                var j = i + 1;
+                while (j < n && (IsId(line[j]) || line[j] is ':' or '-' or '.')) j++;
+                spans.Add(new Span(Tok.Attr, line[i..j])); i = j;
+            }
+            else { spans.Add(new Span(Tok.Text, c.ToString())); i++; }
+        }
+        return n;
+    }
+
+    private static void Inline(string text, List<Span> spans, State st)
     {
         var i = 0;
         while (i < text.Length)
         {
             var tick = text.IndexOf('`', i);
             var link = text.IndexOf('[', i);
-            var next = tick >= 0 && (link < 0 || tick < link) ? tick : link;
+            var html = NextHtml(text, i);
+            var next = Earliest(Earliest(tick, link), html);
             if (next < 0) { spans.Add(new Span(Tok.Text, text[i..])); return; }
             spans.Add(new Span(Tok.Text, text[i..next]));
-            if (next == tick)
+            if (next == html) i = HtmlTag(text, html, spans, st);
+            else if (next == tick)
             {
                 var end = text.IndexOf('`', tick + 1);
                 end = end < 0 ? text.Length : end + 1;
@@ -360,6 +437,8 @@ public static class Syntax
             }
         }
     }
+
+    private static int Earliest(int a, int b) => a < 0 ? b : b < 0 ? a : Math.Min(a, b);
 
     public static string CssClass(Tok kind) => kind switch
     {

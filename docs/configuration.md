@@ -27,8 +27,10 @@ Which-key's keys (and later other shortcuts) have a file of their own, `~/avamux
 A common split: shared preferences in `~/avamux.json`, and anything specific to one machine (paths to a Python, model
 files, folders of scripts) in `~/avamux.local.json`, which you keep out of any dotfiles repository.
 
-**Settings** in the app shows every setting, which file its value comes from, and which file to save changes to. Its
-search box covers the settings and the Hotkeys list.
+**Settings** in the app shows every setting, which file its value comes from, and which file to save changes to. The
+list on its left shows one section at a time (Window, Terminals, Wiki, Hotkeys …; **All Settings** shows them all,
+and the section last shown comes back next time). Its search box looks through every section, the settings and the
+Hotkeys list, and dims the sections with nothing found.
 
 ```sh
 avamux settings list                          # every key, its value and its source

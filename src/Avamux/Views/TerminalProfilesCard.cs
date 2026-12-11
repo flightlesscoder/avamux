@@ -67,7 +67,7 @@ public sealed class TerminalProfilesCard : UserControl
                       $"With none here, tabs start your shell. Saved in {Config.FileFor(Scope())}; `avamux terminal profiles` lists them.";
         if (profiles.Count == 0)
         {
-            _list.Children.Add(Ui.Text("No profiles: new tabs start your shell" + (settings.DetectProfiles ? ", and the menu offers the shells and containers found here." : "."), "dim", 12.5));
+            _list.Children.Add(Ui.Text("No profiles: new tabs start your shell" + (settings.DetectProfiles ? ", and the menu offers the shells, containers and coding agents found here." : "."), "dim", 12.5));
             return;
         }
         var chosen = TerminalProfiles.Default(settings, TerminalProfiles.Detected);
@@ -129,13 +129,20 @@ public sealed class TerminalProfilesCard : UserControl
         var detected = await TerminalProfiles.DetectAsync();
         var have = Config.Settings.Terminal.Profiles;
         var menu = new ContextMenu();
+        string? group = null;
         foreach (var d in detected.Where(d => !have.Any(h => string.Equals(h.Name, d.Name, StringComparison.OrdinalIgnoreCase))))
         {
+            if (d.Group != group && menu.Items.Count > 0)
+            {
+                menu.Items.Add(new Separator());
+                if (d.Group is { } heading) menu.Items.Add(new MenuItem { Header = heading, IsEnabled = false });
+            }
+            group = d.Group;
             var item = Ui.Item(d.Name, () => { var list = Profiles(); list.Add(d.Clone()); Save(list); });
             ToolTip.SetTip(item, d.Summary);
             menu.Items.Add(item);
         }
-        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "Nothing more found: every shell and container here has a profile", IsEnabled = false });
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "Nothing more found: every shell, container and agent here has a profile", IsEnabled = false });
         menu.Open(anchor);
     }
 

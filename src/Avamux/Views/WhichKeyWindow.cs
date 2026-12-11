@@ -14,7 +14,8 @@ namespace Avamux.Views;
 /// The which-key panel: opened with the palette key, it runs commands by keys typed one after another (w, then v,
 /// splits the wiki right) and shows, along the bottom of the window, what every next key does. A group of keys opens
 /// the next level; Backspace goes back up; Esc closes. A command that needs a choice lists the choices (1–9 pick one
-/// straight away; typing narrows the list). Space searches every command in the palette instead.
+/// straight away; typing narrows the list). Space, at any level, searches every command in the palette instead; / filters
+/// the commands under the level shown, in the panel.
 /// <para>It is a window of its own, not a layer of the window it is opened over: the web views there (terminals, the
 /// wiki's preview) are drawn on top of anything inside the window. It takes the keyboard straight away and stays
 /// see-through for <c>ui.whichKeyDelayMs</c>, so quick typing goes to it without it flickering into view.</para>
@@ -44,6 +45,8 @@ public sealed class WhichKeyWindow : Window
     private List<PickItem> _choices = [];
     private string _filter = "";
     private int _chosen;
+    // Filtering (/): the commands under the level shown, narrowed by what is typed (_filter, _chosen).
+    private bool _filtering;
 
     public WhichKeyWindow(CommandContext ctx)
     {
@@ -110,6 +113,8 @@ public sealed class WhichKeyWindow : Window
     /// <summary>What the panel lists now: each key and what it does ("+Wiki" for a group).</summary>
     public IReadOnlyList<(string Key, string Title)> Entries { get; private set; } = [];
     public bool Picking => _picking is not null;
+    /// <summary>Whether / is filtering the commands of the level shown.</summary>
+    public bool Filtering => _filtering;
     public bool Repeating => _repeating;
     public bool Revealed => _panel.Opacity > 0;
     /// <summary>The keys the bottom row offers for the selected entry of the list that had the keyboard ("Enter", "Del", …).</summary>
@@ -156,7 +161,7 @@ public sealed class WhichKeyWindow : Window
         {
             case Key.Escape: e.Handled = true; Close(); break;
             // The list's own keys, from here too: Del and F2 act on its selected entry, the menu key opens its menu.
-            case Key.Delete or Key.F2 when _picking is null && _stack.Count == 1 && ListKeys.Around(_ctx.Focused) is not null:
+            case Key.Delete or Key.F2 when _picking is null && !_filtering && _stack.Count == 1 && ListKeys.Around(_ctx.Focused) is not null:
             {
                 e.Handled = true;
                 var sel = ListKeys.Around(_ctx.Focused)!.Value;
@@ -166,19 +171,19 @@ public sealed class WhichKeyWindow : Window
                 else Shake("The selected entry has nothing on " + (key == "Delete" ? "Del" : "F2"));
                 break;
             }
-            case Key.Enter when _picking is null && _stack.Count == 1 && OpenOfSelection() is { } open:
+            case Key.Enter when _picking is null && !_filtering && _stack.Count == 1 && OpenOfSelection() is { } open:
                 e.Handled = true;
                 RunOnSelection(open);
                 break;
-            case Key.Apps or Key.F10 when (e.Key == Key.Apps || e.KeyModifiers == KeyModifiers.Shift) && _picking is null:
+            case Key.Apps or Key.F10 when (e.Key == Key.Apps || e.KeyModifiers == KeyModifiers.Shift) && _picking is null && !_filtering:
                 e.Handled = true;
                 RunOnSelection(() => AppKeys.OpenMenu(_ctx.Focused));
                 break;
             case Key.Back: e.Handled = true; Back(); break;
             case Key.Tab: e.Handled = true; Press("tab"); break;
-            case Key.Enter: e.Handled = true; if (_picking is not null) Choose(_chosen); else Press("enter"); break;
-            case Key.Down when _picking is not null: e.Handled = true; MoveChoice(1); break;
-            case Key.Up when _picking is not null: e.Handled = true; MoveChoice(-1); break;
+            case Key.Enter: e.Handled = true; if (_picking is not null) Choose(_chosen); else if (_filtering) RunFiltered(_chosen); else Press("enter"); break;
+            case Key.Down when _picking is not null || _filtering: e.Handled = true; MoveChoice(1); break;
+            case Key.Up when _picking is not null || _filtering: e.Handled = true; MoveChoice(-1); break;
             // Keys that are typed (letters, Space) come as text: that follows the keyboard's layout.
         }
     }
@@ -188,8 +193,21 @@ public sealed class WhichKeyWindow : Window
     {
         if (_closing) return;
         if (_picking is not null) { PressWhileChoosing(key); return; }
+        if (_filtering) { PressWhileFiltering(key); return; }
         var here = _stack[^1];
         var node = here.Find(key);
+        // Space, at any level: search every command in the palette. / : filter the commands under this level here.
+        if (node is null && key == "space" && _byId.TryGetValue("palette.search", out var search)) { _repeating = false; Run(search); return; }
+        if (node is null && key == "/")
+        {
+            _repeating = false;
+            _filtering = true;
+            _filter = "";
+            _chosen = 0;
+            Reveal();
+            Fill();
+            return;
+        }
         // "." at the top: the actions of the page in front.
         if (node is null && key == "." && _stack.Count == 1 && CommandCatalog.PageGroup(_ctx, _map, _all) is { } pageGroup)
         {
@@ -243,6 +261,13 @@ public sealed class WhichKeyWindow : Window
 
     private void Back()
     {
+        if (_filtering)
+        {
+            if (_filter.Length > 0) { _filter = _filter[..^1]; _chosen = 0; }
+            else _filtering = false;
+            Fill();
+            return;
+        }
         if (_picking is not null)
         {
             if (_filter.Length > 0) { _filter = _filter[..^1]; _chosen = 0; Fill(); return; }
@@ -294,9 +319,65 @@ public sealed class WhichKeyWindow : Window
         Fill();
     }
 
+    // ---- filtering the level shown ----
+
+    /// <summary>A command under the level shown, with its keys from there ("v", "g x").</summary>
+    public sealed record LevelCommand(string Keys, KeyNode Node, AppCommand Command);
+
+    /// <summary>While filtering: the commands under the level shown that match what is typed, best first.</summary>
+    public IReadOnlyList<LevelCommand> Filtered => _filtering ? LevelMatches() : [];
+
+    private List<LevelCommand> LevelMatches()
+    {
+        var here = _stack[^1];
+        var skip = here.Path.Length == 0 ? 0 : here.Path.Split(' ').Length;
+        var all = here.Leaves()
+            .Where(n => _byId.TryGetValue(n.CommandId!, out var c) && !c.HiddenInPanel)
+            .Select(n => new LevelCommand(string.Join(' ', n.Path.Split(' ').Skip(skip)), n, _byId[n.CommandId!]))
+            .ToList();
+        if (_filter.Trim().Length == 0) return all;
+        var query = _filter.Trim();
+        return all.Select(c => (Item: c, Score: FilterScore(query, c)))
+            .Where(x => x.Score is not null).OrderByDescending(x => x.Score).Select(x => x.Item).ToList();
+    }
+
+    private static int? FilterScore(string query, LevelCommand c)
+    {
+        if (string.Equals(query.Replace(" ", ""), c.Keys.Replace(" ", ""), StringComparison.Ordinal)) return 5000;
+        if (PaletteMatch.Match(query, c.Command.Title) is { } m) return m.Score;
+        var more = c.Command.Title + " " + c.Command.Topic + (c.Command.Words.Length > 0 ? " " + string.Join(' ', c.Command.Words) : "");
+        return PaletteMatch.Match(query, more) is { } w ? w.Score - 400 : null;
+    }
+
+    private void PressWhileFiltering(string key)
+    {
+        _filter += key == "space" ? " " : key.Length == 1 ? key : "";
+        _chosen = 0;
+        Fill();
+    }
+
+    /// <summary>Runs a filtered command as if its keys had been typed from the level shown (so its choices still come up).</summary>
+    private void RunFiltered(int index)
+    {
+        var list = LevelMatches();
+        if (index < 0 || index >= list.Count) { Shake("Nothing matches"); return; }
+        var keys = list[index].Node.Path.Split(' ');
+        _filtering = false;
+        _filter = "";
+        _stack.RemoveRange(1, _stack.Count - 1);
+        var node = _map.Root;
+        foreach (var k in keys[..^1])
+        {
+            node = node.Find(k)!;
+            _stack.Add(node);
+        }
+        Press(keys[^1]);
+        if (!_closing && _picking is null && !_repeating) Fill();
+    }
+
     private void MoveChoice(int by)
     {
-        var count = Math.Min(Narrowed().Count, MaxChoices);
+        var count = Math.Min(_filtering ? LevelMatches().Count : Narrowed().Count, MaxChoices);
         if (count == 0) return;
         _chosen = ((_chosen + by) % count + count) % count;
         Fill();
@@ -358,7 +439,17 @@ public sealed class WhichKeyWindow : Window
             FillChoices();
             return;
         }
-        _hint.Text = _repeating ? "press again to repeat · another key or Esc: done" : _stack.Count > 1 ? "Space search · Backspace up · Esc close" : "Space search · Esc close";
+        if (_filtering)
+        {
+            _selection.IsVisible = false;
+            _crumbs.Children.Add(new TextBlock { Text = "›", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center });
+            _crumbs.Children.Add(CommandPaletteWindow.KeyCaps("/", 11.5));
+            _crumbs.Children.Add(new TextBlock { Text = _filter.Length > 0 ? "“" + _filter + "”" : "type to filter", FontSize = 12, Foreground = _filter.Length > 0 ? Ui.Tk("accent") : Ui.Dim, VerticalAlignment = VerticalAlignment.Center });
+            _hint.Text = "↑ ↓ Enter run · Backspace " + (_filter.Length > 0 ? "erase" : "back") + " · Esc close";
+            FillFiltered();
+            return;
+        }
+        _hint.Text = _repeating ? "press again to repeat · another key or Esc: done" : _stack.Count > 1 ? "Space search all · / filter these · Backspace up · Esc close" : "Space search all · / filter these · Esc close";
         var entries = new List<(string Key, string Title, bool Group, bool Off, string? Tip)>();
         var here = _stack[^1];
         foreach (var child in here.Children.Values)
@@ -429,6 +520,26 @@ public sealed class WhichKeyWindow : Window
         Columns(cells);
     }
 
+    private void FillFiltered()
+    {
+        var list = LevelMatches();
+        var cells = new List<Control>();
+        for (var i = 0; i < Math.Min(list.Count, MaxChoices); i++)
+        {
+            var c = list[i];
+            var off = c.Command.Disabled?.Invoke(_ctx);
+            var cell = Entry(c.Keys, c.Command.Title, false, off is not null, off);
+            if (i == _chosen && cell is Border b) b.Background = Ui.Tk("bgDeep");
+            var index = i;
+            cell.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Left) RunFiltered(index); };
+            cells.Add(cell);
+        }
+        Entries = list.Take(MaxChoices).Select(c => (c.Keys, c.Command.Title)).ToList();
+        if (list.Count > MaxChoices) _note.Text = $"{list.Count - MaxChoices:N0} more: type to narrow";
+        else if (list.Count == 0) _note.Text = "Nothing matches";
+        Columns(cells);
+    }
+
     /// <summary>Lays the entries out in columns, top to bottom then left to right, as many columns as fit.</summary>
     private void Columns(List<Control> cells)
     {
@@ -458,7 +569,7 @@ public sealed class WhichKeyWindow : Window
             MinWidth = 26,
             Child = new TextBlock
             {
-                Text = KeyPath.Show(key), FontFamily = Ui.Mono, FontSize = 13, FontWeight = FontWeight.Bold,
+                Text = string.Join(' ', key.Split(' ').Select(KeyPath.Show)), FontFamily = Ui.Mono, FontSize = 13, FontWeight = FontWeight.Bold,
                 Foreground = Ui.Tk("accent"), HorizontalAlignment = HorizontalAlignment.Right,
             },
         });
@@ -470,7 +581,7 @@ public sealed class WhichKeyWindow : Window
         });
         var cell = new Border { Padding = new Thickness(4, 2), CornerRadius = Ui.R(4), Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), Child = row };
         if (tip is not null) ToolTip.SetTip(cell, tip);
-        if (key.Length > 0 && _picking is null)
+        if (key.Length > 0 && _picking is null && !_filtering)
             cell.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Left) Press(key); };
         return cell;
     }

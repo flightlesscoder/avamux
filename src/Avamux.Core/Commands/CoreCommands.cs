@@ -261,8 +261,8 @@ public sealed partial class CommandRegistry
             s.Host.SplitTerminal(pane.Id, session.Id, a.Flag("down"));
             return J(session.Info());
         });
-        Add("terminal profiles", "List the profiles new tabs can start from: those in terminal.profiles (or the shell, when there are none), then the shells and containers found here.",
-            [F("refresh", "Look for shells and containers again now.")], async a =>
+        Add("terminal profiles", "List the profiles new tabs can start from: those in terminal.profiles (or the shell, when there are none), then the shells, containers and coding agents found here.",
+            [F("refresh", "Look for shells, containers and agents again now.")], async a =>
         {
             var settings = s.Config.Settings.Terminal;
             var detected = settings.DetectProfiles ? await TerminalProfiles.DetectAsync(a.Flag("refresh")) : [];
@@ -271,7 +271,7 @@ public sealed partial class CommandRegistry
             return J(all.Select((p, i) => new
             {
                 number = i + 1, name = p.Name, runs = p.Summary, cwd = p.Cwd, isDefault = p == chosen, detected = p.Detected,
-                fallback = p == TerminalProfiles.Fallback,
+                fallback = p == TerminalProfiles.Fallback, group = p.Group,
             }));
         });
         Add("terminal rename", "Rename a tab. An empty name goes back to showing what is running.",

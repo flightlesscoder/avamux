@@ -187,6 +187,9 @@ public sealed class MainWindow : AppWindow
 
     public T? Page<T>(string key) where T : Control => GetOrCreate(key) as T;
 
+    /// <summary>A page that has been made already (shown at least once), without making it.</summary>
+    public T? MadePage<T>(string key) where T : Control => _pages.GetValueOrDefault(key) as T;
+
     /// <summary>The pages in the navigation, in its order: key, name and icon (the command palette's "Go to").</summary>
     public IReadOnlyList<(string Key, string Label, Geometry Icon)> Destinations() =>
         NavItems.Where(i => IsShown(i.Key) && i.Key != "today").Select(i => (i.Key, i.Tip.Split(':')[0], (Geometry)i.Icon))

@@ -155,6 +155,7 @@ public sealed class WikiView : UserControl
     private readonly TextDocument _blank = new();
     private bool _loading, _previewReady, _editable;
     private int _mode = 1;            // 0 edit, 1 split, 2 preview — the user's choice for editable files (remembered)
+    private int? _modeHere;           // for the file open now, not remembered: Edit for code, whose preview adds nothing
     private static readonly string[] ModeNames = ["edit", "split", "preview"];
     private double? _pendingPreviewScroll;
     private DateTime _lastOwnWrite;
@@ -503,14 +504,19 @@ public sealed class WikiView : UserControl
     /// <summary>Edit (0), Split (1) or Preview (2) for files that can be edited; remembered for next time and for other wiki windows.</summary>
     public void SetMode(int mode)
     {
+        // A file that opened in Edit because its preview adds nothing: the choice is for it alone.
+        if (_modeHere is not null) { _modeHere = Math.Clamp(mode, 0, 2); ApplyMode(); return; }
         _mode = Math.Clamp(mode, 0, 2);
         if (State.Data.WikiMode != ModeNames[_mode]) { State.Data.WikiMode = ModeNames[_mode]; State.SaveSoon(); }
         ApplyMode();
     }
 
 
-    /// <summary>Files that cannot be edited are always shown as preview only, whatever mode is chosen.</summary>
-    private int EffectiveMode => _editable ? _mode : 2;
+    /// <summary>Files that cannot be edited are always shown as preview only, whatever mode is chosen; code opens in Edit.</summary>
+    private int EffectiveMode => _editable ? _modeHere ?? _mode : 2;
+
+    /// <summary>Edit (0), Split (1) or Preview (2), as the file open now shows.</summary>
+    public int Mode => EffectiveMode;
 
     private void ApplyMode()
     {
@@ -628,6 +634,7 @@ public sealed class WikiView : UserControl
             var doc = editable ? WikiDocument.Acquire(found, () => File.ReadAllText(Wiki.Resolve(found))) : null;
             if (!ReferenceEquals(doc, _doc)) _doc?.Release(); else doc?.Release();
             _doc = doc;
+            if (found != _path) _modeHere = editable && WikiService.PreviewAddsNothing(found) ? 0 : null;
             _path = found;
             _editable = editable;
             ColourAs(found);

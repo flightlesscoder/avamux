@@ -24,7 +24,10 @@ The panel lists every key of the level you're on: `key → what it does`, with g
 - A key that runs an action runs it and closes the panel.
 - **Backspace** goes back up a level; **Esc** closes.
 - A key that does nothing gives the panel a little shake (`ui.whichKeyShake`) and says so.
-- **Space** (or `/`) switches to the palette, to search every action by name: the way out when you don't know the key.
+- **Space**, at any level, switches to the palette, to search every action by name: the way out when you don't know the key.
+- **`/`** filters the level you're on instead, in the panel: it lists every action under it (with its keys from
+  there, so `/` inside `w` shows `g c` for Commit), typing narrows them by name, ↑ ↓ and Enter run one. Backspace
+  takes back what was typed, then leaves the filter.
 - **`.`** opens the actions of the page in front: on the Wiki page it is the same as `w`, on Terminals `t`.
 - Next and previous (tabs, panes, back and forward) **keep the panel open** to press again: `t ] ] ]` moves three tabs
   on. Any other key, or Esc, ends it.
@@ -50,7 +53,8 @@ shows Events, `e n` adds an event; `g W` shows Watching, `W c` checks every watc
 
 | Keys | | Keys | |
 |---|---|---|---|
-| `Space`, `/` | Search every action (the palette) | `.` | This page's actions |
+| `Space` | Search every action (the palette) | `.` | This page's actions |
+| `/` | Filter the actions of this level | | |
 | `g` | Go to a page | `?` | Every key, searchable |
 | `t` | Terminals | `w` | Wiki |
 | `r` | Repositories | `G` | Git Activity |
