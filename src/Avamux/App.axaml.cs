@@ -73,6 +73,12 @@ public partial class App : Application
             Views.TextBoxClear.Install();
             var window = new MainWindow();
             Timeline.Note("window created");
+            if (OperatingSystem.IsMacOS())
+            {
+                // The Mac's recent list and menu bar: Open File…, Open Folder…, Open Recent.
+                Services.Recent.SystemList = new Views.MacRecentDocuments();
+                Views.MacFileMenu.Install(window);
+            }
             window.Opened += (_, _) =>
             {
                 Timeline.NoteOnce("window opened");

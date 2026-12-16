@@ -17,6 +17,7 @@ public sealed class AppSettings
     public BrowserSettings Browser { get; set; } = new();
     public SpeechSettings Speech { get; set; } = new();
     public OpenWithSettings OpenWith { get; set; } = new();
+    public RecentSettings Recent { get; set; } = new();
 }
 
 public sealed class TerminalSettings
@@ -307,6 +308,30 @@ public sealed class BrowserSettings
     public bool SetBrowserVariable { get; set; }
     /// <summary>Show where a link goes in the lower-left corner of a browser pane while the pointer is on it, as browsers do.</summary>
     public bool StatusBar { get; set; } = true;
+}
+
+/// <summary>
+/// Opening files from inside avamux (the Open button, the palette, files dropped on it) and the list of what was
+/// opened recently: files and folders, and wiki pages below them.
+/// </summary>
+public sealed class RecentSettings
+{
+    /// <summary>Keep a list of the files, folders and wiki pages opened. Off, nothing new goes on it (what is on it stays until cleared).</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>How many files, and how many folders, the list keeps (pinned ones besides).</summary>
+    public int Limit { get; set; } = 30;
+    /// <summary>The Open entry in the navigation bar: a menu of Open File, Open Folder and the recent list; files dropped on it open.</summary>
+    public bool NavButton { get; set; } = true;
+    /// <summary>Show recent files in the lists (the Open menu, Open Recent, the wiki's Recent view).</summary>
+    public bool ShowFiles { get; set; } = true;
+    /// <summary>Show recent folders in the lists.</summary>
+    public bool ShowFolders { get; set; } = true;
+    /// <summary>How many recent wiki pages the lists show, below the files and folders. 0 shows none.</summary>
+    public int WikiPages { get; set; } = 8;
+    /// <summary>A Recent view in the wiki's sidebar, beside Explorer and Tags.</summary>
+    public bool WikiSidebar { get; set; }
+    /// <summary>Also add the files and folders opened to the system's recent files (the file managers' Recent, the Mac's Recent Items).</summary>
+    public bool AddToSystem { get; set; }
 }
 
 /// <summary>

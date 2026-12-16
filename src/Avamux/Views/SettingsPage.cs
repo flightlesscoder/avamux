@@ -67,6 +67,14 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["wiki.openMarkdownLinks"] = ("Open markdown links in", "A markdown file opened from a link (in the wiki, a chat, an event's files): ask each time, avamux (the wiki's editor and preview, in a window of its own) or app (the system's default app for it)."),
         ["wiki.openHtmlLinks"] = ("Open HTML links in", "An HTML file opened from a link (in the wiki, a chat, an event's files): ask each time, avamux (the wiki's editor with the page rendered beside it, in a window of its own) or app (the system's default app for it, usually the browser)."),
         ["wiki.rememberedPositions"] = ("Remembered scroll positions", "How many wiki files have their last scroll position remembered."),
+        ["recent.enabled"] = ("Remember what is opened", "Keep a list of the files, folders and wiki pages opened in avamux (from the Open button, Open File…, files dropped on avamux, the system's Open with and avamux open). Off, nothing new goes on it."),
+        ["recent.limit"] = ("Files and folders remembered", "How many files, and how many folders, the list keeps. Pinned ones are kept besides."),
+        ["recent.navButton"] = ("Open button in the navigation bar", "An Open entry in the navigation bar: a menu of Open File…, Open Folder… and the recent list. Files and folders dropped on it open."),
+        ["recent.showFiles"] = ("List recent files", "Show the files opened in the Open menu, Open Recent… and the wiki's Recent view."),
+        ["recent.showFolders"] = ("List recent folders", "Show the folders opened in those lists."),
+        ["recent.wikiPages"] = ("Recent wiki pages listed", "How many of the wiki pages opened last show below the files and folders. 0 shows none."),
+        ["recent.wikiSidebar"] = ("Recent view in the wiki's sidebar", "A Recent view beside Explorer and Tags in the wiki's sidebar, listing what was opened recently."),
+        ["recent.addToSystem"] = ("Add to the system's recent files", "Also put the files and folders opened in avamux on the system's recent list: the Recent of file managers and file dialogs on Linux (recently-used.xbel), Recent Items on a Mac. Off, avamux leaves that list alone."),
         ["ui.navStyle"] = ("Navigation bar", "Standard shows icons with labels; mini is a slim bar of smaller icons with tooltips."),
         ["theme.name"] = ("Theme", "Colours, shapes and sounds of the whole window."),
         ["theme.accent"] = ("Accent colour", "Empty uses the theme's own accent."),
@@ -167,7 +175,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
 
     private static readonly (string Key, string Title)[] Sections =
     [
-        ("ui", "Window"), ("theme", "Themes"), ("caffeine", "Caffeine"), ("terminal", "Terminals"), ("browser", "Browser panes"), ("watching", "Watching"), ("events", "Events"), ("wiki", "Wiki"),
+        ("ui", "Window"), ("theme", "Themes"), ("caffeine", "Caffeine"), ("terminal", "Terminals"), ("browser", "Browser panes"), ("watching", "Watching"), ("events", "Events"), ("wiki", "Wiki"), ("recent", "Open and Recent"),
         ("logs", "Logs"), ("dashboard", "Dashboard"), ("repositories", "Repositories"), ("ai", "AI Chat"), ("speech", "Speech"),
     ];
 
@@ -177,7 +185,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ("all", "All Settings", Icons.Apps), ("files", "Settings Files", Icons.FolderOpen), ("ui", "Window", Icons.Monitor),
         ("pages", "Pages", Icons.Layers), ("plugins", "Plugins", Icons.Puzzle), ("theme", "Themes", Icons.Palette), ("caffeine", "Caffeine", Icons.Coffee),
         ("terminal", "Terminals", Icons.Console), ("browser", "Browser Panes", Icons.Web), ("watching", "Watching", Icons.Eye),
-        ("events", "Events", Icons.CalendarClock), ("wiki", "Wiki", Icons.BookOpenVariant), ("openwith", "Open with avamux", Icons.OpenInNew),
+        ("events", "Events", Icons.CalendarClock), ("wiki", "Wiki", Icons.BookOpenVariant), ("openwith", "Open with avamux", Icons.OpenInNew), ("recent", "Open and Recent", Icons.History),
         ("logs", "Logs", Icons.TextBoxOutline), ("dashboard", "Dashboard", Icons.ViewDashboard), ("repositories", "Repositories", Icons.SourceBranch),
         ("ai", "AI Chat", Icons.Forum), ("speech", "Speech", Icons.VolumeHigh), ("hotkeys", "Hotkeys", Icons.Key),
     ];
@@ -270,6 +278,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
                 rows.Children.Add(_speechTools);
             }
             if (prefix == "terminal") rows.Children.Add(_terminalProfiles);
+            if (prefix == "recent") rows.Children.Add(Ui.Apply(RecentTools(), c => _filterHidden.Add(c)));
             // The profiles are a list of their own, edited by the card above.
             foreach (var v in all.Where(v => v.Path.StartsWith(prefix + ".", StringComparison.Ordinal) && v.Path != "terminal.profiles")) rows.Children.Add(_rows[v.Path] = BuildRow(v));
             if (prefix == "theme") rows.Children.Add(Ui.Apply(SoundTests(), c => _filterHidden.Add(c)));
@@ -322,6 +331,23 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         App.Services.Ai.Changed += Ui.Debounced(Refresh); // providers added, renamed or removed: the AI dropdowns list them
         Themes.ListChanged += Ui.Debounced(Refresh);
         Refresh();
+    }
+
+    /// <summary>The buttons of Open and Recent: empty the list, take avamux's entries off the system's list.</summary>
+    private Control RecentTools()
+    {
+        var recent = App.Services.Recent;
+        var row = Ui.Row(8,
+            Ui.IconButton(Icons.File, "Pick files to open in avamux", () => _ = OpenFiles.PickFilesAsync(Ui.Owner(this)), "Open File…"),
+            Ui.IconButton(Icons.Delete, "Empty the recent list: files, folders and wiki pages (pinned ones stay)", () =>
+            {
+                var n = recent.Clear();
+                Ui.Toast(this, "Recent list cleared", n == 1 ? "1 item went; pinned ones stayed." : $"{n} items went; pinned ones stayed.");
+            }, "Clear Recent List"));
+        if (recent.SystemList is { } system)
+            row.Children.Add(Ui.IconButton(Icons.Undo, $"Take the entries avamux added off {system.Name} (other apps' entries stay)", () =>
+                Ui.Try(this, () => Ui.Toast(this, "System's recent files", recent.RemoveFromSystem()), "Could not change the system's recent files"), "Remove from System's Recent"));
+        return row;
     }
 
     public bool FocusDefault() => _find.Focus();

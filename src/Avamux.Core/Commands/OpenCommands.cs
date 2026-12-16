@@ -19,7 +19,9 @@ public sealed partial class CommandRegistry
             {
                 var kind = FileKinds.Of(p);
                 var action = kind is null ? null : FileKinds.Pick(kind, FileKinds.ActionsFor(kind, handlers), a.Str("as") ?? s.Config.Settings.OpenWith.For(kind.Id));
-                plan.Add(new JsonObject { ["path"] = p, ["kind"] = kind?.Id ?? "other", ["as"] = action?.Id ?? "preview" });
+                // A file no kind covers: the wiki's preview for audio, video and archives; else a window saying what it is.
+                var other = Wiki.WikiService.KindOf(p) is Wiki.WikiKind.Audio or Wiki.WikiKind.Video or Wiki.WikiKind.Archive ? "preview" : "none";
+                plan.Add(new JsonObject { ["path"] = p, ["kind"] = kind?.Id ?? "other", ["as"] = action?.Id ?? other });
             }
             s.Host.OpenFiles(paths, a.Str("as"));
             s.Host.Activate();
@@ -64,6 +66,74 @@ public sealed partial class CommandRegistry
             [Rest("kinds", "Kinds (see `avamux openwith kinds`), or all.")], async a => J(await s.OpenWith.ApplyAsync(Kinds(a.List("kinds")))));
         Add("openwith remove", "Take avamux out of the system's Open with: everything avamux added, and nothing else. Not possible on macOS (see `avamux openwith status`).",
             [], async _ => J(await s.OpenWith.RemoveAsync()));
+
+        // ---- recent ----
+
+        JsonObject Item(RecentItem i, int n) => new()
+        {
+            ["n"] = n, ["path"] = i.Path, ["group"] = i.Group, ["name"] = i.Name, ["kind"] = i.Kind, ["as"] = i.Action,
+            ["opened"] = i.Opened.ToString("yyyy-MM-dd HH:mm:ss"), ["count"] = i.Count, ["pinned"] = i.Pinned,
+            ["exists"] = RecentFiles.Exists(i, p => s.Wiki.Resolve(p)),
+        };
+        // The numbers `recent list` gives are what `recent open 3` and the others take.
+        IReadOnlyList<RecentItem> Listed(string? group) => s.Recent.Items(group);
+        RecentItem Pick(string which, string? group)
+        {
+            var list = Listed(group);
+            if (int.TryParse(which, out var n)) return n >= 1 && n <= list.Count ? list[n - 1] : throw new ArgumentException($"There is no item {n}: the list has {list.Count}.");
+            var full = which.StartsWith('~') || Path.IsPathRooted(which) || which.StartsWith('.') ? Path.GetFullPath(which.StartsWith("~/") ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), which[2..]) : which) : null;
+            return list.FirstOrDefault(i => i.Path == which || full is not null && i.Path == Path.TrimEndingDirectorySeparator(full))
+                   ?? list.FirstOrDefault(i => i.Name.Equals(which, StringComparison.OrdinalIgnoreCase))
+                   ?? throw new ArgumentException($"'{which}' is not on the recent list (`avamux recent list` shows it).");
+        }
+        static string? Group(string? g) => g?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "all" => null, "file" or "files" => RecentFiles.Files, "folder" or "folders" => RecentFiles.Folders,
+            "wiki" or "pages" or "page" => RecentFiles.Wiki, var other => throw new ArgumentException($"No group '{other}': files, folders or wiki."),
+        };
+        var groupOption = O("group", "Only this group: files, folders or wiki.");
+
+        Add("recent list", "What was opened recently in avamux: files, folders and wiki pages, pinned first, then newest first. The numbers are what the other recent commands take.",
+            [groupOption], a => new JsonArray(Listed(Group(a.Str("group"))).Select((i, n) => (JsonNode)Item(i, n + 1)).ToArray()));
+        Add("recent open", "Open an item of the recent list again, the way it was opened last (a wiki page on the Wiki page).",
+            [P("which", "Its number in `avamux recent list` (with the same --group), its path, or its name.", true), groupOption,
+             O("as", "Open it another way: one of its kind's ways (see `avamux openwith kinds`), or choose to ask.")], a =>
+        {
+            var item = Pick(a.Str("which")!, Group(a.Str("group")));
+            if (!RecentFiles.Exists(item, p => s.Wiki.Resolve(p))) throw new FileNotFoundException($"{item.Path} is not there any more (`avamux recent remove` takes it off the list).");
+            if (item.Group == RecentFiles.Wiki) s.Host.OpenWikiPage(item.Path);
+            else s.Host.OpenFiles([item.Path], a.Str("as") ?? item.Action);
+            s.Host.Activate();
+            return Item(item, 0);
+        });
+        Add("recent remove", "Take an item off the recent list (the file stays where it is).",
+            [P("which", "Its number in `avamux recent list`, its path, or its name.", true), groupOption], a =>
+        {
+            var item = Pick(a.Str("which")!, Group(a.Str("group")));
+            s.Recent.Remove(item.Path, item.Group);
+            return $"Took {item.Name} off the recent list.";
+        });
+        Add("recent pin", "Pin an item of the recent list: it stays at the top, and clearing the list leaves it.",
+            [P("which", "Its number in `avamux recent list`, its path, or its name.", true), groupOption], a =>
+        {
+            var item = Pick(a.Str("which")!, Group(a.Str("group")));
+            s.Recent.Pin(item.Path, true, item.Group);
+            return $"Pinned {item.Name}.";
+        });
+        Add("recent unpin", "Unpin an item of the recent list.",
+            [P("which", "Its number in `avamux recent list`, its path, or its name.", true), groupOption], a =>
+        {
+            var item = Pick(a.Str("which")!, Group(a.Str("group")));
+            s.Recent.Pin(item.Path, false, item.Group);
+            return $"Unpinned {item.Name}.";
+        });
+        Add("recent clear", "Empty the recent list (pinned items stay unless --pinned).",
+            [groupOption, F("pinned", "Take pinned items off too."), F("system", "Also take what avamux added off the system's recent files.")], a =>
+        {
+            var n = s.Recent.Clear(Group(a.Str("group")), a.Flag("pinned"));
+            var said = n == 1 ? "Took 1 item off the recent list." : $"Took {n} items off the recent list.";
+            return a.Flag("system") ? said + " " + s.Recent.RemoveFromSystem() : said;
+        });
 
         static IEnumerable<string> Kinds(IReadOnlyList<string> words) =>
             words.Any(w => w.Equals("all", StringComparison.OrdinalIgnoreCase)) ? FileKinds.All.Select(k => k.Id)

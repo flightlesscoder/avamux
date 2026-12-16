@@ -160,8 +160,12 @@ public sealed class WikiView : UserControl
     private double? _pendingPreviewScroll;
     private DateTime _lastOwnWrite;
 
-    private static WikiService Wiki => App.Services.Wiki;
-    private static UiStateStore State => App.Services.Ui;
+    /// <summary>
+    /// The wiki this view belongs to, kept from when it was made: a save that comes late (an autosave due as the
+    /// window closes) still goes to this wiki's file, whatever <see cref="App.Services"/> is by then (tests make many).
+    /// </summary>
+    private readonly WikiService Wiki = App.Services.Wiki;
+    private readonly UiStateStore State = App.Services.Ui;
     private string _saved => _doc?.Saved ?? "";
     private bool Dirty => _path is not null && _editable && _doc is { Dirty: true };
 
@@ -338,7 +342,19 @@ public sealed class WikiView : UserControl
             // The preview follows, unless this scroll is the editor following the preview.
             if (!_loading && DateTime.UtcNow > _editorQuietUntil) QueueSyncPreview();
         };
-        _autoSave.Tick += (_, _) => { _autoSave.Stop(); if (Dirty) Save(); };
+        _autoSave.Tick += (_, _) => AutoSaveDue();
+        // The window it is in: when that closes, the countdown stops (a closed window keeps its views, timers and all).
+        // A view that goes on in another window (its tab moved out as the window closed) picks the countdown up again.
+        AttachedToVisualTree += (_, _) =>
+        {
+            var window = TopLevel.GetTopLevel(this) as Window;
+            if (ReferenceEquals(window, _window)) return;
+            if (_window is not null) _window.Closed -= WindowClosed;
+            _window = window;
+            _windowClosed = false;
+            if (window is not null) window.Closed += WindowClosed;
+            if (_resumeSave) { _resumeSave = false; _autoSave.Start(); }
+        };
         // Alt+Left / Alt+Right and the mouse's back and forward buttons walk the history.
         AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -547,6 +563,27 @@ public sealed class WikiView : UserControl
         _redoButton.IsEnabled = _editable && undo.CanRedo;
     }
 
+    /// <summary>
+    /// The autosave countdown ran out: saves, unless the window the view was in has closed. That window saved (or gave
+    /// its edits to another tab) on the way out, and a timer left over must not write afterwards.
+    /// </summary>
+    internal void AutoSaveDue()
+    {
+        _autoSave.Stop();
+        if (Dirty && !_windowClosed) Save();
+    }
+
+    private Window? _window;
+    private bool _windowClosed, _resumeSave;
+
+    private void WindowClosed(object? sender, EventArgs e)
+    {
+        _windowClosed = true;
+        _resumeSave = _autoSave.IsEnabled;
+        _autoSave.Stop();
+        if (sender is Window w) w.Closed -= WindowClosed;
+    }
+
     /// <summary>(Re)starts the countdown to saving: it runs out only after the configured time without any change.</summary>
     private void RestartAutoSave()
     {
@@ -664,6 +701,7 @@ public sealed class WikiView : UserControl
         finally { _loading = false; }
         if (_path != found) return; // it could not be read
         State.RememberWiki(found);
+        App.Services.Recent.NoteWiki(found);
         Avamux.Core.Diagnostics.Timeline.Note("wiki page opened", found);
         UpdateTitle();
         ApplyMode();

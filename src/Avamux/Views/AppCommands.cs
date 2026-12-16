@@ -117,7 +117,7 @@ public static class CommandCatalog
     public static readonly IReadOnlyDictionary<string, string> GroupNames = new Dictionary<string, string>
     {
         ["g"] = "Go to page", ["t"] = "Terminals", ["w"] = "Wiki", ["w g"] = "Wiki git", ["r"] = "Repositories",
-        ["a"] = "AI", ["s"] = "Search", ["o"] = "Options and windows", ["r v"] = "Show",
+        ["a"] = "AI", ["s"] = "Search", ["o"] = "Open, options and windows", ["r v"] = "Show",
         ["e"] = "Events", ["W"] = "Watching", ["b"] = "Dashboard", ["l"] = "Logs", ["S"] = "Settings", ["c"] = "Caffeine",
         ["y"] = "System", ["i"] = "C# Interactive", ["G"] = "Git Activity", ["A"] = "AI Workloads", ["B"] = "Browser panes",
         ["d"] = "Data", ["k"] = "Dock", ["p"] = "Ports", ["u"] = "Startup",

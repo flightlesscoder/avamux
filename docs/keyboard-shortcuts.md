@@ -16,6 +16,7 @@ for copy, paste, cut, select all and save, and in browser panes.
 | `.` | Which-key: the actions of the page in front |
 | 1–9 | Which-key, when it asks for a choice: take that one (or type to narrow, Enter takes the first) |
 | Del, F2, Enter, Shift+F10 | Which-key, opened over a list or a tab: act on its selected entry (the panel's bottom row says what each does) |
+| ⌘O, ⇧⌘O | macOS: open a file, a folder in avamux (the File menu; elsewhere which-key `o o`, `o d`, and the Open entry; see [Opening files](opening-files.md)) |
 
 ## Without the mouse
 

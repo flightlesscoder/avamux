@@ -155,6 +155,11 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `openWith.folders` | `terminal` | `terminal`, `repository`, `diskmap` or `choose`. |
 | `openWith.csharp`, `openWith.sql`, `openWith.html`, `openWith.styles`, `openWith.patches` | `editor` | See [the kinds](open-with.md#the-kinds-and-the-ways-to-open-them); `choose` asks. |
 | `openWith.pictures`, `openWith.calendar` | `viewer`, `import` | |
+| **recent** | | [Opening files](opening-files.md#settings) |
+| `recent.enabled`, `recent.limit` | true, 30 | |
+| `recent.navButton` | true | |
+| `recent.showFiles`, `recent.showFolders`, `recent.wikiPages` | true, true, 8 | |
+| `recent.wikiSidebar`, `recent.addToSystem` | false, false | |
 | **speech** | | [Speech](speech.md) |
 | `speech.enabled`, `speech.engine` | false, `kokoro` | |
 | `speech.voice`, `speech.speed`, `speech.volume` | empty (the engine's own), 1.05, 0.85 | |

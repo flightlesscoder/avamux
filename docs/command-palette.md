@@ -65,7 +65,7 @@ shows Events, `e n` adds an event; `g W` shows Watching, `W c` checks every watc
 | `i` | C# Interactive | `y` | System |
 | `c` | Caffeine | `S` | Settings |
 | `s` | Search | `B` | Browser panes |
-| `o` | Options and windows | `d` `k` `p` `u` | Data, Dock, Ports, Startup (when their plugins are on) |
+| `o` | Open, options and windows | `d` `k` `p` `u` | Data, Dock, Ports, Startup (when their plugins are on) |
 | `f` | Focus: where the keyboard is | `n` | Notifications |
 | `m` | The merge tool | | |
 
@@ -91,7 +91,7 @@ the tab narrower or wider.
 `f` find a page…, `F` find a page and open it in a new tab…, `n` new page…, `t` today's note, `w` save, `r` rename or
 move the page…, `D` delete the page…, `T` new tab, `x` close the tab, `]` `[` next and previous tab, `h` `l` back and
 forward, `v` split right, `s` split down, `=` even out splits, `W` move the tab to a new window, `e` edit, `b` edit and
-preview side by side, `p` preview, `E` show or hide the explorer, `#` pages with a tag…, `y` copy the page's path,
+preview side by side, `p` preview, `E` show or hide the explorer, `R` the Recent view (when `recent.wikiSidebar` is on), `#` pages with a tag…, `y` copy the page's path,
 `Y` show it in its folder, `i` insert a picture or file…, `o` `O` follow the link at the caret (here, or in a new tab),
 `+` `-` make the split in front bigger or smaller, `(` `)` the sidebar narrower or wider.
 
@@ -151,7 +151,8 @@ action (the palette), `k` every key.
 `h` `l` back and forward, `+` `-` `0` zoom in, out and back, `d` developer tools, `p` pick an element, `y` copy the
 address, `o` open in the system browser, `x` close the pane, `]` `[` the next or previous pane beside the tab.
 
-**`o`: options and windows.** `b` boss screen, `c` caffeine on or off, `t` theme…, `n` compact navigation,
+**`o`: open, options and windows.** `o` open a file…, `d` open a folder…, `r` open one opened recently… (see
+[Opening files](opening-files.md)), `b` boss screen, `c` caffeine on or off, `t` theme…, `n` compact navigation,
 `f` the wiki's formatting bar, `k` the palette key and mode (Settings), `a` the accent colour…, `m` minimize the window, `M` maximize or
 restore it, `F` full screen, `w` close this window (not the main one), `]` `[` the next and previous avamux window.
 

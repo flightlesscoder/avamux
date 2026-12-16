@@ -340,7 +340,12 @@ public sealed partial class CommandRegistry
             return s.Wiki.Write(path, content.EndsWith('\n') ? content : content + "\n");
         });
         Add("wiki mkdir", "Create a folder.", [P("path", "Folder path.", true)], a => { s.Wiki.CreateFolder(a.Require("path")); return "created"; });
-        Add("wiki move", "Rename or move a page or folder.", [P("from", "Current path.", true), P("to", "New path.", true)], a => s.Wiki.Move(a.Require("from"), a.Require("to")));
+        Add("wiki move", "Rename or move a page or folder.", [P("from", "Current path.", true), P("to", "New path.", true)], a =>
+        {
+            var to = s.Wiki.Move(a.Require("from"), a.Require("to"));
+            s.Recent.RenameWiki(a.Require("from"), to);
+            return to;
+        });
         Add("wiki delete", "Delete a page or folder.", [P("path", "Path.", true)], a => { s.Wiki.Delete(s.Wiki.FindPage(a.Require("path")) ?? a.Require("path")); return "deleted"; });
         Add("wiki search", "Search page text.", [Rest("query", "Text to find.", true)], a =>
             J(s.Wiki.Search(a.Require("query")).Select(h => new { page = h.Path, line = h.Line, text = h.Text })));
