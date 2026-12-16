@@ -134,8 +134,22 @@ public sealed class NeovimSession : IAsyncDisposable
         var changes = ModelChanges.None;
         foreach (var b in batches) changes |= Model.Apply(b);
         var stamp = Interlocked.Exchange(ref _inputStamp, 0);
-        if (stamp != 0) Latency.AddApplied(Stopwatch.GetElapsedTime(stamp));
+        if (stamp != 0)
+        {
+            Latency.AddApplied(Stopwatch.GetElapsedTime(stamp));
+            _appliedStamp = stamp;
+        }
         Redrawn?.Invoke(changes);
+    }
+
+    private long _appliedStamp;
+
+    /// <summary>For the view: when the input the batch just applied answers was sent (0: none), once.</summary>
+    public long TakeAppliedInputStamp()
+    {
+        var s = _appliedStamp;
+        _appliedStamp = 0;
+        return s;
     }
 
     /// <summary>Called by the view when a key or text went to nvim: the next applied flush counts as its answer.</summary>
