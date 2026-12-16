@@ -123,10 +123,14 @@ internal sealed class AvimHost
         while (session.State is SessionState.NotStarted or SessionState.Starting && DateTime.UtcNow < until) await Task.Delay(25);
     }
 
-    /// <summary>Ends nvim (discarding changes) and starts it again.</summary>
+    /// <summary>Ends nvim (discarding changes) and starts it again, with the settings file read again (it may have been edited by hand).</summary>
     public async Task RestartAsync()
     {
         await StopAsync();
+        Settings = AvimSettings.Load(_settingsFile);
+        ParseHostKeys();
+        if (_view is not null) ApplyLook();
+        SettingsSaved?.Invoke();
         Start();
     }
 

@@ -64,7 +64,7 @@ public sealed class NeovimModel
         var a = Highlight(id);
         var fg = a.Fg >= 0 ? a.Fg : DefaultFg;
         var bg = a.Bg >= 0 ? a.Bg : DefaultBg;
-        var sp = a.Sp >= 0 ? a.Sp : (a.Fg >= 0 ? a.Fg : DefaultSp);
+        var sp = a.Sp >= 0 ? a.Sp : DefaultSp;
         return a.Has(HlFlags.Reverse) ? (bg, fg, sp) : (fg, bg, sp);
     }
 

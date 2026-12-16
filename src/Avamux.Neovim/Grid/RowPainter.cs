@@ -63,6 +63,12 @@ public sealed class RowPainter
             if (s.Length == 0 || s == " ") { c++; continue; }
             var attr = model.Highlight(hls[c]);
             var fg = model.Colors(hls[c]).Fg;
+            if (IsBlock(s))
+            {
+                DrawBlock(canvas, s[0], c * cw, cw, ch, fg);
+                c++;
+                continue;
+            }
             var face = Fonts.Face(s, attr.Has(HlFlags.Bold), attr.Has(HlFlags.Italic));
             var n = 0;
             var e = c;
@@ -70,7 +76,7 @@ public sealed class RowPainter
             {
                 var t = text[e];
                 if (t.Length == 0) continue; // the right half of a wide character
-                if (t == " ") break;
+                if (t == " " || IsBlock(t)) break;
                 if (hls[e] != hls[c] && (model.Colors(hls[e]).Fg != fg || model.Highlight(hls[e]).Flags != attr.Flags)) break;
                 if (e != c && Fonts.Face(t, attr.Has(HlFlags.Bold), attr.Has(HlFlags.Italic)) != face) break;
                 n = AddGlyphs(face, t, e * cw, n);
@@ -88,7 +94,8 @@ public sealed class RowPainter
             var e = c + 1;
             while (e < cols && hls[e] == hls[c]) e++;
             var (fg, _, sp) = model.Colors(hls[c]);
-            DrawDecorations(canvas, attr.Flags, c * cw, e * cw, fg, sp);
+            // Without a special colour, lines take the text's colour and undercurl nvim's default special (red).
+            DrawDecorations(canvas, attr.Flags, c * cw, e * cw, fg, attr.Sp >= 0 ? sp : fg, attr.Sp >= 0 ? sp : model.DefaultSp);
             c = e;
         }
         return rec.EndRecording();
@@ -153,6 +160,36 @@ public sealed class RowPainter
         return rec.EndRecording();
     }
 
+    /// <summary>Block elements (▀ ▄ █ ▌ ░ ▚ …), drawn as shapes filling the cell, as terminals do: a font's glyph rarely fills a whole cell, which leaves gaps between rows.</summary>
+    private static bool IsBlock(string s) => s.Length == 1 && s[0] is >= '\u2580' and <= '\u259F';
+
+    private void DrawBlock(SKCanvas canvas, char b, float x, float w, float h, int fg)
+    {
+        _fill.Color = Color(fg);
+        void R(float fx0, float fy0, float fx1, float fy1) =>
+            canvas.DrawRect(SKRect.Create(x + (float)Math.Round(w * fx0), (float)Math.Round(h * fy0), (float)Math.Round(w * fx1) - (float)Math.Round(w * fx0), (float)Math.Round(h * fy1) - (float)Math.Round(h * fy0)), _fill);
+        switch (b)
+        {
+            case '\u2580': R(0, 0, 1, 0.5f); break;
+            case >= '\u2581' and <= '\u2588': R(0, 1 - (b - '\u2580') / 8f, 1, 1); break;
+            case >= '\u2589' and <= '\u258F': R(0, 0, ('\u2590' - b) / 8f, 1); break;
+            case '\u2590': R(0.5f, 0, 1, 1); break;
+            case >= '\u2591' and <= '\u2593':
+                _fill.Color = Color(fg, (byte)(64 * (b - '\u2590')));
+                R(0, 0, 1, 1);
+                break;
+            case '\u2594': R(0, 0, 1, 1 / 8f); break;
+            case '\u2595': R(7 / 8f, 0, 1, 1); break;
+            default:
+                var q = b switch { '\u2596' => 4, '\u2597' => 8, '\u2598' => 1, '\u2599' => 13, '\u259A' => 9, '\u259B' => 7, '\u259C' => 11, '\u259D' => 2, '\u259E' => 6, _ => 14 };
+                if ((q & 1) != 0) R(0, 0, 0.5f, 0.5f);
+                if ((q & 2) != 0) R(0.5f, 0, 1, 0.5f);
+                if ((q & 4) != 0) R(0, 0.5f, 0.5f, 1);
+                if ((q & 8) != 0) R(0.5f, 0.5f, 1, 1);
+                break;
+        }
+    }
+
     private int AddGlyphs(FaceChoice face, string s, float x, int n)
     {
         var font = Fonts.Font(face);
@@ -196,7 +233,7 @@ public sealed class RowPainter
         canvas.DrawText(blob, 0, 0, _text);
     }
 
-    private void DrawDecorations(SKCanvas canvas, HlFlags flags, float x0, float x1, int fg, int sp)
+    private void DrawDecorations(SKCanvas canvas, HlFlags flags, float x0, float x1, int fg, int sp, int curl)
     {
         var t = Fonts.UnderlineThickness;
         var y = Fonts.UnderlinePosition + t / 2;
@@ -226,6 +263,7 @@ public sealed class RowPainter
         }
         if ((flags & HlFlags.Undercurl) != 0)
         {
+            _line.Color = Color(curl);
             // A wave of half-cell periods, below the baseline.
             var amp = Math.Max(1.5f, t * 1.2f);
             var period = Math.Max(4f, Fonts.CellWidth / 2f);
