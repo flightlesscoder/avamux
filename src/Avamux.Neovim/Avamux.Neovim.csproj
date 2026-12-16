@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- avim's Neovim GUI: nvim started with embed, its UI protocol, the grid and the control that draws it. It knows
+       nothing of avamux's services, so it can be tested on its own. Parts are translated from FVim (see
+       THIRD-PARTY-NOTICES.md). Used by the avim plugin, which copies it beside itself. -->
+  <PropertyGroup>
+    <RootNamespace>Avamux.Neovim</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Provided by avamux at run time: not copied beside the plugin. -->
+    <PackageReference Include="Avalonia" Version="12.1.2" ExcludeAssets="runtime" />
+    <PackageReference Include="Avalonia.Skia" Version="12.1.2" ExcludeAssets="runtime" />
+    <PackageReference Include="MessagePack" Version="3.1.12" />
+    <InternalsVisibleTo Include="Avamux.Tests" />
+    <InternalsVisibleTo Include="Avamux.UiTests" />
+    <InternalsVisibleTo Include="Avamux.Plugins.Avim" />
+  </ItemGroup>
+</Project>
