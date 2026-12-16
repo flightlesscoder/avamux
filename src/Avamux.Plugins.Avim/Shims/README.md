@@ -1,7 +1,7 @@
 # Lua shims avim can load into nvim
 
 `hologram/` is hologram.nvim (MIT, see `hologram/LICENSE`; the fork pets.nvim uses, giusgad/hologram.nvim) with
-these changes:
+these changes, which are also on the `ui-img` branch of https://github.com/flightlesscoder/hologram.nvim:
 
 - Terminal codes are written with `nvim_ui_send` (nvim 0.12+), which reaches the UI's terminal, or a GUI that reads
   terminal output, also when nvim's own stdout is not a terminal.
