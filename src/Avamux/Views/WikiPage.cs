@@ -31,7 +31,12 @@ public sealed class WikiWindow : AppWindow
         Page.Opened += p => Title = PageTitle.Compose(p is null ? null : WikiPage.DisplayName(p), "Wiki");
         Page.Emptied += Close;
         Opened += (_, _) => Shown.Add(this);
-        Closing += (_, _) => Page.Leave();
+        Closing += (_, e) =>
+        {
+            // Closed by hand (not avamux quitting): with no tab open in the main window's wiki, its tabs go there.
+            if (!e.Cancel && e.CloseReason == WindowCloseReason.WindowClosing) Page.HandBackToMain();
+            Page.Leave();
+        };
         Closed += (_, _) => Shown.Remove(this);
     }
 
@@ -107,7 +112,8 @@ public sealed class WikiPage : UserControl, IPage
         Focusable = true;
         // Which wiki was used last (this page or a wiki window's): a click or the keyboard anywhere in it.
         AddHandler(GotFocusEvent, (_, _) => MarkUsed(), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(PointerPressedEvent, (_, _) => MarkUsed(), Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerPressedEvent, (_, _) => { _focusQuietUntil = 0; MarkUsed(); }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, (_, _) => _focusQuietUntil = 0, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         // A right-click opens an entry's menu without picking the entry: picking a page opens it, which builds the
         // tree again and takes away the entry the menu was for.
         _tree.AddHandler(PointerPressedEvent, (_, e) =>
@@ -448,11 +454,17 @@ public sealed class WikiPage : UserControl, IPage
     }
 
     private static WeakReference<WikiPage>? _lastUsed;
+    /// <summary>
+    /// Until then the keyboard moving within this page is not the user using it: a tab just left it for another wiki,
+    /// and the tab in front here takes the keyboard back by itself. A click or a key in the page ends it.
+    /// </summary>
+    private long _focusQuietUntil;
     /// <summary>The last wiki made that is not a wiki window's: the main window's.</summary>
     private static WeakReference<WikiPage>? _primary;
 
     private void MarkUsed()
     {
+        if (Environment.TickCount64 < _focusQuietUntil) return;
         if (_lastUsed is null || !_lastUsed.TryGetTarget(out var last) || !ReferenceEquals(last, this)) _lastUsed = new WeakReference<WikiPage>(this);
     }
 
@@ -643,12 +655,53 @@ public sealed class WikiPage : UserControl, IPage
             dest = target;
             dest._active.Add(new WikiTab { Path = path, History = history }, select: true, after: dest._active.Selected);
             dest.ViewChanged();
+            // Where the tab went is the wiki worked in now ("Today's note" opens there).
+            dest.MarkUsed();
             if (TopLevel.GetTopLevel(dest) is Window w) { if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal; w.Activate(); }
         }
         // The new tab has taken the document; this one lets go of it without saving.
         tab.View?.Abandon();
+        _focusQuietUntil = Environment.TickCount64 + 1000;
         from.Remove(tab);
         AfterRemove(from);
+    }
+
+    /// <summary>
+    /// A wiki window closing while the main window's wiki has no tab open: its tabs open there instead, the one in front
+    /// staying in front. That tab's view there takes the open document before this window lets go of it, so unsaved
+    /// edits and undo go along; the others are saved as the window closes and read again when shown.
+    /// </summary>
+    internal void HandBackToMain()
+    {
+        if (!_window) return;
+        var tabs = Groups().SelectMany(g => g.Tabs).Where(t => t.Path is not null).ToList();
+        if (tabs.Count == 0) return;
+        var front = _active.Selected is { Path: not null } selected ? selected : tabs[0];
+        if (Ui.Main is { IsClosing: true }) return;
+        var main = Ui.Main?.MadePage<WikiPage>("wiki") ?? (Ui.Main is null && _primary?.TryGetTarget(out var p) == true ? p : null);
+        if (main is null)
+        {
+            // Not made yet this run: it starts from the layout remembered, so when that holds no tab, they go there.
+            if (Ui.Main is null || State.Data.WikiLayout is not { } saved || HasTabs(saved)) return;
+            var kept = tabs.Select(t => t.Path!).Where(x => !WikiService.IsExternal(x)).ToList();
+            if (kept.Count == 0) return;
+            State.Data.WikiLayout = new WikiLayoutNode { Tabs = kept, Selected = Math.Max(0, kept.IndexOf(front.Path!)), Active = true };
+            State.SaveSoon();
+            return;
+        }
+        if (main._window || TopLevel.GetTopLevel(main) is null || main.Groups().Any(g => g.Tabs.Count > 0)) return;
+        var group = main._active;
+        WikiTab? shown = null;
+        foreach (var t in tabs)
+        {
+            var copy = new WikiTab { Path = t.Path, History = t.View?.History ?? t.History };
+            group.Add(copy, select: false);
+            if (ReferenceEquals(t, front)) shown = copy;
+        }
+        group.Select(shown);
+        main.MarkUsed();
+        main.ViewChanged();
+        static bool HasTabs(WikiLayoutNode n) => n.Tabs.Count > 0 || n.A is { } a && HasTabs(a) || n.B is { } b && HasTabs(b);
     }
 
     /// <summary>The Wiki page in the main window, and every wiki window, other than this one.</summary>

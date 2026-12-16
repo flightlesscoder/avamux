@@ -122,6 +122,22 @@ public class InteractiveTests
         Assert.Contains("terminal new", (IEnumerable<string>)(await repl.RunAsync("avamux.Commands()")).Value!);
         Assert.Equal(0, (await repl.RunAsync("avamux.Terminals.Sessions.Count")).Value);
     }
+
+    [Fact]
+    public async Task Help_spelled_as_on_the_command_line_gives_the_help_text_and_runs_nothing()
+    {
+        using var box = new Sandbox();
+        await using var services = new Avamux.Core.AppServices(box.Paths);
+        var api = new AvamuxApi(services);
+        foreach (var help in new[] { "/?", "-h", "--help", "help" })
+        {
+            var text = (await api.Run("event", "add", help))?.GetValue<string>();
+            Assert.Contains("avamux event add <title>", text);
+            Assert.Contains("--start", text);
+        }
+        Assert.Contains("event timer", (await api.Run("event", "/?"))?.GetValue<string>());
+        Assert.Empty(services.Events.Items);
+    }
 }
 
 public class WikiGitTests

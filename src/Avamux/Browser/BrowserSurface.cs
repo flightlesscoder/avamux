@@ -28,7 +28,7 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
     private readonly Border _crashBar = new() { IsVisible = false, Padding = new Thickness(10, 8) };
     private readonly TextBlock _blank = new() { Text = "", Foreground = Ui.Dim, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private string _initialUrl;
-    private IntPtr _view, _userScript, _dialog;
+    private IntPtr _view, _userScript, _linkScript, _dialog;
     private IntPtr _wkWebView; // macOS: the WKWebView, while Avalonia's adapter has it (not retained by us)
     private readonly List<IntPtr> _initScriptHandles = [];
     private IReadOnlyList<BrowserInitScript> _initScripts = [];
@@ -149,6 +149,8 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
             // (a link in a single-page site, a #fragment, a script's redirect) and notify::uri has the newer one.
             if (_view == IntPtr.Zero && e.Request is { } u) SetUrl(u.ToString());
             if (_view == IntPtr.Zero) { Loading = false; _canBack = Web.CanGoBack; _canForward = Web.CanGoForward; FinishLoad(); _ = RefreshTitleAsync(); }
+            // Without document-start scripts (neither WebKitGTK nor WKWebView), the link status bar comes with each load.
+            if (_view == IntPtr.Zero && _wkWebView == IntPtr.Zero && StatusBarOn) _ = Try(Web.InvokeScript(BrowserService.LinkStatusScript));
             UpdateToolbar();
             if (Viewport is not null) ApplyViewport();
         };
@@ -289,6 +291,11 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
         }
         m.Items.Add(new Separator());
         m.Items.Add(Ui.Item(KeepAlive ? "Stop keeping alive" : "Keep alive while out of view", () => _ = SetKeepAliveAsync(!KeepAlive), icon: Icons.Pin));
+        var statusBar = Ui.Item("Link status bar", () => Ui.Try(this, () => App.Services.Config.Set("browser.statusBar", JsonValue.Create(!StatusBarOn)), "Could not save the setting"));
+        statusBar.ToggleType = MenuItemToggleType.CheckBox;
+        statusBar.IsChecked = StatusBarOn;
+        ToolTip.SetTip(statusBar, "Where a link goes, in the lower-left corner while the pointer is on it (every pane; browser.statusBar in Settings)");
+        m.Items.Add(statusBar);
         if (Placement == "dock") m.Items.Add(Ui.Item("Move to a window", () => BrowserHost.Instance.Move(Id, "window", null), icon: Icons.OpenInNew));
         else if (Terminal is not null) m.Items.Add(Ui.Item("Move back beside the terminal", () => BrowserHost.Instance.Move(Id, "dock", null)));
         m.Items.Add(Ui.Item("New tab", () => BrowserHost.Instance.OpenBeside(this, null), icon: Icons.Plus));
@@ -308,6 +315,7 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
                 _view = view;
                 await WebKitGtk.ConnectAsync(view, this);
                 _userScript = await WebKitGtk.AddUserScriptAsync(view, BrowserService.AgentScript(KeepAlive));
+                if (StatusBarOn) _linkScript = await WebKitGtk.AddUserScriptAsync(view, BrowserService.LinkStatusScript);
                 await InstallInitScriptsAsync();
                 if (Math.Abs(Zoom - 1) > 0.001) await WebKitGtk.SetZoomAsync(view, Zoom);
             }
@@ -408,6 +416,7 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
             // The document-start script carries the setting into later pages; the current page is told directly.
             await WebKitGtk.RemoveUserScriptAsync(_view, _userScript);
             _userScript = await WebKitGtk.AddUserScriptAsync(_view, BrowserService.AgentScript(on));
+            await InstallLinkStatusAsync();
             await InstallInitScriptsAsync(); // after the agent again, so it still sees what they log
         }
         else if (_wkWebView != IntPtr.Zero)
@@ -436,8 +445,39 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
     private void InstallMacScripts()
     {
         var list = new List<(string, bool)> { (BrowserService.AgentScript(KeepAlive), false) };
+        if (StatusBarOn) list.Add((BrowserService.LinkStatusScript, false));
         list.AddRange(_initScripts.Select(s => (s.Source, s.MainFrameOnly)));
         WebKitMac.SetUserScripts(_wkWebView, list);
+    }
+
+    private static bool StatusBarOn => App.Services.Config.Settings.Browser.StatusBar;
+
+    /// <summary>The link status script as a document-start script (WebKitGTK), or not, as browser.statusBar says.</summary>
+    private async Task InstallLinkStatusAsync()
+    {
+        if (_linkScript != IntPtr.Zero) { await WebKitGtk.RemoveUserScriptAsync(_view, _linkScript); _linkScript = IntPtr.Zero; }
+        if (StatusBarOn) _linkScript = await WebKitGtk.AddUserScriptAsync(_view, BrowserService.LinkStatusScript);
+    }
+
+    /// <summary>
+    /// browser.statusBar changed: later pages get the script or not, and the page shown now is told at once (frames
+    /// inside it follow at their next load; while it is off, the app ignores what they send).
+    /// </summary>
+    internal async Task ApplyStatusBarAsync()
+    {
+        var on = StatusBarOn;
+        try
+        {
+            if (_view != IntPtr.Zero)
+            {
+                // Agent, link status, then the init scripts: the order they always run in.
+                await InstallLinkStatusAsync();
+                await InstallInitScriptsAsync();
+            }
+            else if (_wkWebView != IntPtr.Zero) InstallMacScripts();
+            if (_adapterReady) await Web.InvokeScript(on ? BrowserService.LinkStatusScript : "window.__avxLinkStatus&&window.__avxLinkStatus.off()");
+        }
+        catch (Exception ex) { Log.Warn("browser", $"Browser pane {Id}: could not switch the link status bar: {ex.Message}"); }
     }
 
     private async Task InstallInitScriptsAsync()
@@ -627,6 +667,12 @@ public sealed class BrowserSurface : UserControl, IWebKitEvents
                 break;
             case "pick" when DesignMode && m["data"] is JsonObject pick:
                 _ = CopyPickAsync(pick);
+                break;
+            // A link under the pointer in a frame inside the page: the top page's bar shows it (only text, whoever sent it).
+            case "link" when m["top"]?.GetValue<bool>() == false && StatusBarOn:
+                var href = m["href"] is JsonValue hv && hv.TryGetValue<string>(out var text) ? text : null;
+                if (href is { Length: > 2000 }) href = href[..2000];
+                if (_adapterReady) _ = Try(Web.InvokeScript($"window.__avxLinkStatus&&window.__avxLinkStatus.show({BrowserService.Js(href)})"));
                 break;
             // A new document, or the address changed without one (pushState, a #fragment). WebKitGTK says so itself;
             // elsewhere the address is read from the web view, never taken from the message (a page can post its own).

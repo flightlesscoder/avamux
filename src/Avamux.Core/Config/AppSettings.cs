@@ -182,6 +182,11 @@ public sealed class UiSettings
     public string CommandPaletteOtherKey { get; set; } = "";
     /// <summary>How long the which-key panel waits before it shows itself, in milliseconds. Keys typed before then work all the same.</summary>
     public int WhichKeyDelayMs { get; set; } = 250;
+    /// <summary>
+    /// After a command that keeps the which-key panel open to press again (next or previous tab, split, pane…), the
+    /// panel closes once this many milliseconds pass without another key. 0 keeps it open until another key or Esc.
+    /// </summary>
+    public int WhichKeyRepeatCloseMs { get; set; } = 1200;
     /// <summary>The which-key panel gives a little shake when a key does nothing.</summary>
     public bool WhichKeyShake { get; set; } = true;
     /// <summary>What the boss screen pretends to be: spreadsheet or build.</summary>
@@ -300,6 +305,8 @@ public sealed class BrowserSettings
     public bool DeveloperTools { get; set; } = true;
     /// <summary>Set BROWSER in new terminals, so programs that open a web page open it in the tab's browser pane.</summary>
     public bool SetBrowserVariable { get; set; }
+    /// <summary>Show where a link goes in the lower-left corner of a browser pane while the pointer is on it, as browsers do.</summary>
+    public bool StatusBar { get; set; } = true;
 }
 
 /// <summary>

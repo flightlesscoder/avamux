@@ -109,7 +109,17 @@ public sealed class MainWindow : AppWindow
         _nav.SelectionChanged += (_, _) =>
         {
             if (_buildingNav || _nav.SelectedItem is not ListBoxItem { Tag: string key }) return;
-            if (key == "today") Dispatcher.UIThread.Post(OpenToday); else Show(key);
+            if (key != "today") { Show(key); return; }
+            // "Today" is an action, not a page: the entry of the page shown keeps the selection (today's note may
+            // open in a wiki window, leaving this page in front), so the next click on it is a change again.
+            // (Later, not inside the list's own selection change.)
+            Dispatcher.UIThread.Post(() =>
+            {
+                _buildingNav = true;
+                try { _nav.SelectedItem = NavEntry(CurrentPage); }
+                finally { _buildingNav = false; }
+                OpenToday();
+            });
         };
         // Terminals exists from the start so sessions created over IPC have a view to attach to.
         Terminals = new TerminalsPage();

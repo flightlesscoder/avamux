@@ -130,6 +130,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["ui.commandPaletteMode"] = ("Command palette key opens", "palette: type to find a page or an action. whichKey: a menu of keys at the bottom of the window, one level at a time (w, then v, splits the wiki right); Space in it searches instead."),
         ["ui.commandPaletteOtherKey"] = ("Second palette key", "Opens the other one: the palette when the key above opens which-key, and the other way round. Written the same way (Ctrl+Shift+P, Alt Alt); empty for none."),
         ["ui.whichKeyDelayMs"] = ("Which-key delay (ms)", "How long the which-key panel waits before showing itself. Keys typed before then work all the same, so a quick w v never flickers. 0 shows it at once."),
+        ["ui.whichKeyRepeatCloseMs"] = ("Which-key repeat close (ms)", "After Next Tab, Previous Tab and other commands you can press again, the which-key panel closes once this long passes without another key. 0 keeps it open until another key or Esc."),
         ["ui.whichKeyShake"] = ("Which-key shake", "The which-key panel gives a little shake when a key does nothing."),
         ["ui.bossScreen"] = ("Boss screen", "What it pretends to be: a budget spreadsheet, or a build that never quite finishes."),
         ["ui.bossHidesWindows"] = ("Boss screen minimizes other windows", "Also minimize avamux's other windows (detached terminals, the theme editor, …) while it is up."),
@@ -141,6 +142,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["browser.externalSites"] = ("Sites for the system browser", "Links to these always open in the system browser: host names or *.example.com, separated by commas."),
         ["browser.developerTools"] = ("Developer tools", "The Web Inspector in browser panes (F12). Applies to panes opened afterwards."),
         ["browser.setBrowserVariable"] = ("Set BROWSER in terminals", "Programs that open a web page (a login, a dev server's --open) open it in the tab's browser pane. Applies to new terminals."),
+        ["browser.statusBar"] = ("Link status bar", "While the pointer is on a link in a browser pane, where it goes shows in the pane's lower-left corner, as in other browsers."),
         ["caffeine.graceMinutes"] = ("Minutes awake after terminals finish", "\"While terminals are busy\" keeps the computer awake this long after the last one goes quiet."),
         ["caffeine.keepDisplayOn"] = ("Keep the screen on", "Stop the screen blanking or locking too, not just the computer sleeping."),
     };

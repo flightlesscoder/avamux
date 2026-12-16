@@ -27,6 +27,10 @@ Panes are not restored when avamux restarts, as terminals are not.
 - The Web Inspector: F12, Ctrl+Shift+I, or the bug button, which gets a red dot when the page has thrown errors. The
   inspector docks inside the pane when the pane is at least 750 px wide, and opens in a window of its own otherwise.
   `browser.developerTools` switches it off.
+- A link status bar: while the pointer is on a link (or the keyboard is), where it goes shows in the pane's lower-left
+  corner, and moves to the right when the pointer comes near it. Links inside frames show there too. The page draws it
+  (the native web view sits above anything avamux draws), as an element outside `<body>` in a closed shadow root.
+  `browser.statusBar`, the pane's ⋮ menu, or `B s` switches it off and on for every pane.
 
 The full list of keys is in [Keyboard shortcuts](keyboard-shortcuts.md#browser-panes).
 
@@ -124,6 +128,7 @@ main page, and `avamux browser messages` lists what the main page received (orig
 | `browser.externalSites` | empty | Sites that always open in the system browser. |
 | `browser.developerTools` | true | The Web Inspector, for panes opened afterwards. |
 | `browser.setBrowserVariable` | false | Set `BROWSER` in new terminals. |
+| `browser.statusBar` | true | Show where a link goes in the pane's lower-left corner while the pointer is on it. |
 
 Pages' data (cookies, storage, cache) and screenshots are kept under `browser/` in the data folder.
 

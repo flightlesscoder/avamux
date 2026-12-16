@@ -292,10 +292,30 @@ public sealed class WhichKeyWindow : Window
             _repeating = true;
             _ = CommandCatalog.RunAsync(command, _ctx, activate: false);
             Fill();
+            CloseAfterRepeat();
             return;
         }
         _closing = true;
         CommandCatalog.WhenActive(_owner, Close, () => _ = CommandCatalog.RunAsync(command, _ctx));
+    }
+
+    /// <summary>Counts repeats, so a wait for the panel to close is cancelled by the next key.</summary>
+    private int _repeatWait;
+
+    /// <summary>
+    /// After a repeatable command, the panel closes by itself once <c>ui.whichKeyRepeatCloseMs</c> passes without
+    /// another press of it (another key, or leaving the group, ends the wait too). A task and not a DispatcherTimer,
+    /// so headless tests see it.
+    /// </summary>
+    private void CloseAfterRepeat()
+    {
+        var wait = ++_repeatWait;
+        var ms = App.Services.Config.Settings.Ui.WhichKeyRepeatCloseMs;
+        if (ms <= 0) return;
+        _ = Task.Delay(Math.Min(ms, 60_000)).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+        {
+            if (wait == _repeatWait && _repeating && !_closing && IsVisible) Close();
+        }), TaskScheduler.Default);
     }
 
     // ---- choosing ----
