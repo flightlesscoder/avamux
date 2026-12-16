@@ -94,6 +94,10 @@ folder:
 | Use 'guifont' | `useGuifont` | Whether nvim's `'guifont'` changes the font. |
 | Option is Alt (Meta) | `macOptionIsMeta` | macOS: Option + a key goes to nvim as `<M-…>` instead of typing a character. Shown on macOS only. |
 | Keys avamux keeps | `hostKeys` | Keys that do not go to nvim (`["Ctrl+PageUp", "Ctrl+PageDown"]`). |
+| Pictures from terminal plugins | `images` | avim acts as a terminal for what nvim and plugins send it: see [Pictures](#pictures). On by default. |
+| Terminal name | `terminalName` | What avim answers when asked which terminal it is (XTVERSION). Default `avim`. |
+| snacks.nvim: treat avim as kitty | `snacksAsKitty` | Sets `SNACKS_KITTY=1` for nvim, unless **Environment** sets it. On by default. |
+| hologram.nvim: use avim's copy | `hologramShim` | Loads avim's copy of hologram.nvim in place of yours: see [Pictures](#pictures). Off by default. |
 
 Changes to the font, the mouse and the keys apply at once. The rest apply when nvim starts again: **Restart nvim**
 does that (unsaved changes are lost), as does `avamux avim restart`, which also reads the file again after you edit it
@@ -107,6 +111,40 @@ found as in your terminal. **Environment** in the settings comes after all of th
 
 Your config can tell it runs in avim: `g:avim` is 1 from the start (`if vim.g.avim then … end`), and `g:avim_channel`
 is the RPC channel avim talks to nvim on.
+
+## Pictures
+
+avim shows pictures that nvim and its plugins send, in two ways.
+
+**As a terminal.** Plugins that draw pictures in a terminal use the kitty graphics protocol, and since nvim 0.12 they
+can send it to the UI with `nvim_ui_send()`. avim tells nvim it is a terminal (it attaches with `stdout_tty`), answers
+the questions nvim and plugins ask a terminal (the background colour, the cursor position, the terminal's name, the
+cell size in pixels), and shows what the kitty graphics protocol sends: pictures placed at the cursor and Unicode
+placeholders, PNG or raw pixels, sent directly, in chunks or as a file. This is what nvim 0.13's `vim.ui.img` uses,
+and `:checkhealth vim.health` then says "Graphics protocol: supported". Switch **Pictures from terminal plugins** off
+and nvim treats avim as a GUI again (no terminal output, no pictures from terminal plugins).
+
+**As GUI events.** nvim's pull request [#41287](https://github.com/neovim/neovim/pull/41287) proposes `ext_images`:
+`vim.ui.img` sends a GUI the picture and where it goes (`img_data`, `img_set`, `img_del`) instead of kitty codes. avim
+supports it, and asks for it when nvim offers it, so an nvim built from that branch draws its pictures through it.
+Released nvims do not have it yet.
+
+Plugins:
+
+- **`vim.ui.img`** (nvim 0.13 and later): works either way.
+- **[snacks.nvim](https://github.com/folke/snacks.nvim)'s images** (pictures in markdown and other files, image
+  files, previews in the picker): snacks recognises terminals by name, so **snacks.nvim: treat avim as kitty** sets
+  `SNACKS_KITTY=1` for nvim. snacks asks the terminal for its cell size only through the terminal device, so it
+  assumes 9×18 pixels in avim; pictures are sized for that.
+- **[hologram.nvim](https://github.com/edluffy/hologram.nvim)**, and what draws with it, such as
+  [pets.nvim](https://github.com/giusgad/pets.nvim): hologram writes to the terminal device directly, which a GUI
+  does not have, and fails. Switch on **hologram.nvim: use avim's copy**: avim then loads its own copy of hologram
+  (see `src/Avamux.Plugins.Avim/Shims/`) before your config, in place of yours, and it shows pictures with
+  `vim.ui.img`. That needs nvim 0.13 or later.
+
+`avamux avim stats` has an `images` part: how many pictures avim holds, how many are placed, their size, and the
+last error. `AVIM_TRACE_UI_SEND=<file>` in avamux's environment writes what nvim sends as a terminal, and avim's
+answers, to that file.
 
 ## Quitting
 
@@ -140,8 +178,8 @@ with real key presses, a key reached the screen in about 9 ms (95th percentile 1
 - nvim's externalised UI (`ext_cmdline`, `ext_popupmenu`, `ext_messages`, `ext_multigrid`): nvim draws its command
   line, completion menu, messages and windows itself, in the grid.
 - Ligatures: each character is drawn in its cell, so `->` stays two characters.
-- Pictures: nvim 0.13's `vim.ui.img` (and image plugins) draw with the kitty graphics protocol, which only a terminal
-  has. `:checkhealth` says "Graphics protocol: not supported by this terminal" in avim, and pictures are not shown.
+- Pictures: no sixel or iTerm2 image protocol, no kitty animation frames, and no shared-memory transfers. Pictures
+  placed with kitty codes stay where they were drawn until they are moved or deleted, as in a terminal.
 - avim is not restored after avamux restarts, and the session is not saved for you (`:mksession` and session plugins
   still work).
 
