@@ -36,6 +36,8 @@ public sealed class NeovimSession : IAsyncDisposable
 
     public NvimStartOptions Options { get; }
     public NeovimModel Model { get; } = new();
+    /// <summary>Whether this nvim has the ext_images UI events (and avim asked for them).</summary>
+    public bool ExtImages { get; private set; }
     public SessionState State { get; private set; } = SessionState.NotStarted;
     public SessionEnd? End { get; private set; }
     public NvimInstall? Install => _process?.Install;
@@ -83,7 +85,10 @@ public sealed class NeovimSession : IAsyncDisposable
         rpc.Start();
         try
         {
-            ChannelId = await Api.ChannelIdAsync().WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            var (channel, uiOptions) = await Api.ApiInfoAsync().WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            ChannelId = channel;
+            // nvim's proposed image events (neovim PR #41287): asked for whenever this nvim has them.
+            ExtImages = uiOptions.Contains("ext_images");
             await Api.SetVarAsync("avim_channel", ChannelId).ConfigureAwait(false);
             // Before attaching, so the first option_set can be told from nvim's own default.
             try
@@ -93,7 +98,9 @@ public sealed class NeovimSession : IAsyncDisposable
                     _dispatch(() => Model.GuiFontDefault = d);
             }
             catch (NvimException) { }
-            await Api.UiAttachAsync(Math.Max(cols, 2), Math.Max(rows, 2)).ConfigureAwait(false);
+            var extra = new Dictionary<string, object?>();
+            if (ExtImages) extra["ext_images"] = true;
+            await Api.UiAttachAsync(Math.Max(cols, 2), Math.Max(rows, 2), extra).ConfigureAwait(false);
             State = SessionState.Running;
         }
         catch (Exception e) when (e is NvimException or TimeoutException)

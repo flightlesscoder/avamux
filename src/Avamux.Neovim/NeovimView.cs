@@ -32,6 +32,8 @@ public sealed class NeovimView : Control
     private RowPainter? _painter;
     private SKPicture?[] _rows = [];
     private SKPicture? _cursor;
+    private SKPicture? _overlay;
+    private long _overlayVersion = -1;
     private bool _cursorOn = true;
     private int _blinkPhase; // 0 wait, 1 on, 2 off
     private (int Cols, int Rows) _sentSize;
@@ -170,10 +172,17 @@ public sealed class NeovimView : Control
     /// <summary>Shows a session that is (or will be) started elsewhere.</summary>
     public void Attach(NeovimSession session)
     {
-        if (_session is not null) _session.Redrawn -= OnRedrawn;
+        if (_session is not null)
+        {
+            _session.Redrawn -= OnRedrawn;
+            _session.Model.Images.ImageReady -= OnImageReady;
+        }
         _session = session;
         session.Redrawn += OnRedrawn;
+        session.Model.Images.ImageReady += OnImageReady;
         _rows = [];
+        _overlay = null;
+        _overlayVersion = -1;
         _cursor = null;
         _sentSize = default;
         _activeGuiFont = "";
@@ -209,6 +218,11 @@ public sealed class NeovimView : Control
         for (var r = 0; r < grid.Height; r++)
             if (grid.IsDirty(r) || _rows[r] is null) _rows[r] = _painter.Paint(model, r, width);
         grid.ClearDirty();
+        if (model.Images.Version != _overlayVersion || (changes & (ModelChanges.Size | ModelChanges.Font)) != 0)
+        {
+            _overlayVersion = model.Images.Version;
+            _overlay = model.Images.Direct.Count == 0 ? null : _painter.PaintOverlay(model, width, grid.Height * _fonts.CellHeight);
+        }
         _cursor = _painter.PaintCursor(model, IsFocused);
         if ((changes & (ModelChanges.Cursor | ModelChanges.Mode | ModelChanges.Cells)) != 0) RestartBlink();
         if ((changes & ModelChanges.Cursor) != 0) CursorMoved();
@@ -216,6 +230,15 @@ public sealed class NeovimView : Control
         _drawStamp = _session!.TakeAppliedInputStamp();
         InvalidateVisual();
     }
+
+    /// <summary>An image finished decoding (on the thread pool): repaint what shows it.</summary>
+    private void OnImageReady(Images.ImageKey key) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_session?.Model is not { } m) return;
+        m.Images.MarkDecoded();
+        m.MarkPlaceholderRows();
+        OnRedrawn(ModelChanges.Images);
+    }, DispatcherPriority.Render);
 
     private void ApplyGuiFont(NeovimModel model)
     {
@@ -245,6 +268,7 @@ public sealed class NeovimView : Control
         _fonts = new FontSet(spec, Scale, lineSpace);
         _painter = new RowPainter(_fonts);
         _rows = new SKPicture?[_rows.Length];
+        _overlayVersion = -1;
         _session?.Model.Grid.MarkAllDirty();
         if (_session?.State == SessionState.Running)
         {
@@ -270,10 +294,10 @@ public sealed class NeovimView : Control
         _drawStamp = 0;
         var preedit = _preeditPicture;
         context.Custom(new GridDrawOp(new Rect(Bounds.Size), (SKPicture?[])_rows.Clone(), _fonts.CellWidth, _fonts.CellHeight, _fonts.Scale,
-            RowPainter.Color(bg), preedit ?? (showCursor ? _cursor : null), model.CursorRow, model.CursorCol, stamp, _session.Latency));
+            RowPainter.Color(bg), _overlay, preedit ?? (showCursor ? _cursor : null), model.CursorRow, model.CursorCol, stamp, _session.Latency));
     }
 
-    private sealed class GridDrawOp(Rect bounds, SKPicture?[] rows, int cellW, int cellH, double scale, SKColor bg, SKPicture? cursor, int cursorRow, int cursorCol, long stamp, LatencyStats stats) : ICustomDrawOperation
+    private sealed class GridDrawOp(Rect bounds, SKPicture?[] rows, int cellW, int cellH, double scale, SKColor bg, SKPicture? overlay, SKPicture? cursor, int cursorRow, int cursorCol, long stamp, LatencyStats stats) : ICustomDrawOperation
     {
         private int _drawn;
         public Rect Bounds => bounds;
@@ -294,6 +318,7 @@ public sealed class NeovimView : Control
                 canvas.DrawRect(0, 0, (float)Math.Ceiling(bounds.Width * scale), (float)Math.Ceiling(bounds.Height * scale), paint);
             for (var r = 0; r < rows.Length; r++)
                 if (rows[r] is { } pic) canvas.DrawPicture(pic, 0, r * cellH);
+            if (overlay is not null) canvas.DrawPicture(overlay);
             if (cursor is not null) canvas.DrawPicture(cursor, cursorCol * cellW, cursorRow * cellH);
             canvas.Restore();
             stats.AddRender(Stopwatch.GetElapsedTime(started));
@@ -521,6 +546,7 @@ public sealed class NeovimView : Control
         if (_fonts is null) return bmp;
         for (var r = 0; r < _rows.Length; r++)
             if (_rows[r] is { } pic) canvas.DrawPicture(pic, 0, r * _fonts.CellHeight);
+        if (_overlay is not null) canvas.DrawPicture(_overlay);
         if (_cursor is not null && _session is { } s) canvas.DrawPicture(_cursor, s.Model.CursorCol * _fonts.CellWidth, s.Model.CursorRow * _fonts.CellHeight);
         return bmp;
     }

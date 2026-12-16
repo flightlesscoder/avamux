@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
 using Avamux.Neovim.Rpc;
@@ -126,6 +127,33 @@ public static class Parser
             case "bell": r.Skip(); into.Add(Signal.Bell); return true;
             case "visual_bell": r.Skip(); into.Add(Signal.VisualBell); return true;
             case "flush": r.Skip(); into.Add(Signal.Flush); return true;
+            case "img_data":
+            {
+                var n = r.ReadArrayHeader();
+                var id = r.ReadInt64();
+                var data = n > 1 ? ReadBytes(ref r) : [];
+                SkipRest(ref r, n, 2);
+                into.Add(new ImgData(id, data));
+                return true;
+            }
+            case "img_set":
+            {
+                var n = r.ReadArrayHeader();
+                var id = r.ReadInt64();
+                var o = n > 1 ? MsgPack.Read(ref r) as Dictionary<string, object?> : null;
+                SkipRest(ref r, n, 2);
+                into.Add(ReadImgSet(id, o ?? []));
+                return true;
+            }
+            case "img_del": into.Add(new ImgDel(ReadSingleLong(ref r))); return true;
+            case "ui_send":
+            {
+                var n = r.ReadArrayHeader();
+                var data = n > 0 ? ReadBytes(ref r) : [];
+                SkipRest(ref r, n, 1);
+                into.Add(new UiSend(data));
+                return true;
+            }
             // Sent by nvim but with nothing to do for a single-grid GUI.
             case "set_icon" or "update_menu" or "suspend" or "win_viewport" or "win_viewport_margins" or "msg_set_pos" or "screenshot" or "chdir_" or "restart":
                 return false;
@@ -228,6 +256,39 @@ public static class Parser
             }
         }
         return new ModeInfo(name, shortName, shape, pct == 0 ? 100 : pct, attr, wait, on, off);
+    }
+
+    /// <summary>
+    /// A string or binary value as its raw bytes. nvim sends image data and terminal output as msgpack strings that
+    /// need not be UTF-8, so they must not go through a .NET string.
+    /// </summary>
+    internal static byte[] ReadBytes(ref MessagePackReader r)
+    {
+        switch (r.NextMessagePackType)
+        {
+            case MessagePackType.String:
+                return r.ReadStringSequence() is { } s ? s.ToArray() : [];
+            case MessagePackType.Binary:
+                return r.ReadBytes() is { } b ? b.ToArray() : [];
+            default:
+                r.Skip();
+                return [];
+        }
+    }
+
+    private static ImgSet ReadImgSet(long id, Dictionary<string, object?> o)
+    {
+        int? Int(string k) => o.TryGetValue(k, out var v) && v is long or int or double ? (int)MsgPack.ToLong(v) : null;
+        var isVirtual = o.TryGetValue("virtual", out var virt) && virt is true;
+        return new ImgSet(id, isVirtual, Int("row") ?? 0, Int("col") ?? 0, Int("width"), Int("height"), Int("zindex") ?? 0);
+    }
+
+    private static long ReadSingleLong(ref MessagePackReader r)
+    {
+        var n = r.ReadArrayHeader();
+        var v = r.ReadInt64();
+        SkipRest(ref r, n, 1);
+        return v;
     }
 
     private static int ReadSingleInt(ref MessagePackReader r)

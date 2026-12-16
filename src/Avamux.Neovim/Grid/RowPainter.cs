@@ -1,3 +1,4 @@
+using Avamux.Neovim.Images;
 using Avamux.Neovim.Redraw;
 using Avamux.Neovim.Text;
 using SkiaSharp;
@@ -53,6 +54,9 @@ public sealed class RowPainter
             start = end;
         }
 
+        // Image placeholder cells: the tile of the image they stand for (over the cell's background).
+        DrawPlaceholders(canvas, model, text, hls, cols, cw, ch);
+
         // Text, by runs of the same face and colour.
         canvas.Save();
         canvas.ClipRect(new SKRect(0, 0, width, ch));
@@ -60,7 +64,7 @@ public sealed class RowPainter
         while (c < cols)
         {
             var s = text[c];
-            if (s.Length == 0 || s == " ") { c++; continue; }
+            if (s.Length == 0 || s == " " || Placeholders.Is(s)) { c++; continue; }
             var attr = model.Highlight(hls[c]);
             var fg = model.Colors(hls[c]).Fg;
             if (IsBlock(s))
@@ -76,7 +80,7 @@ public sealed class RowPainter
             {
                 var t = text[e];
                 if (t.Length == 0) continue; // the right half of a wide character
-                if (t == " " || IsBlock(t)) break;
+                if (t == " " || IsBlock(t) || Placeholders.Is(t)) break;
                 if (hls[e] != hls[c] && (model.Colors(hls[e]).Fg != fg || model.Highlight(hls[e]).Flags != attr.Flags)) break;
                 if (e != c && Fonts.Face(t, attr.Has(HlFlags.Bold), attr.Has(HlFlags.Italic)) != face) break;
                 n = AddGlyphs(face, t, e * cw, n);
@@ -100,6 +104,86 @@ public sealed class RowPainter
         }
         return rec.EndRecording();
     }
+
+    private readonly SKPaint _image = new() { IsAntialias = true };
+    private static readonly SKSamplingOptions Sampling = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+
+    /// <summary>
+    /// Draws the image tile of each placeholder cell (kitty's Unicode placeholders, nvim's virtual placements): the
+    /// image is fitted into the placement's Cols×Rows cells keeping its shape, centred, and each cell shows its part.
+    /// Cells of unknown or not yet decoded images keep their background.
+    /// </summary>
+    private void DrawPlaceholders(SKCanvas canvas, NeovimModel model, ReadOnlySpan<string> text, ReadOnlySpan<int> hls, int cols, int cw, int ch)
+    {
+        Placeholders.RowReader? reader = null;
+        for (var c = 0; c < cols; c++)
+        {
+            var s = text[c];
+            if (reader is null)
+            {
+                if (!Placeholders.Is(s)) continue;
+                reader = new Placeholders.RowReader();
+            }
+            var attr = model.Highlight(hls[c]);
+            if (reader.Next(s, attr.Fg, attr.Sp) is not { } cell) continue;
+            if (!model.Images.TryVirtual(cell.ImageId, cell.PlacementId, out var p, out var img, out var key) || img.Image is not { } full) continue;
+            var boxW = (float)p.Cols * cw;
+            var boxH = (float)p.Rows * ch;
+            var scale = Math.Min(boxW / full.Width, boxH / full.Height);
+            var dw = full.Width * scale;
+            var dh = full.Height * scale;
+            var scenes = model.Images;
+            if (img.ImageFor((int)Math.Round(dw), (int)Math.Round(dh), () => scenes.RaiseReady(key)) is not { } image) continue;
+            var x0 = c * cw - cell.Col * cw + (boxW - dw) / 2;
+            var y0 = -cell.Row * ch + (boxH - dh) / 2;
+            canvas.Save();
+            canvas.ClipRect(new SKRect(c * cw, 0, (c + 1) * cw, ch));
+            canvas.DrawImage(image, new SKRect(x0, y0, x0 + dw, y0 + dh), Sampling, _image);
+            canvas.Restore();
+        }
+    }
+
+    /// <summary>
+    /// Records the direct placements (images at fixed cells, drawn over all text), lowest z first, clipped to the
+    /// grid. A size missing in cells comes from the image's pixels; with one of the two given, the shape is kept.
+    /// </summary>
+    public SKPicture PaintOverlay(NeovimModel model, float width, float height)
+    {
+        var cw = Fonts.CellWidth;
+        var ch = Fonts.CellHeight;
+        using var rec = new SKPictureRecorder();
+        var canvas = rec.BeginRecording(new SKRect(0, 0, width, height));
+        canvas.ClipRect(new SKRect(0, 0, model.Grid.Width * cw, model.Grid.Height * ch));
+        foreach (var p in model.Images.Direct)
+        {
+            if (model.Images.Get(p.Image) is not { Image: { } full } img) continue;
+            var src = p.Source is { } sr ? new SKRect(sr.Left, sr.Top, sr.Right, sr.Bottom) : new SKRect(0, 0, full.Width, full.Height);
+            if (src.Width <= 0 || src.Height <= 0) continue;
+            var (w, h) = ExtentPixels(p.Cols, p.Rows, src.Width, src.Height, cw, ch);
+            var image = full;
+            if (p.Source is null)
+            {
+                var scenes = model.Images;
+                var key = p.Image;
+                if (img.ImageFor((int)Math.Round(w), (int)Math.Round(h), () => scenes.RaiseReady(key)) is not { } scaled) continue;
+                image = scaled;
+                src = new SKRect(0, 0, image.Width, image.Height);
+            }
+            var x = p.Col * cw + p.OffsetX;
+            var y = p.Row * ch + p.OffsetY;
+            canvas.DrawImage(image, src, new SKRect(x, y, x + w, y + h), Sampling, _image);
+        }
+        return rec.EndRecording();
+    }
+
+    /// <summary>The drawn size in pixels of an image placed with an optional size in cells (kitty's rules).</summary>
+    public static (float W, float H) ExtentPixels(int? cols, int? rows, float srcW, float srcH, int cw, int ch) => (cols, rows) switch
+    {
+        ({ } c, { } r) => (c * cw, r * ch),
+        ({ } c, null) => (c * cw, c * cw * srcH / srcW),
+        (null, { } r) => (r * ch * srcW / srcH, r * ch),
+        _ => (srcW, srcH),
+    };
 
     /// <summary>Records the cursor's cell: a block in the cursor's colours, a bar, or an outline when the view has no keyboard.</summary>
     /// <summary>

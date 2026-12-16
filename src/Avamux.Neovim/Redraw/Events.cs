@@ -67,3 +67,20 @@ public sealed record HlAttr(int Fg, int Bg, int Sp, HlFlags Flags, int Blend)
 public sealed record ModeInfo(string Name, string ShortName, CursorShape Shape, int CellPercentage, int AttrId, int BlinkWait, int BlinkOn, int BlinkOff);
 
 public enum CursorShape { Block, Horizontal, Vertical }
+
+// Images (nvim's proposed ext_images UI events, neovim PR #41287, and raw terminal data for the kitty graphics route).
+
+/// <summary>img_data: the encoded bytes (PNG) of image <see cref="Id"/>, transmitted once; the same id again replaces them.</summary>
+public sealed record ImgData(long Id, byte[] Data) : RedrawEvent;
+
+/// <summary>
+/// img_set: places image <see cref="Id"/>, replacing its placement. Virtual placements are drawn at U+10EEEE placeholder
+/// cells of the grid; direct ones at <see cref="Row"/>, <see cref="Col"/> (0-based cells), over the grid.
+/// </summary>
+public sealed record ImgSet(long Id, bool Virtual, int Row, int Col, int? Width, int? Height, int ZIndex) : RedrawEvent;
+
+/// <summary>img_del: removes image <see cref="Id"/>, its placement and data.</summary>
+public sealed record ImgDel(long Id) : RedrawEvent;
+
+/// <summary>ui_send: bytes nvim or a plugin wrote for "the terminal" (sent only to UIs that attached with stdout_tty).</summary>
+public sealed record UiSend(byte[] Data) : RedrawEvent;

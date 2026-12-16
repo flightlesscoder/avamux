@@ -30,10 +30,17 @@ public sealed class NvimApi(RpcChannel rpc)
     public Task<object?> SetVarAsync(string name, object? value) => rpc.CallAsync("nvim_set_var", name, value);
 
     /// <summary>[channel id, api metadata].</summary>
-    public async Task<long> ChannelIdAsync()
+    public async Task<long> ChannelIdAsync() => (await ApiInfoAsync().ConfigureAwait(false)).Channel;
+
+    /// <summary>This channel's id and the UI options (ext_*) this nvim knows.</summary>
+    public async Task<(long Channel, IReadOnlySet<string> UiOptions)> ApiInfoAsync()
     {
         var info = await rpc.CallAsync("nvim_get_api_info").ConfigureAwait(false) as object?[];
-        return info is { Length: > 0 } ? MsgPack.ToLong(info[0]) : 0;
+        var channel = info is { Length: > 0 } ? MsgPack.ToLong(info[0]) : 0;
+        var options = new HashSet<string>();
+        if (info is { Length: > 1 } && info[1] is Dictionary<string, object?> meta && meta.GetValueOrDefault("ui_options") is object?[] list)
+            foreach (var o in list) if (o is string name) options.Add(name);
+        return (channel, options);
     }
 
     /// <summary>The mode, as { mode = "n", blocking = false }.</summary>
