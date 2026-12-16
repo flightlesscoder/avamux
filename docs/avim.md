@@ -139,8 +139,19 @@ Plugins:
 - **[hologram.nvim](https://github.com/edluffy/hologram.nvim)**, and what draws with it, such as
   [pets.nvim](https://github.com/giusgad/pets.nvim): hologram writes to the terminal device directly, which a GUI
   does not have, and fails. Switch on **hologram.nvim: use avim's copy**: avim then loads its own copy of hologram
-  (see `src/Avamux.Plugins.Avim/Shims/`) before your config, in place of yours, and it shows pictures with
-  `vim.ui.img`. That needs nvim 0.13 or later.
+  (see `src/Avamux.Plugins.Avim/Shims/`) before your config, in place of yours. It sends its pictures with
+  `nvim_ui_send`, or with `vim.ui.img` when avim takes them as `ext_images` events. That needs nvim 0.12 or later.
+
+### What it looks like
+
+Taken in avim with the plugins as their authors ship them (snacks.nvim, pets.nvim and hologram.nvim, through avim's
+copy of hologram); the pictures were made for the purpose.
+
+| | |
+|---|---|
+| ![vim.ui.img pictures over :checkhealth, which says "Graphics protocol: supported"](screenshots/avim/01-vim-ui-img-and-checkhealth.png)<br>nvim 0.13: three `vim.ui.img` pictures, and `:checkhealth` finds the graphics protocol. | ![snacks.nvim drawing a markdown file's pictures below their links](screenshots/avim/02-snacks-markdown-pictures.png)<br>nvim 0.13: snacks.nvim draws a markdown file's pictures inline, with Unicode placeholders. |
+| ![snacks.nvim's file picker previewing a picture](screenshots/avim/03-snacks-picker-preview.png)<br>nvim 0.13: snacks.nvim's picker previews a picture. Its dimmed backdrop hides the pictures behind it (see below). | ![Five pets.nvim pets walking along the bottom of the window](screenshots/avim/04-pets-nvim.png)<br>nvim 0.13: pets.nvim, unchanged, with **hologram.nvim: use avim's copy** on. |
+| ![vim.ui.img pictures placed in a buffer, in the editor and on the screen](screenshots/avim/05-ext-images-placements.png)<br>nvim built from PR #41287: `vim.ui.img` pictures sent as `ext_images` events, in a buffer (it scrolls with the text), in the editor and on the screen. | ![snacks.nvim's markdown pictures and pets.nvim's pets on one screen](screenshots/avim/06-both-routes-at-once.png)<br>nvim built from PR #41287: both ways at once. snacks.nvim sends kitty codes, pets.nvim's pets come as `ext_images` events. |
 
 `avamux avim stats` has an `images` part: how many pictures avim holds, how many are placed, their size, and the
 last error. `AVIM_TRACE_UI_SEND=<file>` in avamux's environment writes what nvim sends as a terminal, and avim's
@@ -178,6 +189,8 @@ with real key presses, a key reached the screen in about 9 ms (95th percentile 1
 - nvim's externalised UI (`ext_cmdline`, `ext_popupmenu`, `ext_messages`, `ext_multigrid`): nvim draws its command
   line, completion menu, messages and windows itself, in the grid.
 - Ligatures: each character is drawn in its cell, so `->` stays two characters.
+- Pictures behind a blended float (`winblend`, such as snacks.nvim's picker backdrop) are not shown, as in a
+  terminal: blending changes the colour of their placeholder cells, and that colour names the picture.
 - Pictures: no sixel or iTerm2 image protocol, no kitty animation frames, and no shared-memory transfers. Pictures
   placed with kitty codes stay where they were drawn until they are moved or deleted, as in a terminal.
 - avim is not restored after avamux restarts, and the session is not saved for you (`:mksession` and session plugins
