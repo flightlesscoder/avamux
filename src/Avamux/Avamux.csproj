@@ -45,6 +45,8 @@
       <_McpPluginFiles Include="$(_McpPluginDir)**/*" Exclude="$(_McpPluginDir)*.runtimeconfig.json;$(_McpPluginDir)linux-*/**;$(_McpPluginDir)osx-*/**;$(_McpPluginDir)win-*/**" />
       <_AvimPluginFiles Include="$(_AvimPluginDir)**/*" Exclude="$(_AvimPluginDir)*.runtimeconfig.json;$(_AvimPluginDir)linux-*/**;$(_AvimPluginDir)osx-*/**;$(_AvimPluginDir)win-*/**" />
     </ItemGroup>
+    <!-- Each time afresh, so nothing a former build left (another system's files, say) ships with it. -->
+    <RemoveDir Directories="$(OutDir)plugins-available/data;$(OutDir)plugins-available/mcp;$(OutDir)plugins-available/avim" />
     <Copy SourceFiles="@(_DataPluginFiles)" DestinationFiles="@(_DataPluginFiles->'$(OutDir)plugins-available/data/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_McpPluginFiles)" DestinationFiles="@(_McpPluginFiles->'$(OutDir)plugins-available/mcp/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_AvimPluginFiles)" DestinationFiles="@(_AvimPluginFiles->'$(OutDir)plugins-available/avim/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />

@@ -222,7 +222,8 @@ it needs into `plugins/<id>/`) and uninstalls them.
 Some plugins come with avamux but are not installed until someone wants them, because they bring what few people need:
 they are listed under **Ready to install**, with an Install button (`avamux plugin available`, `avamux plugin install
 <id>`). [Data](data.md), [MCP tools](mcp.md) and [avim](avim.md) are three. They live in `plugins-available/` beside avamux; installing one copies it into the
-plugins folder.
+plugins folder. When avamux is updated, an installed one is updated with it at the next start (its settings and
+data, in `plugin-data/<id>/`, stay).
 
 Switching one off takes what it added away at once. .NET cannot unload an assembly, so its code stays in memory until
 avamux restarts; the list says so. Which plugins are off (and which of those that start off were switched on) is kept in `plugins.json` in the data folder.

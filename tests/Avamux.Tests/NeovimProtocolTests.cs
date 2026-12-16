@@ -238,8 +238,9 @@ public class NeovimProtocolTests
         var closed = new TaskCompletionSource<RpcClosed>();
         var rpc = new RpcChannel(input, Stream.Null) { Redraw = e => { lock (got) got.AddRange(e); } };
         rpc.Closed += c => closed.TrySetResult(c);
-        rpc.Start();
+        // Asked before reading starts: the canned reply comes first in the stream (nvim's never comes before the request).
         var call = rpc.CallAsync("nvim_get_mode");
+        rpc.Start();
         Assert.Equal("ok", await call.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(RpcCloseKind.Ended, (await closed.Task.WaitAsync(TimeSpan.FromSeconds(5))).Kind);
         Assert.Equal(5, got.Count);

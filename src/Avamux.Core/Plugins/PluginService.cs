@@ -172,6 +172,7 @@ public sealed class PluginService
     private void ScanFolder()
     {
         var dir = _app.Paths.PluginsDir;
+        RefreshShipped();
         foreach (var dll in Directory.EnumerateFiles(dir, "*.dll")) LoadDll(dll, dll);
         foreach (var sub in Directory.EnumerateDirectories(dir).Where(d => !Path.GetFileName(d).StartsWith('.')))
             LoadFolder(sub);
@@ -515,6 +516,47 @@ public sealed class PluginService
 
     private static string CustomPagesPath(string path) =>
         path.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..]) : path;
+
+    /// <summary>
+    /// Brings plugins that ship with avamux (installed from plugins-available) up to date with this avamux, before
+    /// anything is loaded: installing copies them once, and an avamux update would otherwise leave the old copy running
+    /// against the new avamux. A copy whose DLL, dependency list or plugin.json differ from the shipped ones is replaced.
+    /// Its settings and data are in plugin-data/, so they stay.
+    /// </summary>
+    internal void RefreshShipped()
+    {
+        if (!Directory.Exists(AvailableDir) || !Directory.Exists(_app.Paths.PluginsDir)) return;
+        foreach (var shipped in Directory.EnumerateDirectories(AvailableDir))
+        {
+            try
+            {
+                if (JsonUtil.Parse(File.ReadAllText(Path.Combine(shipped, "plugin.json"))) is not JsonObject o
+                    || o["id"]?.GetValue<string>() is not { Length: > 0 } id || o["assembly"]?.GetValue<string>() is not { Length: > 0 } assembly) continue;
+                var target = Path.Combine(_app.Paths.PluginsDir, string.Concat(id.Split(Path.GetInvalidFileNameChars())).Replace(':', '-'));
+                var installed = Path.Combine(target, "plugin.json");
+                if (!File.Exists(installed) || JsonUtil.Parse(File.ReadAllText(installed)) is not JsonObject mine || mine["id"]?.GetValue<string>() != id) continue;
+                var stem = Path.GetFileNameWithoutExtension(assembly);
+                if (new[] { assembly, stem + ".deps.json", "plugin.json" }.All(f => SameFile(Path.Combine(shipped, f), Path.Combine(target, f)))) continue;
+                var fresh = target + ".updating";
+                if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+                Directory.CreateDirectory(fresh);
+                CopyFolder(shipped, fresh);
+                Directory.Delete(target, true);
+                Directory.Move(fresh, target);
+                Log.Info("plugin", $"Updated {o["name"]?.GetValue<string>() ?? id} to the one this avamux ships.");
+            }
+            catch (Exception ex) { Log.Warn("plugin", $"Could not update the plugin in {Path.GetFileName(shipped)} from plugins-available: {ex.Message}"); }
+        }
+    }
+
+    private static bool SameFile(string a, string b)
+    {
+        var ea = File.Exists(a);
+        if (ea != File.Exists(b)) return false;
+        if (!ea) return true;
+        if (new FileInfo(a).Length != new FileInfo(b).Length) return false;
+        return File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
+    }
 
     private static void CopyFolder(string from, string to)
     {
