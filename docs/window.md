@@ -12,6 +12,8 @@ The navigation bar down the side holds every page, then your [custom pages](cust
 - `ui.navStyle`: `standard` (icons with labels) or `mini` (small icons with tooltips).
 - `ui.startPage`: the page avamux opens on (`terminals`).
 - The AI Chat and AI Workloads pages can be taken out of the navigation with `ai.chat` and `ai.workloads`.
+- **Today** opens today's note, and **Open** opens a menu of Open File…, Open Folder… and what was opened lately;
+  files dropped on Open open in avamux. `recent.navButton` takes Open out. See [Opening files](opening-files.md).
 - A page that wants you gets a dot on its entry, and some show a short badge.
 - `avamux app nav <page>` switches page from the command line. Some pages take a part after a colon:
   `avamux app nav workloads:models`.

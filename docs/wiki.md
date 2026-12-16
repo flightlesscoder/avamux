@@ -53,6 +53,8 @@ prints where that is.
 - **Explorer**: the page in front is selected in the sidebar's tree, wherever it was opened from (Search, a link, a
   command), and folders holding it open to show it. Enter on a page in the tree opens it and puts the keyboard in its
   editor.
+- **Recent**: with `recent.wikiSidebar` on, a Recent view beside Explorer and Tags lists the files, folders and wiki
+  pages opened lately ([Opening files](opening-files.md#the-recent-view-in-the-wiki)).
 - **Sidebar**: drag the line between the folder tree and the editor to make it wider or narrower; the chevron at its
   top right (or Ctrl+Shift+E) folds it away, and the sidebar button at the start of the top-left tabs brings it back.
   Its width and whether it is folded are remembered.

@@ -106,6 +106,8 @@ public static class Icons
     public static readonly StreamGeometry Sparkles = StreamGeometry.Parse("M19,1L17.74,3.75L15,5L17.74,6.26L19,9L20.25,6.26L23,5L20.25,3.75M9,4L6.5,9.5L1,12L6.5,14.5L9,20L11.5,14.5L17,12L11.5,9.5M19,15L17.74,17.74L15,19L17.74,20.25L19,23L20.25,20.25L23,19L20.25,17.74");
     public static readonly StreamGeometry Download = StreamGeometry.Parse("M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z");
     public static readonly StreamGeometry Coffee = StreamGeometry.Parse("M2,21H20V19H2M20,8H18V5H20M20,3H4V13A4,4 0 0,0 8,17H14A4,4 0 0,0 18,13V10H20A2,2 0 0,0 22,8V5C22,3.89 21.1,3 20,3Z");
+    public static readonly StreamGeometry History = StreamGeometry.Parse("M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3");
+    public static readonly StreamGeometry FileQuestion = StreamGeometry.Parse("M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M13,19H11V17H13V19M15.07,12.25L14.17,13.17C13.45,13.9 13,14.5 13,16H11V15.5C11,14.39 11.45,13.39 12.17,12.67L13.41,11.41C13.78,11.05 14,10.55 14,10C14,8.89 13.1,8 12,8A2,2 0 0,0 10,10H8A4,4 0 0,1 12,6A4,4 0 0,1 16,10C16,10.88 15.64,11.67 15.07,12.25Z");
 
     /// <summary>Every icon by name, in lower case with dashes: "source-branch", "chart-line".</summary>
     public static readonly IReadOnlyDictionary<string, Geometry> Named = typeof(Icons)

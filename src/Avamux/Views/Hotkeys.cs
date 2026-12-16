@@ -46,6 +46,7 @@ public static class Hotkeys
                 E("Which-key, when it asks for a choice: take one (or type to narrow, then Enter)", "1…9"),
                 E("Which-key: every key (and avamux key list)", "?"),
                 E("Which-key, opened over a list or tab: act on its selected entry", "Del", "F2", "Enter", "Shift+F10"),
+                .. mac ? [E("Open a file, a folder in avamux (the File menu; elsewhere which-key o o, o d)", "⌘O", "⇧⌘O")] : Array.Empty<Entry>(),
             ]),
             new("Without the mouse", "A tooltip shows when the keyboard reaches a control.",
             [

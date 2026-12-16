@@ -241,3 +241,50 @@ public sealed class WikiEditorMarksTests
         if (dir is not null) before.Save(Path.Combine(dir, "wiki-marks.png"));
     }
 }
+
+/// <summary>
+/// Saves go to the view's own wiki and only while it is in a window. A leftover autosave from a closed window used to
+/// write into the next wiki made (tests make one each), which made a table test fail about half the time.
+/// </summary>
+public sealed class WikiLateSaveTests
+{
+    private static WikiHarness Make(string text) => new(h => File.WriteAllText(h.Full("Stock.md"), text), open: "Stock.md");
+
+    private static void TypeAtEnd(WikiHarness h, string text)
+    {
+        h.Editor.TextArea.Focus();
+        h.Editor.CaretOffset = h.Editor.Document.TextLength;
+        h.Type(text);
+    }
+
+    [AvaloniaFact]
+    public void An_autosave_due_after_the_window_closed_writes_nothing()
+    {
+        WikiView view;
+        string first;
+        using (var a = Make("# First\n"))
+        {
+            TypeAtEnd(a, "not saved yet");
+            view = a.Page.ActiveView!;
+            first = a.Full("Stock.md");
+        } // the window closes with the autosave still due (and the harness deletes the first wiki)
+
+        using var b = Make("# Second\n");
+        view.AutoSaveDue();
+        b.Settle();
+        Assert.False(File.Exists(first)); // not written again, anywhere
+        Assert.Equal("# Second\n", File.ReadAllText(b.Full("Stock.md")));
+        Assert.Equal("# Second\n", b.Text);
+    }
+
+    [AvaloniaFact]
+    public void A_view_saves_to_its_own_wiki_while_another_is_the_current_one()
+    {
+        using var a = Make("# First\n");
+        TypeAtEnd(a, "typed in the first");
+        using var b = Make("# Second\n"); // App.Services is the second wiki's now
+        a.Page.ActiveView!.AutoSaveDue();
+        Assert.Equal("# First\ntyped in the first", File.ReadAllText(a.Full("Stock.md")));
+        Assert.Equal("# Second\n", File.ReadAllText(b.Full("Stock.md")));
+    }
+}

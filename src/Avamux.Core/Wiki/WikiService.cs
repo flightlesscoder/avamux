@@ -81,11 +81,18 @@ public sealed partial class WikiService
     {
         var full = System.IO.Path.GetFullPath(fullPath);
         // A file in the wiki is the wiki's own page.
-        if (PathSafety.Relative(Root, full) is var inside && inside != ".." && !inside.StartsWith("../", StringComparison.Ordinal) && !System.IO.Path.IsPathRooted(inside)) return inside;
+        if (InWiki(full) is { } inside) return inside;
         var folder = System.IO.Path.GetDirectoryName(full) ?? throw new ArgumentException($"'{fullPath}' has no folder.");
         var id = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(folder)))[..12];
         lock (_external) _external[id] = folder;
         return ExternalPrefix + id + "/" + System.IO.Path.GetFileName(full);
+    }
+
+    /// <summary>The wiki path of a file or folder inside the wiki (given its full path), or null for one outside it.</summary>
+    public string? InWiki(string fullPath)
+    {
+        var inside = PathSafety.Relative(Root, System.IO.Path.GetFullPath(fullPath));
+        return inside != ".." && inside != "." && !inside.StartsWith("../", StringComparison.Ordinal) && !System.IO.Path.IsPathRooted(inside) ? inside : null;
     }
 
     public WikiNode Tree() => Build(new DirectoryInfo(Root));

@@ -72,7 +72,12 @@ public sealed class WikiPage : UserControl, IPage
     private readonly Border _treeHost;
     private readonly WikiTagsPane _tagsPane;
     private readonly DockPanel _explorer;
-    private readonly Button _explorerTab, _tagsTab;
+    private readonly Button _explorerTab, _tagsTab, _recentTab;
+    /// <summary>The Recent view (Settings → Open and Recent → Recent view in the wiki's sidebar).</summary>
+    private readonly RecentList _recentPane;
+    /// <summary>The pane tabs' labels: the tabs not chosen drop theirs when the sidebar is too narrow for all three.</summary>
+    private readonly Dictionary<Button, TextBlock> _tabLabels = [];
+    private StackPanel _tabRow = null!;
     /// <summary>A window's tabs (rather than the Wiki page in the main window): its layout is not remembered, and its sidebar starts folded away.</summary>
     private readonly bool _window;
     private bool _windowSidebar;
@@ -174,6 +179,8 @@ public sealed class WikiPage : UserControl, IPage
         _tagsPane = new WikiTagsPane((page, line) => Open(page, line));
         _explorerTab = PaneTab(Icons.FileTree, "Explorer", "The wiki's folders and files", "explorer");
         _tagsTab = PaneTab(Icons.Tag, "Tags", "Every #tag in the wiki, and the pages carrying each", "tags");
+        _recentTab = PaneTab(Icons.History, "Recent", "Files, folders and wiki pages opened recently", "recent");
+        _recentPane = new RecentList(this);
         var paneSwitch = new Border
         {
             Padding = new Thickness(6, 4, 6, 0), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1),
@@ -182,18 +189,19 @@ public sealed class WikiPage : UserControl, IPage
                 Children =
                 {
                     Ui.Apply(Ui.IconButton(Icons.ChevronLeft, "Hide the sidebar (Ctrl+Shift+E)", () => ToggleSidebar(false)), b => b.VerticalAlignment = VerticalAlignment.Top).Dock(Dock.Right),
-                    Ui.Row(2, _explorerTab, _tagsTab),
+                    (_tabRow = Ui.Apply(Ui.Row(1, _explorerTab, _tagsTab, _recentTab), r => r.ClipToBounds = true)),
                 },
             },
         };
         _treeHost = new Border
         {
             Background = Ui.Tk("bgSide"),
-            Child = new DockPanel { Children = { paneSwitch.Dock(Dock.Top), new Panel { Children = { _explorer, _tagsPane } } } },
+            Child = new DockPanel { Children = { paneSwitch.Dock(Dock.Top), new Panel { Children = { _explorer, _tagsPane, _recentPane } } } },
         };
         Regions.Mark(_treeHost, "Sidebar", () =>
         {
             if (_tagsPane.IsVisible) return Regions.FocusFirst(_tagsPane);
+            if (_recentPane.IsVisible) return _recentPane.FocusFirst() || Regions.FocusFirst(_recentPane);
             var item = _tree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(i => i.IsSelected) ?? _tree.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault();
             return item?.Focus(NavigationMethod.Directional) ?? _tree.Focus(NavigationMethod.Tab);
         });
@@ -217,6 +225,18 @@ public sealed class WikiPage : UserControl, IPage
             Name = o => (o as WikiNode)?.Path,
         });
         ShowPane(State.Data.WikiPane);
+        _tabRow.SizeChanged += (_, _) => FitPaneTabs();
+        // The Recent view comes and goes with its setting.
+        var recentSetting = Ui.Debounced(() =>
+        {
+            var on = App.Services.Config.Settings.Recent.WikiSidebar;
+            if (_recentTab.IsVisible == on) return;
+            _recentTab.IsVisible = on;
+            if (!on && _recentPane.IsVisible) ShowPane("explorer");
+            else FitPaneTabs();
+        });
+        AttachedToVisualTree += (_, _) => { App.Services.Config.Changed += recentSetting; recentSetting(); };
+        DetachedFromVisualTree += (_, _) => App.Services.Config.Changed -= recentSetting;
         _layout.Children.Add(_treeHost);
         _layout.Children.Add(_sidebarSplitter.At(0, 1));
         _layout.Children.Add(_workspace.At(0, 2));
@@ -260,22 +280,51 @@ public sealed class WikiPage : UserControl, IPage
 
     private Button PaneTab(Geometry icon, string label, string tip, string pane)
     {
-        var b = new Button { Classes = { "tab" }, Padding = new Thickness(10, 4), Content = Ui.Row(5, new PathIcon { Data = icon, Width = 12, Height = 12 }, new TextBlock { Text = label, FontSize = 12.5 }) };
+        var text = new TextBlock { Text = label, FontSize = 12.5 };
+        var b = new Button { Classes = { "tab" }, Padding = new Thickness(7, 4), Content = Ui.Row(4, new PathIcon { Data = icon, Width = 12, Height = 12 }, text) };
+        _tabLabels[b] = text;
         ToolTip.SetTip(b, tip);
         b.Click += (_, _) => ShowPane(pane);
         return b;
     }
 
-    /// <summary>Shows the folder tree ("explorer") or the Tags view in the left pane, and remembers the choice.</summary>
+    /// <summary>Shows the folder tree ("explorer"), the Tags view or the Recent view in the left pane, and remembers the choice.</summary>
     public void ShowPane(string pane)
     {
-        var tags = pane == "tags";
-        _explorer.IsVisible = !tags;
-        _tagsPane.IsVisible = tags;
-        _explorerTab.Classes.Set("on", !tags);
-        _tagsTab.Classes.Set("on", tags);
-        if (State.Data.WikiPane != (tags ? "tags" : "explorer")) { State.Data.WikiPane = tags ? "tags" : "explorer"; State.SaveSoon(); }
+        // The Recent view only while its setting is on.
+        if (pane == "recent" && !App.Services.Config.Settings.Recent.WikiSidebar) pane = "explorer";
+        if (pane is not ("tags" or "recent")) pane = "explorer";
+        _explorer.IsVisible = pane == "explorer";
+        _tagsPane.IsVisible = pane == "tags";
+        _recentPane.IsVisible = pane == "recent";
+        _recentTab.IsVisible = App.Services.Config.Settings.Recent.WikiSidebar;
+        _explorerTab.Classes.Set("on", pane == "explorer");
+        _tagsTab.Classes.Set("on", pane == "tags");
+        _recentTab.Classes.Set("on", pane == "recent");
+        if (State.Data.WikiPane != pane) { State.Data.WikiPane = pane; State.SaveSoon(); }
+        FitPaneTabs();
     }
+
+    /// <summary>
+    /// The pane tabs with their labels when they fit beside the chevron; else the tabs not chosen show only their
+    /// icon (their tooltips still say what they are).
+    /// </summary>
+    private void FitPaneTabs()
+    {
+        if (_tabRow is null || _tabRow.Bounds.Width <= 0) return;
+        foreach (var label in _tabLabels.Values) label.IsVisible = true;
+        var needed = 0.0;
+        foreach (var tab in _tabLabels.Keys.Where(t => t.IsVisible))
+        {
+            tab.Measure(Size.Infinity);
+            needed += tab.DesiredSize.Width + _tabRow.Spacing;
+        }
+        if (needed <= _tabRow.Bounds.Width) return;
+        foreach (var (tab, label) in _tabLabels) label.IsVisible = tab.Classes.Contains("on");
+    }
+
+    /// <summary>Gives the keyboard to the Recent view's first entry.</summary>
+    public void FocusRecent() => Avalonia.Threading.Dispatcher.UIThread.Post(() => _recentPane.FocusFirst());
 
     /// <summary>Switches the left pane to Tags and lists the pages carrying <paramref name="tag"/>.</summary>
     public void ShowTag(string tag)
@@ -288,6 +337,10 @@ public sealed class WikiPage : UserControl, IPage
     internal WikiTagsPane TagsPane => _tagsPane;
     /// <summary>Whether the left pane shows the tags (rather than the folders).</summary>
     public bool IsShowingTags => _tagsPane.IsVisible;
+    /// <summary>Whether the left pane shows the folder tree (rather than Tags or Recent).</summary>
+    public bool IsShowingExplorer => _explorer.IsVisible;
+    internal RecentList RecentPane => _recentPane;
+    internal Button RecentTab => _recentTab;
 
     /// <summary>
     /// A see-through selection in the accent colour: the markdown's own colours stay readable under it (links are
@@ -1134,6 +1187,7 @@ public sealed class WikiPage : UserControl, IPage
             WikiDocument.SaveDirty(node.Path, node.IsFolder);
             var moved = Wiki.Move(node.Path, to.Trim().Trim('/'));
             State.RenameWiki(node.Path, moved);
+            App.Services.Recent.RenameWiki(node.Path, moved);
             // Every tab showing it (here and in other windows) follows.
             WikiDocument.Move(node.Path, moved, node.IsFolder);
             BuildTree();
@@ -1150,6 +1204,7 @@ public sealed class WikiPage : UserControl, IPage
             WikiDocument.Deleting(node.Path, node.IsFolder);
             Wiki.Delete(node.Path);
             State.ForgetWiki(node.Path);
+            App.Services.Recent.ForgetWiki(node.Path);
         }, "Could not delete");
     }
 }

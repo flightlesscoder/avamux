@@ -68,6 +68,11 @@ internal static class Cli
             a["file"] = new JsonArray(mediaFiles.Select(f => f!.GetValue<string>()).Where(f => f.Length > 0).Select(f => (JsonNode)Path.GetFullPath(f)).ToArray());
         if (cmd.Name is "open" && a["paths"] is JsonArray openPaths)
             a["paths"] = new JsonArray(openPaths.Select(f => f!.GetValue<string>()).Where(f => f.Length > 0).Select(f => (JsonNode)Path.GetFullPath(f)).ToArray());
+        // A path given to the recent commands is relative to here too (a number or a name is left as it is).
+        if (cmd.Name.StartsWith("recent ", StringComparison.Ordinal) && a["which"] is JsonValue wv && wv.TryGetValue<string>(out var which)
+            && !Path.IsPathRooted(which) && !which.StartsWith('~')
+            && (which.StartsWith("./", StringComparison.Ordinal) || which.StartsWith("../", StringComparison.Ordinal) || which.Contains('/') && (File.Exists(which) || Directory.Exists(which))))
+            a["which"] = Path.GetFullPath(which);
         if (cmd.Name is "browser upload" && a["files"] is JsonArray files)
             a["files"] = new JsonArray(files.Select(f => (JsonNode)Path.GetFullPath(f!.GetValue<string>())).ToArray());
         // The terminal tab this runs in, so browser commands act on the pane beside it.

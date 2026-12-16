@@ -191,10 +191,21 @@ internal static partial class BuiltInCommands
         W("mode.preview", "Preview Mode", "p", p => p.SetMode(2), Icons.Eye),
         W("explorer", "Show or Hide the Explorer", "E", p =>
         {
-            if (p.SidebarShown && p.IsShowingTags) { p.ShowPane("explorer"); return; }
+            if (p.SidebarShown && !p.IsShowingExplorer) { p.ShowPane("explorer"); return; }
             p.ToggleSidebar(null);
             if (p.SidebarShown) p.ShowPane("explorer");
         }, Icons.FileTree, words: ["sidebar", "tree", "folders"]),
+        W("recent", "Recent in the Sidebar", "R", p =>
+        {
+            if (!App.Services.Config.Settings.Recent.WikiSidebar)
+            {
+                Ui.Toast(p, "The wiki's Recent view is off", "Settings → Open and Recent → Recent view in the wiki's sidebar switches it on. Open Recent… (o r) lists the same.");
+                return;
+            }
+            if (!p.SidebarShown) p.ToggleSidebar(true);
+            p.ShowPane("recent");
+            p.FocusRecent();
+        }, Icons.History, words: ["sidebar", "recent", "history"]),
         new()
         {
             Id = "wiki.tags", Title = "Pages with a Tag…", Topic = WikiTopic, Icon = Icons.Tag, Keys = "w #", Page = "wiki", PickTitle = "Which tag?", Words = ["sidebar", "tags"],
@@ -359,6 +370,30 @@ internal static partial class BuiltInCommands
 
     private static IEnumerable<AppCommand> Options() =>
     [
+        new()
+        {
+            Id = "open.file", OpensWindow = true, Title = "Open File…", Topic = "Open", Icon = Icons.File, Keys = "o o", Words = ["open", "document", "browse"],
+            Run = c => OpenFiles.PickFilesAsync(c.Window),
+        },
+        new()
+        {
+            Id = "open.folder", OpensWindow = true, Title = "Open Folder…", Topic = "Open", Icon = Icons.FolderOpen, Keys = "o d", Words = ["open", "directory", "project"],
+            Run = c => OpenFiles.PickFolderAsync(c.Window),
+        },
+        new()
+        {
+            Id = "open.recent", Title = "Open Recent…", Topic = "Open", Icon = Icons.History, Keys = "o r", PickTitle = "Open which?", Words = ["open", "recent", "history", "files"],
+            Pick = _ =>
+            {
+                var (outside, wiki) = App.Services.Recent.Shown();
+                var items = outside.Concat(wiki).Select(i => new PickItem(i.Name, i,
+                    i.Group == Avamux.Core.OpenWith.RecentFiles.Wiki ? "Wiki · " + i.Path : i.Path,
+                    i.Group switch { Avamux.Core.OpenWith.RecentFiles.Folders => Icons.Folder, Avamux.Core.OpenWith.RecentFiles.Wiki => Icons.BookOpenVariant, _ => Icons.File })).ToList();
+                if (items.Count == 0) Ui.Toast(null, "Nothing opened recently", App.Services.Config.Settings.Recent.Enabled ? "What you open in avamux shows here." : "The recent list is off (Settings → Open and Recent).");
+                return items;
+            },
+            Run = c => c.Picked?.Value is Avamux.Core.OpenWith.RecentItem item ? OpenFiles.OpenRecentAsync(item) : Task.CompletedTask,
+        },
         AppCommand.Of("options.boss", "Boss Screen", "Window", Icons.Monitor, "o b", _ => Ui.Main?.ToggleBoss(null)),
         AppCommand.Of("options.caffeine", "Caffeine On or Off", "Caffeine", Icons.Coffee, "o c", c =>
         {

@@ -261,8 +261,8 @@ public sealed class KeyboardTests
         {
             Assert.Equal("terminals", main.CurrentPage);
             Assert.True(main.FocusNav());
-            // Search, Today, Settings.
-            for (var i = 0; i < 3; i++) main.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+            // Search, Today, Open, Settings.
+            for (var i = 0; i < 4; i++) main.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
             Run();
             Assert.Equal("terminals", main.CurrentPage); // only the highlight moved
             var focused = main.FocusManager?.GetFocusedElement() as ListBoxItem;

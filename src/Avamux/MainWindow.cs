@@ -19,6 +19,7 @@ public sealed class MainWindow : AppWindow
         new("terminals", "Terminals", "Terminals", Icons.Console),
         new("search", "Search", "Search everything", Icons.Magnify),
         new("today", "Today", "Open today's daily note in the wiki", Icons.CalendarToday),
+        new("open", "Open", "Open a file or folder, or one opened recently\nDrop files or folders here to open them", Icons.FolderOpen),
         new("settings", "Settings", "Settings", Icons.Cog),
         new("watching", "Watching", "Watching", Icons.Eye),
         new("events", "Events", "Events", Icons.CalendarClock),
@@ -108,17 +109,18 @@ public sealed class MainWindow : AppWindow
         Regions.Mark(_pageHost, "Page", () => _pages.GetValueOrDefault(CurrentPage) is { } p && Regions.FocusFirst(p));
         _nav.SelectionChanged += (_, _) =>
         {
-            if (_buildingNav || _nav.SelectedItem is not ListBoxItem { Tag: string key }) return;
-            if (key != "today") { Show(key); return; }
-            // "Today" is an action, not a page: the entry of the page shown keeps the selection (today's note may
-            // open in a wiki window, leaving this page in front), so the next click on it is a change again.
+            if (_buildingNav || _nav.SelectedItem is not ListBoxItem { Tag: string key } entry) return;
+            if (!IsAction(key)) { Show(key); return; }
+            // "Today" and "Open" are actions, not pages: the entry of the page shown keeps the selection (today's
+            // note may open in a wiki window, leaving this page in front), so the next click on it is a change again.
             // (Later, not inside the list's own selection change.)
             Dispatcher.UIThread.Post(() =>
             {
                 _buildingNav = true;
                 try { _nav.SelectedItem = NavEntry(CurrentPage); }
                 finally { _buildingNav = false; }
-                OpenToday();
+                if (key == "open") OpenMenu.Show(entry);
+                else OpenToday();
             });
         };
         // Terminals exists from the start so sessions created over IPC have a view to attach to.
@@ -202,7 +204,7 @@ public sealed class MainWindow : AppWindow
 
     /// <summary>The pages in the navigation, in its order: key, name and icon (the command palette's "Go to").</summary>
     public IReadOnlyList<(string Key, string Label, Geometry Icon)> Destinations() =>
-        NavItems.Where(i => IsShown(i.Key) && i.Key != "today").Select(i => (i.Key, i.Tip.Split(':')[0], (Geometry)i.Icon))
+        NavItems.Where(i => IsShown(i.Key) && !IsAction(i.Key)).Select(i => (i.Key, i.Tip.Split(':')[0], (Geometry)i.Icon))
             .Concat(Plugins.Pages().Select(p => (PluginKey(p.Page), p.Page.Name, PluginIcon(p.Page))))
             .Concat(Custom.Pages.Where(p => p.Enabled).Select(p => (p.Key, p.Name, (Geometry)CustomPages.IconFor(p)))).ToList();
 
@@ -212,8 +214,11 @@ public sealed class MainWindow : AppWindow
         if (IsCustom(key)) return Custom.Find(key) is { Enabled: true };
         if (IsPlugin(key)) return Plugins.FindPage(key) is not null;
         var ai = App.Services.Config.Settings.Ai;
-        return key switch { "chat" => ai.Chat, "workloads" => ai.Workloads, _ => true };
+        return key switch { "chat" => ai.Chat, "workloads" => ai.Workloads, "open" => App.Services.Config.Settings.Recent.NavButton, _ => true };
     }
+
+    /// <summary>Entries of the navigation that do something rather than show a page.</summary>
+    private static bool IsAction(string key) => key is "today" or "open";
 
     private static bool IsCustom(string key) => key.StartsWith(CustomPage.KeyPrefix, StringComparison.Ordinal);
     private static bool IsPlugin(string key) => key.StartsWith(Avamux.Core.Plugins.PluginService.PageKeyPrefix, StringComparison.Ordinal);
@@ -233,7 +238,7 @@ public sealed class MainWindow : AppWindow
         var custom = Custom.Pages.Where(p => p.Enabled).ToList();
         var pluginPages = Plugins.Pages().Select(p => p.Page).ToList();
         var caffeine = App.Services.Caffeine.Status;
-        var signature = $"{mini}|{settings.Ai.Chat}|{settings.Ai.Workloads}|{caffeine.Mode}|{caffeine.Holding}|" +
+        var signature = $"{mini}|{settings.Ai.Chat}|{settings.Ai.Workloads}|{settings.Recent.NavButton}|{caffeine.Mode}|{caffeine.Holding}|" +
                         string.Join("|", custom.Select(p => $"{p.Id}\u001f{p.Name}\u001f{p.Icon}\u001f{p.Kind}\u001f{Custom.Attention(p.Id)}\u001f{Custom.Badge(p.Id)}")) + "|plugins|" +
                         string.Join("|", pluginPages.Select(p => $"{p.Id}\u001f{p.Name}\u001f{p.Icon}"));
         if (signature == _navSignature) return;
@@ -269,6 +274,8 @@ public sealed class MainWindow : AppWindow
                 content.Children.Add(icon);
                 if (!mini) content.Children.Add(new TextBlock { Text = item.Label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 76, TextTrimming = TextTrimming.CharacterEllipsis });
                 var entry = new ListBoxItem { Tag = item.Key, Content = content, HorizontalContentAlignment = HorizontalAlignment.Center };
+                // Files and folders dropped on Open open in avamux.
+                if (item.Key == "open") OpenFiles.AcceptDrops(entry, highlight: on => entry.Background = on ? Ui.Tk("cellSel") : null);
                 Avalonia.Automation.AutomationProperties.SetName(entry, item.Label);
                 ToolTip.SetTip(entry, tip);
                 ToolTip.SetPlacement(entry, PlacementMode.Right);

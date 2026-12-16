@@ -48,14 +48,15 @@ public static class MarkdownFiles
                 Ui.Try(from, () => App.Services.Config.Set(html ? "wiki.openHtmlLinks" : "wiki.openMarkdownLinks", System.Text.Json.Nodes.JsonValue.Create(choice)), "Could not save the choice");
         }
         if (choice == "app") Shell.Open(fullPath);
-        else OpenInAvamux(fullPath, from);
+        else if (!OpenInAvamux(fullPath, from)) App.Services.Recent.Note(fullPath, Core.OpenWith.FileKinds.Of(fullPath)?.Id, "editor");
     }
 
     /// <summary>
     /// A markdown or HTML file in avamux: a page of the wiki opens on the Wiki page; a file elsewhere in a window of its own,
     /// with the same editor and preview (saving writes the file where it is).
     /// </summary>
-    public static void OpenInAvamux(string fullPath, Control? near = null)
+    /// <returns>True when it opened on the Wiki page as one of the wiki's own pages.</returns>
+    public static bool OpenInAvamux(string fullPath, Control? near = null)
     {
         var wiki = App.Services.Wiki;
         var path = wiki.External(fullPath);
@@ -64,8 +65,9 @@ public static class MarkdownFiles
             main.Navigate("wiki");
             main.Page<WikiPage>("wiki")?.Open(path);
             main.Activate();
-            return;
+            return true;
         }
         WikiWindow.Show(path, near);
+        return false;
     }
 }

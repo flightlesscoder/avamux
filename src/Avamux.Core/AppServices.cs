@@ -61,6 +61,7 @@ public sealed class AppServices : IAsyncDisposable
         Workloads = new Workloads.WorkloadService(this);
         Media = new Media.MediaService(this);
         OpenWith = new OpenWith.OpenWithService(Paths);
+        Recent = new OpenWith.RecentFiles(Paths, () => Config.Settings.Recent);
         Workloads.Notice += (title, message) => Host.Notify(title, message);
         // A chat on the avamux harness whose server is not answering gets the bar that starts it.
         Workloads.EndpointResolvers.Add(Ai.Harness.EndpointOf);
@@ -125,6 +126,8 @@ public sealed class AppServices : IAsyncDisposable
     public DashboardService Dashboard { get; }
     /// <summary>avamux in the system's "Open with" lists (Settings → Open with avamux).</summary>
     public OpenWith.OpenWithService OpenWith { get; }
+    /// <summary>What was opened recently: files, folders and wiki pages (the Open button, Open Recent, `avamux recent`).</summary>
+    public OpenWith.RecentFiles Recent { get; }
     public CommandRegistry Commands { get; }
     public DateTime Started { get; } = DateTime.Now;
 

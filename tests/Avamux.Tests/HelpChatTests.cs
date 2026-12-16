@@ -73,7 +73,9 @@ public class HelpChatTests(ITestOutputHelper output)
         var k = new AvamuxKnowledge("", [.. AvamuxKnowledge.Docs(), .. AvamuxKnowledge.Cli(app.Commands), .. AvamuxKnowledge.SettingsReference(), .. AvamuxKnowledge.MediaSettingsReference()]);
         foreach (var g in k.Sections.GroupBy(s => s.Source)) output.WriteLine($"{g.Key}: {g.Count()} sections, {g.Sum(s => s.Tokens)} tokens");
         output.WriteLine($"All: {k.Sections.Count} sections, {k.SectionTokens} tokens; contents {AvamuxKnowledge.TokensOf(k.Contents())} tokens");
-        Assert.InRange(k.SectionTokens, 20_000, 120_000);
+        // A sanity bound that grows with the docs (about 121k at the end of 2026); help chats search the sections
+        // when the whole reference does not fit a model's context.
+        Assert.InRange(k.SectionTokens, 20_000, 140_000);
     }
 
     [Fact]

@@ -101,5 +101,8 @@ avamux openwith remove                        # everything avamux added (Linux)
 avamux settings set openWith.patches choose   # how a kind opens: openWith.folders, .csharp, .sql, .html, .styles, .pictures, .calendar, .patches
 ```
 
+Inside avamux, the Open entry in the navigation bar, `o o` and files dropped on it open files the same way, and what
+opens goes on a recent list: see [Opening files and the recent list](opening-files.md).
+
 `avamux open` starts avamux if it is not running. `avamux --open <files…>` (what the desktop file runs) does the
 same.
