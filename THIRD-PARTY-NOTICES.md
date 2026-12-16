@@ -9,6 +9,7 @@ and the full text of each licence follows at the end.
 | Component | Where | Licence | Copyright |
 |---|---|---|---|
 | [xterm.js](https://github.com/xtermjs/xterm.js) and its fit, unicode11, webgl and web-links addons | `src/Avamux.Core/Web/term/` | MIT | Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js); Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com); Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/) |
+| [FVim](https://github.com/yatli/fvim), commit ee4316c | `src/Avamux.Neovim/` (avim, avamux's Neovim GUI) | MIT | Copyright (c) 2019 Yatao Li. Parts of avim are translated from FVim's F# into C#: the msgpack-RPC and redraw handling, key and mouse input, and character cell widths. |
 | [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | `src/Avamux.Core/Web/term/fonts/` | MIT | Copyright (c) 2014 Ryan L McIntyre (see the `NOTICE.txt` beside it). The icons it gathers come from icon sets under their own licences, listed in the Nerd Fonts project's licence audit. |
 
 ## Packages in avamux's builds
