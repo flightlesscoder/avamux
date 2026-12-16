@@ -62,8 +62,8 @@ internal sealed class SettingsView : StackPanel
             "What avim answers when a plugin asks which terminal this is. kitty makes plugins that only know terminals by name treat avim as kitty."));
         Children.Add(Switch("snacks.nvim: treat avim as kitty", "Sets SNACKS_KITTY=1 for nvim (unless Environment sets it), so snacks.nvim shows its images here.",
             s.SnacksAsKitty, v => Edit(x => x.SnacksAsKitty = v)));
-        Children.Add(Switch("hologram.nvim: use avim's copy", "For plugins that draw with hologram.nvim, such as pets.nvim: avim's copy shows images with vim.ui.img " +
-            "and works without a terminal. It is used in place of an installed hologram.nvim.", s.HologramShim, v => Edit(x => x.HologramShim = v)));
+        Children.Add(Switch("hologram.nvim: use avim's copy", "For plugins that draw with hologram.nvim, such as pets.nvim: avim's copy works without a terminal " +
+            "(nvim 0.12 or later). It is used in place of an installed hologram.nvim.", s.HologramShim, v => Edit(x => x.HologramShim = v)));
 
         host.SettingsSaved += Probe;
         DetachedFromVisualTree += (_, _) => host.SettingsSaved -= Probe;

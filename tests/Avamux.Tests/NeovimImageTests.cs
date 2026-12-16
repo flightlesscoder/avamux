@@ -642,6 +642,8 @@ public sealed class NeovimTerminalImagesTests
         if (await api.ExecLuaAsync("return vim.ui.img ~= nil and vim.api.nvim_ui_send ~= nil") is not true) return; // nvim before 0.13
 
         Assert.Equal(true, await api.ExecLuaAsync("return require('vim.ui.img')._supported()"));
+        // The reply reached TermResponse as from nvim's own terminal UI: "OK", with no terminator left in it.
+        Assert.Equal(true, await api.ExecLuaAsync("return select(2, require('vim.ui.img')._supported()) == nil"));
         if (n.Session.ExtImages) return; // an nvim with ext_images sends events instead (tested elsewhere)
         using var bmp = new SKBitmap(30, 10);
         bmp.Erase(SKColors.Purple);
@@ -678,5 +680,63 @@ public sealed class ImageQuotaTests
         // The placed one stays; of the five unplaced, the newest three.
         Assert.NotNull(scene.Get(placed));
         Assert.Equal([4L, 5, 6], Enumerable.Range(2, 5).Where(i => scene.Get(new ImageKey(ImageRoute.Kitty, i)) is not null).Select(i => (long)i));
+    }
+
+    [Fact]
+    public void TheNewestImageStaysEvenInAFreedDictionarySlot()
+    {
+        var scene = new ImageScene { UnplacedQuotaBytes = 3 * 100 * 100 * 4 };
+        StoredImage Img()
+        {
+            using var bmp = new SKBitmap(100, 100);
+            var s = new StoredImage([]);
+            s.SetDecoded(SKImage.FromBitmap(bmp));
+            return s;
+        }
+        ImageKey K(int i) => new(ImageRoute.Kitty, i);
+        for (var i = 1; i <= 3; i++) scene.PutImage(K(i), Img());
+        scene.Commit();
+        scene.RemoveImage(K(1)); // frees the first slot
+        scene.Commit();
+        scene.PutImage(K(4), Img()); // reuses it: first when the dictionary is enumerated
+        scene.PutImage(K(5), Img());
+        scene.Commit();
+        Assert.Null(scene.Get(K(2)));
+        Assert.NotNull(scene.Get(K(4)));
+        Assert.NotNull(scene.Get(K(5)));
+    }
+}
+
+public sealed class TermResponseTests
+{
+    [Theory]
+    [InlineData("\u001b_Gi=5;OK\u001b\\", "\u001b_Gi=5;OK")]
+    [InlineData("\u001bP>|avim(1.0)\u001b\\", "\u001bP>|avim(1.0)")]
+    [InlineData("\u001b]11;rgb:0000/0000/0000\u0007", "\u001b]11;rgb:0000/0000/0000")]
+    [InlineData("\u001b[0n", "\u001b[0n")]
+    [InlineData("\u001b[?62;22c", "\u001b[?62;22c")]
+    public void StringRepliesLoseTheirTerminatorAsInNvimsTui(string wire, string expected) =>
+        Assert.Equal(expected, NeovimSession.TermResponse(wire));
+}
+
+public sealed class PlaceholderLookupTests
+{
+    [Fact]
+    public void TheSameImageIdOnBothRoutesIsToldApartByThePlacementId()
+    {
+        // nvim's vim.ui.img and snacks.nvim make image ids the same way, so ids collide; placement ids differ.
+        var scene = new ImageScene();
+        var ext = new ImageKey(ImageRoute.Ext, 31);
+        var kitty = new ImageKey(ImageRoute.Kitty, 31);
+        scene.PutImage(ext, new StoredImage([]));
+        scene.PutImage(kitty, new StoredImage([]));
+        scene.PlaceVirtual(new VirtualPlacement(ext, 1000, 4, 2));
+        scene.PlaceVirtual(new VirtualPlacement(kitty, 11, 8, 3));
+        scene.Commit();
+        Assert.True(scene.TryVirtual(31, 11, out _, out _, out var k1));
+        Assert.Equal(kitty, k1);
+        Assert.True(scene.TryVirtual(31, 1000, out _, out _, out var k2));
+        Assert.Equal(ext, k2);
+        Assert.False(scene.TryVirtual(31, 12, out _, out _, out _));
     }
 }

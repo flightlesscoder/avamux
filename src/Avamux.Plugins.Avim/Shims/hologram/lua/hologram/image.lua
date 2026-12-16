@@ -9,11 +9,24 @@ local Image = {
 }
 Image.__index = Image
 
--- nvim 0.13+ has vim.ui.img, which shows images in terminals (kitty graphics protocol) and in GUIs that support
--- it (ext_images UI events). With it, hologram leaves the terminal codes to nvim. Set
--- vim.g.hologram_use_ui_img = false to keep sending kitty graphics codes directly.
+-- nvim 0.13+ has vim.ui.img. hologram uses it when a UI takes images as events (nvim's proposed ext_images UI
+-- option, used by GUIs): there it is the only way to show them. Otherwise hologram sends kitty graphics codes
+-- itself: vim.ui.img's kitty image ids are made exactly as snacks.nvim's are (same base, both counters start at
+-- 30), so with both in use their pictures overwrite each other. vim.g.hologram_use_ui_img = true or false decides
+-- for good.
 local function use_ui_img()
-	return vim.g.hologram_use_ui_img ~= false and vim.ui ~= nil and vim.ui.img ~= nil and vim.ui.img.set ~= nil
+	if vim.g.hologram_use_ui_img ~= nil then
+		return vim.g.hologram_use_ui_img and vim.ui ~= nil and vim.ui.img ~= nil
+	end
+	if not (vim.ui and vim.ui.img and vim.ui.img.set) then
+		return false
+	end
+	for _, ui in ipairs(vim.api.nvim_list_uis()) do
+		if ui.ext_images then
+			return true
+		end
+	end
+	return false
 end
 
 function Image:bytes()

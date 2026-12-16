@@ -39,7 +39,7 @@ public sealed class NeovimSession : IAsyncDisposable
         Terminal = new KittyTerminal(Model.Images, Facts, reply =>
         {
             if (trace is not null) Trace(trace, ">> ", System.Text.Encoding.ASCII.GetBytes(reply));
-            Api?.Channel.Notify("nvim_ui_term_event", "termresponse", reply);
+            Api?.Channel.Notify("nvim_ui_term_event", "termresponse", TermResponse(reply));
         });
         if (options.TerminalImages)
             Model.TerminalOutput = data =>
@@ -62,6 +62,18 @@ public sealed class NeovimSession : IAsyncDisposable
     public TerminalFacts Facts { get; }
     /// <summary>The terminal avim pretends to be for ui_send output (only fed when <see cref="NvimStartOptions.TerminalImages"/>).</summary>
     public KittyTerminal Terminal { get; }
+
+    /// <summary>
+    /// A terminal's reply as nvim's own terminal UI passes it on: OSC, DCS and APC replies lose their terminator
+    /// (ST or BEL; libtermkey strips it), so <c>TermResponse</c> handlers see the same text in avim as in a terminal.
+    /// </summary>
+    internal static string TermResponse(string reply)
+    {
+        if (reply.Length < 2 || reply[0] != '\x1b' || reply[1] is not (']' or 'P' or '_')) return reply;
+        if (reply.EndsWith("\x1b\\", StringComparison.Ordinal)) return reply[..^2];
+        if (reply.EndsWith('\a')) return reply[..^1];
+        return reply;
+    }
 
     public sealed class TerminalFacts(NeovimSession session) : ITerminalFacts
     {

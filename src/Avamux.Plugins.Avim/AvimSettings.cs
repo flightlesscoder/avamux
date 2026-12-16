@@ -40,7 +40,7 @@ internal sealed class AvimSettings
     public string TerminalName { get; set; } = "avim";
     /// <summary>Sets SNACKS_KITTY=1 for nvim (unless Env sets it), so snacks.nvim's images treat avim as kitty.</summary>
     public bool SnacksAsKitty { get; set; } = true;
-    /// <summary>Use avim's copy of hologram.nvim (pets.nvim draws with it) in place of an installed one: it shows images with vim.ui.img.</summary>
+    /// <summary>Use avim's copy of hologram.nvim (pets.nvim draws with it) in place of an installed one: it works without a terminal (Shims/README.md).</summary>
     public bool HologramShim { get; set; }
 
     [JsonIgnore] public bool MouseOn => !string.Equals(Mouse.Trim(), "off", StringComparison.OrdinalIgnoreCase);

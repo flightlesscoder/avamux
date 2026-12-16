@@ -26,6 +26,8 @@ public sealed class StoredImage
     public int Width => _image?.Width ?? 0;
     public int Height => _image?.Height ?? 0;
     public long DecodedBytes => _image is { } i ? (long)i.Width * i.Height * 4 : 0;
+    /// <summary>When the scene got it (a counter): the oldest go first when memory runs short.</summary>
+    internal long Arrived { get; set; }
     /// <summary>Milliseconds the decode took.</summary>
     public double DecodeMs { get; private set; }
 
@@ -188,8 +190,14 @@ public sealed class ImageScene
     public void PutImage(ImageKey key, StoredImage image)
     {
         if (!image.Done) image.StartDecode(OnDecoded(key));
-        _pending.Add(() => _images[key] = image);
+        _pending.Add(() =>
+        {
+            image.Arrived = ++_arrivals;
+            _images[key] = image;
+        });
     }
+
+    private long _arrivals;
 
     public void PlaceDirect(DirectPlacement p) => _pending.Add(() =>
     {
@@ -283,17 +291,20 @@ public sealed class ImageScene
     /// </summary>
     public long UnplacedQuotaBytes { get; set; } = 32L * 1024 * 1024;
 
+    /// <summary>The memory an image takes: its data as sent and its pixels.</summary>
+    private static long Cost(StoredImage i) => i.Encoded.Length + i.DecodedBytes;
+
     private void EnforceQuota()
     {
         var placed = _direct.Keys.Select(k => k.Item1).Concat(_virtual.Keys.Select(k => k.Item1)).ToHashSet();
-        var total = DecodedBytes;
-        var unplaced = _images.Where(kv => !placed.Contains(kv.Key)).Sum(kv => kv.Value.DecodedBytes);
+        var total = _images.Values.Sum(Cost);
+        var unplaced = _images.Where(kv => !placed.Contains(kv.Key)).Sum(kv => Cost(kv.Value));
         if (total <= QuotaBytes && unplaced <= UnplacedQuotaBytes) return;
-        foreach (var key in _images.Keys.ToList())
+        // Oldest first, by arrival: a Dictionary's order is not insertion order once entries were removed.
+        foreach (var (key, img) in _images.Where(kv => !placed.Contains(kv.Key)).OrderBy(kv => kv.Value.Arrived).ToList())
         {
             if (total <= QuotaBytes && unplaced <= UnplacedQuotaBytes) break;
-            if (placed.Contains(key)) continue;
-            var bytes = _images[key].DecodedBytes;
+            var bytes = Cost(img);
             total -= bytes;
             unplaced -= bytes;
             _images.Remove(key);
