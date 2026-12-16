@@ -23,6 +23,8 @@
     <ProjectReference Include="..\Avamux.Plugins.Data\Avamux.Plugins.Data.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
     <!-- The same for MCP tools: in plugins-available/mcp. -->
     <ProjectReference Include="..\Avamux.Plugins.Mcp\Avamux.Plugins.Mcp.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
+    <!-- And avim (Neovim inside avamux): in plugins-available/avim. -->
+    <ProjectReference Include="..\Avamux.Plugins.Avim\Avamux.Plugins.Avim.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
     <AvaloniaResource Include="Assets\**" />
     <!-- The licence and the third-party notices go beside the program in every build. -->
     <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
@@ -34,13 +36,16 @@
     <PropertyGroup>
       <_DataPluginDir>$(MSBuildThisFileDirectory)../Avamux.Plugins.Data/bin/$(Configuration)/$(TargetFramework)/</_DataPluginDir>
       <_McpPluginDir>$(MSBuildThisFileDirectory)../Avamux.Plugins.Mcp/bin/$(Configuration)/$(TargetFramework)/</_McpPluginDir>
+      <_AvimPluginDir>$(MSBuildThisFileDirectory)../Avamux.Plugins.Avim/bin/$(Configuration)/$(TargetFramework)/</_AvimPluginDir>
     </PropertyGroup>
     <ItemGroup>
       <_DataPluginFiles Include="$(_DataPluginDir)**/*" Exclude="$(_DataPluginDir)*.runtimeconfig.json" />
       <_McpPluginFiles Include="$(_McpPluginDir)**/*" Exclude="$(_McpPluginDir)*.runtimeconfig.json" />
+      <_AvimPluginFiles Include="$(_AvimPluginDir)**/*" Exclude="$(_AvimPluginDir)*.runtimeconfig.json" />
     </ItemGroup>
     <Copy SourceFiles="@(_DataPluginFiles)" DestinationFiles="@(_DataPluginFiles->'$(OutDir)plugins-available/data/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_McpPluginFiles)" DestinationFiles="@(_McpPluginFiles->'$(OutDir)plugins-available/mcp/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_AvimPluginFiles)" DestinationFiles="@(_AvimPluginFiles->'$(OutDir)plugins-available/avim/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="PublishAvailablePlugins" AfterTargets="Publish" DependsOnTargets="CopyAvailablePlugins">
     <ItemGroup>

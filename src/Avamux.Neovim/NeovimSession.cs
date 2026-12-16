@@ -85,6 +85,14 @@ public sealed class NeovimSession : IAsyncDisposable
         {
             ChannelId = await Api.ChannelIdAsync().WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
             await Api.SetVarAsync("avim_channel", ChannelId).ConfigureAwait(false);
+            // Before attaching, so the first option_set can be told from nvim's own default.
+            try
+            {
+                if (await Api.Channel.CallAsync("nvim_get_option_info2", "guifont", new Dictionary<string, object?>()).ConfigureAwait(false) is Dictionary<string, object?> info
+                    && info.GetValueOrDefault("default") is string d)
+                    _dispatch(() => Model.GuiFontDefault = d);
+            }
+            catch (NvimException) { }
             await Api.UiAttachAsync(Math.Max(cols, 2), Math.Max(rows, 2)).ConfigureAwait(false);
             State = SessionState.Running;
         }

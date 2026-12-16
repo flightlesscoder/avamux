@@ -1,0 +1,6 @@
+{
+  "id": "avim",
+  "name": "avim",
+  "assembly": "Avamux.Plugins.Avim.dll",
+  "description": "Neovim inside avamux: a page with one nvim, your config and plugins (LazyVim included), keys, mouse and fonts as in a GUI."
+}

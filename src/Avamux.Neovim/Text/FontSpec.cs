@@ -49,6 +49,11 @@ public sealed record FontSpec(IReadOnlyList<string> Families, double Size)
         return list;
     }
 
+    public bool Equals(FontSpec? other) =>
+        other is not null && Size.Equals(other.Size) && Families.SequenceEqual(other.Families, StringComparer.OrdinalIgnoreCase);
+
+    public override int GetHashCode() => HashCode.Combine(Size, string.Join(",", Families).ToLowerInvariant());
+
     /// <summary>This spec with the families of <paramref name="tail"/> added after its own, for fallback.</summary>
     public FontSpec WithFallbacks(FontSpec tail) => this with { Families = Families.Concat(tail.Families.Where(f => !Families.Contains(f, StringComparer.OrdinalIgnoreCase))).ToList() };
 }

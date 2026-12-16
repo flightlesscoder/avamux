@@ -104,6 +104,6 @@ public static partial class NvimLocator
     [GeneratedRegex(@"NVIM\s+v?((\d+)\.(\d+)\.(\d+)\S*)", RegexOptions.IgnoreCase)]
     private static partial Regex VersionRx();
 
-    internal static string ExpandHome(string p) =>
+    public static string ExpandHome(string p) =>
         p == "~" || p.StartsWith("~/") ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + p[1..] : p;
 }

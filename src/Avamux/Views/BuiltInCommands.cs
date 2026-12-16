@@ -16,7 +16,7 @@ internal static partial class BuiltInCommands
         ["terminals"] = "t", ["search"] = "s", ["settings"] = "S", ["wiki"] = "w", ["watching"] = "W", ["events"] = "e",
         ["dashboard"] = "b", ["logs"] = "l", ["repositories"] = "r", ["activity"] = "g", ["interactive"] = "i", ["caffeine"] = "c",
         ["system"] = "y", ["chat"] = "a", ["workloads"] = "A",
-        ["plugin:data"] = "d", ["plugin:dock"] = "k", ["plugin:ports"] = "p", ["plugin:startup"] = "u",
+        ["plugin:data"] = "d", ["plugin:dock"] = "k", ["plugin:ports"] = "p", ["plugin:startup"] = "u", ["plugin:avim"] = "v",
     };
 
     /// <summary>The command id of going to a page: page.terminals, page.plugin.data, page.custom.&lt;id&gt;.</summary>

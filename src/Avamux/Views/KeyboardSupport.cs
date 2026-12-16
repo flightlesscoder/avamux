@@ -356,10 +356,36 @@ public static class AppKeys
         ToolTip.SetIsOpen(c, true);
     }
 
+    /// <summary>
+    /// Whether the keyboard is inside a control that takes this key itself (an <see cref="Avamux.Plugins.IKeyCapturingView"/>,
+    /// such as avim's Neovim): avamux's own keys are then left to it.
+    /// </summary>
+    public static bool Captured(TopLevel top, string gesture)
+    {
+        if (top.FocusManager?.GetFocusedElement() is not Visual focused) return false;
+        for (Visual? v = focused; v is not null && v is not TopLevel; v = v.GetVisualParent())
+            if (v is Avamux.Plugins.IKeyCapturingView capturing)
+            {
+                try { return capturing.WantsKey(gesture); }
+                catch { return false; }
+            }
+        return false;
+    }
+
     private static void OnKey(TopLevel top, KeyEventArgs e)
     {
         var shift = e.KeyModifiers == KeyModifiers.Shift;
         var plain = e.KeyModifiers == KeyModifiers.None;
+        var gesture = e.Key switch
+        {
+            Key.F10 when shift => "Shift+F10",
+            Key.Apps when plain => "Menu",
+            _ when e.PhysicalKey == PhysicalKey.ContextMenu && plain => "Menu",
+            Key.F6 => shift ? "Shift+F6" : plain ? "F6" : null,
+            Key.Tab when e.KeyModifiers.HasFlag(KeyModifiers.Control) => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Ctrl+Shift+Tab" : "Ctrl+Tab",
+            _ => null,
+        };
+        if (gesture is not null && Captured(top, gesture)) return;
         if ((e.Key == Key.F10 && shift) || ((e.Key == Key.Apps || e.PhysicalKey == PhysicalKey.ContextMenu) && plain))
         {
             if (OpenMenu(top.FocusManager?.GetFocusedElement())) e.Handled = true;

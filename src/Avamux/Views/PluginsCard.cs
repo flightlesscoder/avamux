@@ -93,7 +93,19 @@ public sealed class PluginsCard : UserControl
     {
         var on = new ToggleSwitch { OnContent = "", OffContent = "", MinWidth = 0, IsChecked = e.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
         ToolTip.SetTip(on, e.Enabled ? "Switch off: what it adds goes at once" : "Switch on");
-        on.IsCheckedChanged += (_, _) => Ui.Try(this, () => Plugins.SetEnabled(e.Id, on.IsChecked == true), $"Could not switch {e.Name} {(on.IsChecked == true ? "on" : "off")}");
+        var reverting = false;
+        on.IsCheckedChanged += async (_, _) =>
+        {
+            if (reverting) return;
+            if (on.IsChecked != true && e.Enabled && e.QuitChecks.Count > 0 && !await MayStopAsync(e))
+            {
+                reverting = true;
+                on.IsChecked = true;
+                reverting = false;
+                return;
+            }
+            Ui.Try(this, () => Plugins.SetEnabled(e.Id, on.IsChecked == true), $"Could not switch {e.Name} {(on.IsChecked == true ? "on" : "off")}");
+        };
         var source = e.Source switch { PluginSource.BuiltIn => ("built in", "accent"), PluginSource.Page => ("page", "purple"), _ => ("plugins folder", "ok") };
         var title = Ui.Row(8, new TextBlock { Text = e.Name, FontWeight = FontWeight.SemiBold }, Ui.Chip(source.Item1, Ui.Tk(source.Item2)));
         if (e.Version.Length > 0) title.Children.Add(new TextBlock { Text = "v" + e.Version, Foreground = Ui.Dim, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
@@ -131,6 +143,26 @@ public sealed class PluginsCard : UserControl
                 catch (Exception ex) { Log.Warn("plugin", $"{e.Name}'s settings could not be shown: {ex.Message}"); body.Children.Add(Ui.Text($"Its settings could not be shown: {ex.Message}", "dim", 11.5)); }
             }
         return new Border { Background = Ui.Tk("bgDeep"), CornerRadius = Ui.R(6), Padding = new Thickness(10, 8), Child = body, Tag = e.Id };
+    }
+
+    /// <summary>Before a plugin is switched off: what its quit checks say would be lost, and whether to go on.</summary>
+    private async Task<bool> MayStopAsync(PluginEntry e)
+    {
+        var losing = await Plugins.QuitChecksAsync(e.Id);
+        if (losing.Count == 0) return true;
+        var list = new StackPanel { Spacing = 3 };
+        foreach (var (_, check) in losing)
+        {
+            list.Children.Add(Ui.Apply(Ui.Text(check.Title, size: 13), t => t.FontWeight = FontWeight.SemiBold));
+            foreach (var line in check.Lines.Take(12)) list.Children.Add(Ui.Text("• " + line, size: 12.5));
+        }
+        var shows = losing.Where(l => l.Check.Show is not null && l.Check.ShowLabel is not null).Select(l => l.Check).ToList();
+        var choices = new List<(string, bool)> { ("Cancel", false) };
+        choices.AddRange(shows.Select(x => (x.ShowLabel!, false)));
+        choices.Add(("Discard and Switch Off", true));
+        var choice = await Ui.ChoiceAsync(Ui.Owner(this), $"Switch {e.Name} off?", "Switching it off now would lose this:", list, [.. choices]);
+        if (choice is { } c && c > 0 && c <= shows.Count) { try { await shows[c - 1].Show!(); } catch (Exception ex) { Log.Warn("plugin", ex.Message); } return false; }
+        return choice == choices.Count - 1;
     }
 
     private async Task UninstallAsync(PluginEntry e)

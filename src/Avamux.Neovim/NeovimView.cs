@@ -143,7 +143,7 @@ public sealed class NeovimView : Control
 
     private void ApplyGuiFont(NeovimModel model)
     {
-        var gf = UseGuiFont ? model.GuiFont : "";
+        var gf = UseGuiFont ? model.GuiFontSet : "";
         if (gf == _activeGuiFont && _fonts is not null && _fonts.Spec == CurrentSpec(model)) return;
         _activeGuiFont = gf;
         RebuildFonts();
@@ -151,7 +151,7 @@ public sealed class NeovimView : Control
 
     private FontSpec CurrentSpec(NeovimModel? model)
     {
-        var gf = UseGuiFont ? model?.GuiFont ?? "" : "";
+        var gf = UseGuiFont ? model?.GuiFontSet ?? "" : "";
         return FontSpec.ParseGuiFont(gf, _baseFont.Size)?.WithFallbacks(_baseFont) ?? _baseFont;
     }
 

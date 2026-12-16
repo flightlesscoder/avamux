@@ -44,6 +44,10 @@ public sealed class NeovimModel
     public bool Busy { get; private set; }
     public bool MouseEnabled { get; private set; }
     public string GuiFont { get; private set; } = "";
+    /// <summary>nvim's default 'guifont' (0.11+ has one): a 'guifont' equal to it was not set by the config, and is not used.</summary>
+    public string GuiFontDefault { get; set; } = "";
+    /// <summary>The 'guifont' the config set, or empty.</summary>
+    public string GuiFontSet => GuiFont == GuiFontDefault ? "" : GuiFont;
     public int LineSpace { get; private set; }
     public string AmbiWidth { get; private set; } = "single";
     public bool Emoji { get; private set; } = true;

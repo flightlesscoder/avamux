@@ -191,6 +191,10 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
     ];
 
     private readonly ListBox _sectionList = new() { Classes = { "nav", "mini" }, Background = Brushes.Transparent };
+    private readonly StackPanel _body = new() { Spacing = 14, Margin = new Thickness(20, 0, 20, 28), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
+    /// <summary>The sections plugins add (<see cref="IPluginContext.AddSettingsSection"/>): key, title, the words search finds it by, its card and list entry.</summary>
+    private readonly List<(string Key, string Title, string Words, Control Card, ListBoxItem Item)> _pluginSections = [];
+    private string _pluginSectionsSignature = "";
     /// <summary>Which section each part of the page belongs to.</summary>
     private readonly Dictionary<Control, string> _sectionOf = [];
     private string _section = "all";
@@ -237,7 +241,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         _scope.SelectedIndex = 0;
         _scope.SelectionChanged += (_, _) => UpdateScopeFile();
 
-        var body = new StackPanel { Spacing = 14, Margin = new Thickness(20, 0, 20, 28), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
+        var body = _body;
         body.Children.Add(In("files", Ui.Card(new StackPanel
         {
             Spacing = 8,
@@ -330,6 +334,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         Config.Changed += Ui.Debounced(Refresh);
         App.Services.Ai.Changed += Ui.Debounced(Refresh); // providers added, renamed or removed: the AI dropdowns list them
         Themes.ListChanged += Ui.Debounced(Refresh);
+        App.Services.Plugins.Changed += () => Avalonia.Threading.Dispatcher.UIThread.Post(SyncPluginSections);
         Refresh();
     }
 
@@ -358,10 +363,10 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
     /// <summary>Shows one section of the page (a key of the list on the left; "all" for every one).</summary>
     public void ShowSection(string key)
     {
-        if (!SectionList.Any(s => s.Key == key)) key = "all";
+        if (!HasSection(key)) key = "all";
         _section = key;
         if (App.Services.Ui.Data.SettingsSection != key) { App.Services.Ui.Data.SettingsSection = key; App.Services.Ui.SaveSoon(); }
-        var index = Array.FindIndex(SectionList, s => s.Key == key);
+        var index = SectionIndex(key);
         if (_sectionList.SelectedIndex != index) _sectionList.SelectedIndex = index;
         _scroll.Offset = default;
         _filterRun++;
@@ -374,6 +379,49 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         return part;
     }
 
+    private bool HasSection(string key) => SectionList.Any(s => s.Key == key) || _pluginSections.Any(p => p.Key == key);
+
+    private int SectionIndex(string key) => _sectionList.Items.OfType<ListBoxItem>().ToList().FindIndex(i => (string?)i.Tag == key);
+
+    /// <summary>
+    /// Brings the plugins' own sections in line with the plugins that are on: an entry each at the end of the list on
+    /// the left, and a card each at the end of the page.
+    /// </summary>
+    private void SyncPluginSections()
+    {
+        var now = App.Services.Plugins.SettingsSections();
+        var signature = string.Join("|", now.Select(p => $"{p.Plugin.Id}.{p.Section.Id}\u001f{p.Section.Title}\u001f{p.Section.GetHashCode()}"));
+        if (signature == _pluginSectionsSignature) return;
+        _pluginSectionsSignature = signature;
+        foreach (var old in _pluginSections)
+        {
+            _body.Children.Remove(old.Card);
+            _sectionOf.Remove(old.Card);
+            _sectionList.Items.Remove(old.Item);
+            (old.Card as IDisposable)?.Dispose();
+        }
+        _pluginSections.Clear();
+        foreach (var (plugin, section) in now)
+        {
+            var key = $"plugin.{plugin.Id}.{section.Id}";
+            Control view;
+            try { view = section.CreateView() as Control ?? Ui.Text("This section is not an Avalonia control.", "dim"); }
+            catch (Exception ex) { Avamux.Core.Logging.Log.Warn("plugin", $"{plugin.Name}'s settings section could not be shown: {ex.Message}"); view = Ui.Text($"These settings could not be shown: {ex.Message}", "dim", 12); }
+            var card = Ui.Card(new StackPanel { Spacing = 12, Children = { Ui.Text(section.Title, "h2"), view } });
+            var icon = Icons.Resolve(section.Icon) ?? Icons.Puzzle;
+            var item = new ListBoxItem
+            {
+                Tag = key, Padding = new Thickness(10, 6),
+                Content = Ui.Row(9, new PathIcon { Data = icon, Width = 14, Height = 14, Foreground = Ui.Dim }, new TextBlock { Text = section.Title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }),
+            };
+            _body.Children.Add(In(key, card));
+            _sectionList.Items.Add(item);
+            _pluginSections.Add((key, section.Title, string.Join(' ', [section.Title, plugin.Name, .. section.Words]), card, item));
+        }
+        if (!HasSection(_section)) ShowSection("all");
+        else _ = ApplyFilterAsync();
+    }
+
     private void BuildSectionList()
     {
         foreach (var (key, title, icon) in SectionList)
@@ -382,8 +430,9 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
                 Tag = key, Padding = new Thickness(10, 6),
                 Content = Ui.Row(9, new PathIcon { Data = icon, Width = 14, Height = 14, Foreground = Ui.Dim }, new TextBlock { Text = title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }),
             });
-        _section = SectionList.Any(s => s.Key == App.Services.Ui.Data.SettingsSection) ? App.Services.Ui.Data.SettingsSection : "all";
-        _sectionList.SelectedIndex = Array.FindIndex(SectionList, s => s.Key == _section);
+        SyncPluginSections();
+        _section = HasSection(App.Services.Ui.Data.SettingsSection) ? App.Services.Ui.Data.SettingsSection : "all";
+        _sectionList.SelectedIndex = SectionIndex(_section);
         _sectionList.SelectionChanged += (_, _) =>
         {
             if ((_sectionList.SelectedItem as ListBoxItem)?.Tag is not string key || key == _section && (_find.Text ?? "").Length == 0) return;
@@ -462,6 +511,12 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         _speechTools.IsVisible = hits is null || hits.Any(k => k.StartsWith("speech.", StringComparison.Ordinal));
         _customPages.IsVisible = hits is null || _customPages.Matches(query);
         _plugins.IsVisible = hits is null || _plugins.Matches(query);
+        var pluginSectionHit = false;
+        foreach (var p in _pluginSections)
+        {
+            p.Card.IsVisible = hits is null || p.Words.Contains(query, StringComparison.OrdinalIgnoreCase);
+            pluginSectionHit |= hits is not null && p.Card.IsVisible;
+        }
         _openWith.IsVisible = hits is null || _openWith.Matches(query);
         _aiProviders.IsVisible = providersMatch;
         _terminalProfiles.IsVisible = profilesMatch;
@@ -470,7 +525,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         var counts = new List<string>();
         if (shown > 0) counts.Add($"{shown} setting{(shown == 1 ? "" : "s")}");
         if (hotkeys > 0) counts.Add($"{hotkeys} hotkey{(hotkeys == 1 ? "" : "s")}");
-        _findStatus.Text = hits is null ? "" : counts.Count > 0 ? string.Join(", ", counts) : _customPages.IsVisible || _plugins.IsVisible || _openWith.IsVisible || providersMatch || profilesMatch ? "" : "Nothing found";
+        _findStatus.Text = hits is null ? "" : counts.Count > 0 ? string.Join(", ", counts) : _customPages.IsVisible || _plugins.IsVisible || _openWith.IsVisible || providersMatch || profilesMatch || pluginSectionHit ? "" : "Nothing found";
         ApplySection(searching: hits is not null);
         if (hits is not null) _scroll.Offset = default;
     }
@@ -526,7 +581,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         // A filter left in the box would hide the very setting being revealed, and so would another section.
         if (_find.Text?.Length > 0) _find.Text = "";
         var section = key[..Math.Max(0, key.IndexOf('.'))];
-        if (_section != "all" && _section != section) ShowSection(SectionList.Any(s => s.Key == section) ? section : "all");
+        if (_section != "all" && _section != section) ShowSection(HasSection(section) ? section : "all");
         else { _filterRun++; _ = ApplyFilterAsync(); }
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {

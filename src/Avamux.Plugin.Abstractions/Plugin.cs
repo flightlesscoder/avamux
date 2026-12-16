@@ -73,6 +73,17 @@ public interface IPluginContext
     /// <summary>Adds a panel of the plugin's own settings, shown under the plugin in Settings → Plugins. The factory runs on the UI thread and returns an Avalonia Control.</summary>
     void AddSettingsView(Func<object> createView);
     /// <summary>
+    /// Adds a section of the plugin's settings at the top level of Settings, with its own entry in the list on the left
+    /// (see <see cref="PluginSettingsSection"/>), for a plugin whose settings are a place of their own.
+    /// </summary>
+    void AddSettingsSection(PluginSettingsSection section);
+    /// <summary>
+    /// Adds a question for avamux to ask before it quits (the window closed by hand) and before the plugin is switched
+    /// off in Settings: the check says what would be lost (unsaved work), or null when nothing would. It runs on the UI
+    /// thread and should answer within a couple of seconds.
+    /// </summary>
+    void AddQuitCheck(Func<Task<PluginQuitCheck?>> check);
+    /// <summary>
     /// Adds tools for models (see <see cref="AiToolPack"/>). They are offered only while the MCP plugin is installed and
     /// on, as its switches allow; without it they are kept and cost nothing.
     /// </summary>
