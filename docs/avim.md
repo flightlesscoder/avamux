@@ -1,0 +1,134 @@
+# avim
+
+avim is Neovim inside avamux: a page with one `nvim`, run with your own config and plugins (LazyVim included), drawn
+by avamux the way a Neovim GUI draws it rather than in a terminal. It has nvim's colours, undercurl, cursor shapes,
+floating windows and fonts. Your keys go to nvim, apart from a few that avamux keeps, and the mouse works as in a GUI.
+It is a port of [FVim](https://github.com/yatli/fvim) to C#, see [Licence](#licence).
+
+It is **not installed with avamux**. It comes ready to install: **Settings → Plugins → Ready to install**, or
+
+```sh
+avamux plugin install avim
+```
+
+It needs Neovim 0.10 or later. avim looks for `nvim` on your `PATH` and in the usual places (Homebrew, `/usr/local/bin`,
+`~/.local/bin`, `/usr/bin`, `/snap/bin`; Program Files on Windows), or uses the one you set under
+[Settings → avim](#settings). Until it is installed and switched on, none of it is loaded.
+
+## The page
+
+**avim** in the navigation (`g v` with [which-key](keyboard-shortcuts.md)) shows the page. nvim starts the first
+time the page is shown, in your home folder (or the [start folder](#settings)), and keeps running while you use other
+pages. It is not brought back after avamux restarts.
+
+The window's title follows nvim's when your config sets `'title'` (`avamux — avim — notes.md`).
+
+When nvim cannot start or exits, the page says why: the error, the last lines nvim wrote to its error output and, when
+something printed text where nvim's protocol was expected (an `echo` in a shell wrapper, say), that text. **Start
+Again** starts it again; **Settings** opens [its settings](#settings).
+
+To open a file, or a folder, from outside:
+
+```sh
+avamux avim open notes.md        # shows the page and edits the file (nvim starts if needed)
+avamux avim open ~/projects/app  # changes to the folder and opens it (LazyVim shows its explorer)
+```
+
+The palette has **avim: Open File…**, **Restart avim** and **avim: Settings**.
+
+## Keys
+
+Every key goes to nvim except:
+
+- the [palette key](command-palette.md) (Shift twice by default) and the [boss key](window.md), always;
+- the keys listed in **Keys avamux keeps** (`hostKeys`): `Ctrl+PageUp` and `Ctrl+PageDown` at first, so you can still
+  switch pages with them.
+
+F6, Shift+F6, Ctrl+Tab, Ctrl+Shift+Tab, Shift+F10, the Menu key and Tab, which move between regions, open menus or
+leave editors elsewhere in avamux, all go to nvim on this page. Leave the page with the palette, the mouse, or a key in
+`hostKeys`.
+
+Text from input methods (IBus, Fcitx, dead keys, emoji pickers) arrives as typed. While an input method composes, the
+text being composed is shown at the cursor, underlined, and goes to nvim when committed.
+
+## The mouse
+
+Clicks, drags, double clicks and the wheel go to nvim (`:set mouse=a` is nvim's default). The pointer shows the I-beam
+while nvim takes the mouse, and the arrow when nvim has switched it off (`:set mouse=`). **Mouse** in the settings
+turns it off for avim: avamux then keeps the mouse, and nvim gets none of it.
+
+## Fonts
+
+avim uses avamux's [terminal font](terminals.md) and size, with the Nerd Font symbol fonts and emoji fonts as fallback
+for glyphs the font does not have. When your config sets `'guifont'` (`set guifont=JetBrainsMono\ Nerd\ Font:h12`),
+avim uses that instead, as a GUI does. Neovim's own default `'guifont'` (0.11 and later have one) is not one you set,
+and is ignored. **Font** and **Font size** in the settings set the font for avim alone; turn off **Use 'guifont'** to
+keep yours whatever nvim says. `'linespace'` adds room between lines.
+
+Block characters (`▀▄█▌░▒▓` and the quadrants) are drawn to fill their cells, as terminals do, so banners such as
+LazyVim's have no gaps between rows.
+
+## Settings
+
+**Settings → avim** (a section of its own, below avamux's), saved in `plugin-data/avim/settings.json` in the data
+folder:
+
+| Setting | JSON | What it does |
+|---|---|---|
+| nvim | `path` | The program. Empty: found as above. The line below it says which nvim was found, and its version. |
+| Arguments | `args` | Extra arguments, as a list (`["-n"]`). |
+| Without config | `clean` | Starts nvim with `--clean`: no config and no plugins. |
+| Config name | `configName` | `NVIM_APPNAME`: another config under `~/.config` (`lazyvim`, `nvim-test`). |
+| Environment | `env` | More environment variables for nvim, as an object. |
+| Start folder | `startFolder` | Where nvim starts. Empty: your home folder. |
+| Mouse | `mouse` | `on` or `off`. |
+| Font, Font size | `font`, `fontSize` | avim's own font (a list of families, the first one found is used). Empty and 0: the terminal's. |
+| Use 'guifont' | `useGuifont` | Whether nvim's `'guifont'` changes the font. |
+| Keys avamux keeps | `hostKeys` | Keys that do not go to nvim (`["Ctrl+PageUp", "Ctrl+PageDown"]`). |
+
+Changes to the font, the mouse and the keys apply at once. The rest apply when nvim starts again: **Restart nvim**
+does that (unsaved changes are lost), as does `avamux avim restart`, which also reads the file again after you edit it
+by hand. **Open :checkhealth** and **Show log** are there too.
+
+Your config can tell it runs in avim: `g:avim` is 1 from the start (`if vim.g.avim then … end`), and `g:avim_channel`
+is the RPC channel avim talks to nvim on.
+
+## Quitting
+
+If nvim has buffers with unsaved changes, quitting avamux asks first and names them, together with the question about
+[AI servers](ai-workloads.md) still running: **Show avim** goes to the page instead, **Discard and Quit** quits. Switching the
+plugin off asks the same. nvim is ended with `:qa!` and, if it has not exited two seconds later, killed.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `avim open <path>` | Shows the page and opens a file, or changes to a folder. Starts nvim when needed. |
+| `avim restart` | Ends nvim (unsaved changes are lost) and starts it again, with the settings file read again. |
+| `avim status` | Which nvim runs, its version, process, grid size, mode, title, folder, mouse and font; why it ended. |
+| `avim input <keys>` | Sends keys in nvim's notation (`"ihello<Esc>"`, `"<C-w>v"`). |
+| `avim exec <lua>` | Runs Lua in nvim and prints what it returns (`"return vim.fn.getcwd()"`). |
+| `avim screen [--json]` | The screen as text, with the cursor, mode and size. |
+| `avim stats [--reset]` | Key-to-screen times in milliseconds (median, 95th percentile, longest): from the key to its redraw applied, to the frame drawn, and how long drawing a frame took. |
+
+## How fast it is
+
+avim draws each changed row once, on the UI thread, into a picture, and the render thread only plays the pictures
+back, so a key that changes one line redraws one line. `avamux avim stats` measures it as you type. On a test machine,
+with real key presses, a key reached the screen in about 9 ms (95th percentile 16 ms) with `--clean`, and in about
+14 ms (23 ms) with LazyVim. That is up to the frame drawn; the compositor and the display add their own time after it.
+
+## What it does not do yet
+
+- One nvim, on one page: no tabs of avims, no nvim in a terminal tab's place, and no attaching to a running nvim
+  (`--server`).
+- nvim's externalised UI (`ext_cmdline`, `ext_popupmenu`, `ext_messages`, `ext_multigrid`): nvim draws its command
+  line, completion menu, messages and windows itself, in the grid.
+- Ligatures: each character is drawn in its cell, so `->` stays two characters.
+- avim is not restored after avamux restarts, and the session is not saved for you (`:mksession` and session plugins
+  still work).
+
+## Licence
+
+avim's drawing and input code is a port of FVim (© Yatao Li, MIT licence) to C#. FVim's notice is in
+`THIRD-PARTY-NOTICES.md`, with MessagePack-CSharp's (MIT), which avim uses to talk to nvim.

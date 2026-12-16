@@ -224,4 +224,32 @@ public sealed class NeovimViewTests
         }
         finally { Close(w, s); }
     }
+
+    [AvaloniaFact]
+    public void The_input_methods_composition_is_drawn_at_the_cursor_until_committed()
+    {
+        if (Nvim is null) return;
+        var (w, view, s) = Open();
+        try
+        {
+            w.KeyTextInput("i");
+            Pump(() => s.Model.Mode == "insert");
+            var ime = view.InputMethodClient;
+            Assert.True(ime.SupportsPreedit);
+            var before = ime.CursorRectangle;
+            ime.SetPreeditText("日本");
+            Assert.Equal("日本", view.Preedit);
+            // The candidate window goes after the composition: four cells on.
+            Assert.Equal(before.X + 4 * view.Fonts!.CellSizeDip.Width, ime.CursorRectangle.X, 3);
+            Assert.NotNull(w.CaptureRenderedFrame());
+            // Nothing reaches nvim until the input method commits the text.
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain("日本", s.Model.Grid.RowString(0));
+            ime.SetPreeditText(null);
+            w.KeyTextInput("日本");
+            Pump(() => s.Model.Grid.RowString(0).StartsWith("日本"));
+            Assert.Equal("", view.Preedit);
+        }
+        finally { Close(w, s); }
+    }
 }

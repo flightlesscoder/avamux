@@ -75,6 +75,7 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | `dock` | The dock or taskbar: show, apps, pin, unpin, move, edit, space, set, backups, backup, restore, launchers. (The Dock plugin.) | [Dock](dock.md) |
 | `mcp` | Tools for models: which are on, ask or off, avamux-wide, per provider or per chat; profiles; the tools' options. (The MCP tools plugin, installed with `avamux plugin install mcp`.) | [MCP tools](mcp.md) |
 | `data` | Databases: connections, tables, query. Only when allowed under Settings → Plugins → Data. (The Data plugin, installed with `avamux plugin install data`.) | [Data](data.md) |
+| `avim` | Neovim on the avim page: open, restart, status, input, exec, screen, stats. (The avim plugin, installed with `avamux plugin install avim`.) | [avim](avim.md#commands) |
 | `ports` | What is listening on which port: list, who, kill, owners. (The Ports plugin.) | [Ports](ports.md) |
 | `startup` | What runs at login: list, enable, disable, add, remove, start, stop, snapshots, diff and the daily check, and `startup avamux on`. (The Startup plugin.) | [Startup](startup.md) |
 | `theme` | Themes and theme files. | [Themes](themes.md) |

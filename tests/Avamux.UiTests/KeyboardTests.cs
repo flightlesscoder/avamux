@@ -117,6 +117,49 @@ public sealed class KeyboardTests
         finally { w.Close(); }
     }
 
+    private sealed class Capturing : Border, Avamux.Plugins.IKeyCapturingView
+    {
+        public readonly List<string> Got = [];
+        public Capturing() { Focusable = true; }
+        public bool WantsKey(string gesture) => gesture is "F6" or "Ctrl+Tab";
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            Got.Add((e.KeyModifiers == KeyModifiers.Control ? "Ctrl+" : "") + e.Key);
+            e.Handled = true;
+        }
+    }
+
+    [AvaloniaFact]
+    public void A_control_that_captures_keys_gets_F6_and_Ctrl_Tab_but_not_the_ones_it_leaves()
+    {
+        AppKeys.Install();
+        var vim = new Capturing { Height = 100 };
+        var other = new TextBox();
+        var w = new Window
+        {
+            Width = 600, Height = 400,
+            Content = new StackPanel { Children = { Regions.Mark(new Border { Child = vim }, "Editor"), Regions.Mark(new Border { Child = other, Height = 40 }, "Other") } },
+        };
+        w.Show();
+        Run();
+        try
+        {
+            vim.Focus();
+            w.KeyPressQwerty(PhysicalKey.F6, RawInputModifiers.None); Run();
+            w.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.Control); Run();
+            Assert.Same(vim, w.FocusManager?.GetFocusedElement());
+            Assert.Equal(["F6", "Ctrl+Tab"], vim.Got);
+            Assert.True(AppKeys.Captured(w, "F6"));
+            Assert.False(AppKeys.Captured(w, "Shift+F6"));
+            // Shift+F6 it does not want: avamux moves to the previous region.
+            w.KeyPressQwerty(PhysicalKey.F6, RawInputModifiers.Shift); Run();
+            Assert.Same(other, w.FocusManager?.GetFocusedElement());
+            Assert.False(AppKeys.Captured(w, "F6"));
+        }
+        finally { w.Close(); }
+    }
+
     [AvaloniaFact]
     public void Ctrl_Tab_leaves_an_editor_where_Tab_indents()
     {

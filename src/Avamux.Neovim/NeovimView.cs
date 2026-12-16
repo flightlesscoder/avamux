@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.TextInput;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
@@ -48,6 +49,57 @@ public sealed class NeovimView : Control
         Cursor = new Cursor(StandardCursorType.Ibeam);
         _blinkTimer = new DispatcherTimer(DispatcherPriority.Background);
         _blinkTimer.Tick += (_, _) => BlinkTick();
+        _ime = new ImeClient(this);
+        InputMethod.SetIsInputMethodEnabled(this, true);
+        TextInputMethodClientRequested += (_, e) => e.Client = _ime;
+    }
+
+    // ---- input method (preedit) ----
+
+    private readonly ImeClient _ime;
+    private string _preedit = "";
+    private SKPicture? _preeditPicture;
+    private int _preeditCells;
+
+    /// <summary>The input method's text being composed (empty when none): drawn at the cursor, not sent to nvim until committed (TextInput).</summary>
+    public string Preedit => _preedit;
+
+    private void SetPreedit(string? text)
+    {
+        text ??= "";
+        if (text == _preedit) return;
+        _preedit = text;
+        _preeditPicture = null;
+        _preeditCells = 0;
+        if (text.Length > 0 && _painter is not null && _session?.Model is { } m)
+            (_preeditPicture, _preeditCells) = _painter.PaintPreedit(m, text);
+        InvalidateVisual();
+    }
+
+    /// <summary>Where the cursor is, in the view's coordinates: the input method places its candidate window by it.</summary>
+    private Rect CursorRect()
+    {
+        if (_fonts is null || _session?.Model is not { } m) return default;
+        var s = _fonts.Scale;
+        return new Rect((m.CursorCol + _preeditCells) * _fonts.CellWidth / s, m.CursorRow * _fonts.CellHeight / s, _fonts.CellWidth / s, _fonts.CellHeight / s);
+    }
+
+    private void CursorMoved() => _ime.Moved();
+
+    /// <summary>What the input method talks to (for tests; the platform asks for it with TextInputMethodClientRequested).</summary>
+    internal TextInputMethodClient InputMethodClient => _ime;
+
+    private sealed class ImeClient(NeovimView view) : TextInputMethodClient
+    {
+        public override Visual TextViewVisual => view;
+        public override bool SupportsPreedit => true;
+        public override bool SupportsSurroundingText => false;
+        public override string SurroundingText => "";
+        public override Rect CursorRectangle => view.CursorRect();
+        public override TextSelection Selection { get; set; }
+        public override void SetPreeditText(string? preeditText) => view.SetPreedit(preeditText);
+        public override void SetPreeditText(string? preeditText, int? cursorPos) => view.SetPreedit(preeditText);
+        public void Moved() => RaiseCursorRectangleChanged();
     }
 
     /// <summary>The session shown. Set before <see cref="Start"/>.</summary>
@@ -61,10 +113,30 @@ public sealed class NeovimView : Control
     }
 
     /// <summary>Whether nvim's 'guifont' is honoured.</summary>
-    public bool UseGuiFont { get; set; } = true;
+    public bool UseGuiFont
+    {
+        get => _useGuiFont;
+        set
+        {
+            if (_useGuiFont == value) return;
+            _useGuiFont = value;
+            if (_fonts is not null) RebuildFonts();
+        }
+    }
+    private bool _useGuiFont = true;
 
     /// <summary>Whether the mouse goes to nvim (when nvim's 'mouse' option wants it too). Off: a click only gives the keyboard.</summary>
-    public bool MouseEnabled { get; set; } = true;
+    public bool MouseEnabled
+    {
+        get => _mouseEnabled;
+        set
+        {
+            if (_mouseEnabled == value) return;
+            _mouseEnabled = value;
+            UpdatePointerCursor();
+        }
+    }
+    private bool _mouseEnabled = true;
 
     /// <summary>Keys that stay with the host: return true and the key is neither sent nor marked handled.</summary>
     public Func<KeyEventArgs, bool>? HostKeyFilter { get; set; }
@@ -136,6 +208,7 @@ public sealed class NeovimView : Control
         grid.ClearDirty();
         _cursor = _painter.PaintCursor(model, IsFocused);
         if ((changes & (ModelChanges.Cursor | ModelChanges.Mode | ModelChanges.Cells)) != 0) RestartBlink();
+        if ((changes & ModelChanges.Cursor) != 0) CursorMoved();
         if ((changes & ModelChanges.Mouse) != 0) UpdatePointerCursor();
         _drawStamp = _session!.TakeAppliedInputStamp();
         InvalidateVisual();
@@ -192,8 +265,9 @@ public sealed class NeovimView : Control
         var showCursor = _cursor is not null && !model.Busy && (_cursorOn || !IsFocused) && _session.State == SessionState.Running;
         var stamp = _drawStamp;
         _drawStamp = 0;
+        var preedit = _preeditPicture;
         context.Custom(new GridDrawOp(new Rect(Bounds.Size), (SKPicture?[])_rows.Clone(), _fonts.CellWidth, _fonts.CellHeight, _fonts.Scale,
-            RowPainter.Color(bg), showCursor ? _cursor : null, model.CursorRow, model.CursorCol, stamp, _session.Latency));
+            RowPainter.Color(bg), preedit ?? (showCursor ? _cursor : null), model.CursorRow, model.CursorCol, stamp, _session.Latency));
     }
 
     private sealed class GridDrawOp(Rect bounds, SKPicture?[] rows, int cellW, int cellH, double scale, SKColor bg, SKPicture? cursor, int cursorRow, int cursorCol, long stamp, LatencyStats stats) : ICustomDrawOperation

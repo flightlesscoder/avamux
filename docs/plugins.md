@@ -2,7 +2,8 @@
 
 A plugin is a .NET class library that adds to avamux without necessarily adding a page: right-click menu items (with
 submenus) in the wiki editor, the wiki preview, the wiki's folder tree and terminals; watch kinds; AI chat providers;
-AI workload sources and leases; a settings panel of its own; pages in the navigation and commands of its own.
+AI workload sources and leases; a settings panel or a Settings section of its own; pages in the navigation and
+commands of its own; and a say before avamux quits.
 [AI Actions](ai-actions.md), [Startup](startup.md), [Dock](dock.md) and [Ports](ports.md) are plugins, and ship with avamux,
 switched off until you switch them on under Settings → Plugins (or `avamux plugin enable <id>`).
 
@@ -107,6 +108,14 @@ A plugin's page is listed in the navigation while the plugin is on; `avamux app 
 it too. Its control is made the first time the page is shown, and disposed (when it is `IDisposable`) once the plugin
 is switched off. A control that implements `IPageVisibility` hears when it comes into view and leaves it.
 
+Three more interfaces on a page's control are optional:
+
+| Interface | What it does |
+|---|---|
+| `IPageFocus` | `FocusDefault()` gives the keyboard to what the page is for when it is gone to from the keyboard (an editor, say); returning false leaves it to avamux. |
+| `IPageTitle` | `PageDetail` goes in the window's title after the page's name (`avamux — avim — notes.md`); raise `PageDetailChanged` when it changes. |
+| `IKeyCapturingView` | For a control that wants keys avamux takes everywhere: while the keyboard is inside it, `WantsKey(gesture)` is asked for F6, Shift+F6, Ctrl+Tab, Ctrl+Shift+Tab, Shift+F10 and Menu, and those it wants reach it instead of moving between regions or opening menus. The palette and boss keys are never offered. It can be on any control, not only a page. |
+
 ```csharp
 context.AddPage(new PluginPage { Id = "startup", Name = "Startup", Icon = "apps", CreateView = () => new StartupView() });
 context.AddCommand(new PluginCommand
@@ -138,6 +147,36 @@ context.AddAction(new PluginAction
 ```
 
 Its full id, for the key file and `avamux action run`, is `plugin.<plugin id>.<action id>`.
+
+### Settings and quitting
+
+A plugin's settings can be a section of its own at the top level of Settings, after avamux's sections, instead of a
+panel under Settings → Plugins. Settings' search finds it by its title, the plugin's name and its `Words`. Its keys
+are `plugin.<plugin id>.<section id>`.
+
+```csharp
+context.AddSettingsSection(new PluginSettingsSection
+{
+    Id = "avim", Title = "avim", Icon = "code", Words = ["neovim", "font"], CreateView = () => new SettingsView(host),
+});
+```
+
+A quit check says what would be lost if avamux quit now (unsaved files, a job half done), or null when nothing would.
+Before quitting, avamux asks every plugin that is on, and when something would be lost it asks you once, with every
+answer and its own question about AI servers still running. `ShowLabel` and `Show` add a button that shows the work
+instead of quitting. Switching the plugin off asks too. A check has 3 seconds; one that fails or is slower counts as
+nothing to lose, and is logged.
+
+```csharp
+context.AddQuitCheck(async () =>
+{
+    var files = await UnsavedFilesAsync();
+    return files.Count == 0 ? null : new PluginQuitCheck("Unsaved changes in avim", files)
+    {
+        ShowLabel = "Show avim", Show = () => { context.Navigate("avim"); return Task.CompletedTask; },
+    };
+});
+```
 
 ### What the context offers
 
@@ -182,7 +221,7 @@ it needs into `plugins/<id>/`) and uninstalls them.
 
 Some plugins come with avamux but are not installed until someone wants them, because they bring what few people need:
 they are listed under **Ready to install**, with an Install button (`avamux plugin available`, `avamux plugin install
-<id>`). [Data](data.md) and [MCP tools](mcp.md) are two. They live in `plugins-available/` beside avamux; installing one copies it into the
+<id>`). [Data](data.md), [MCP tools](mcp.md) and [avim](avim.md) are three. They live in `plugins-available/` beside avamux; installing one copies it into the
 plugins folder.
 
 Switching one off takes what it added away at once. .NET cannot unload an assembly, so its code stays in memory until

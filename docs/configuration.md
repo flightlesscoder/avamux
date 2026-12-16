@@ -182,7 +182,7 @@ Everything avamux keeps that is not a setting lives in one folder: `~/.local/sha
 | `themes/` | Theme files. |
 | `sounds/custom/` | Sounds that replace the theme's. |
 | `plugins/` | Installed plugins, one folder each. |
-| `plugin-data/<id>/` | Each plugin's own files (AI Actions' `actions.json`, for one). |
+| `plugin-data/<id>/` | Each plugin's own files (AI Actions' `actions.json`, for one; [avim](avim.md#settings)'s `settings.json`). |
 | `logs/` | `app/`, `crashes/`, `terminals/`, `scripts/`: see [Logs](logs.md). |
 | `attachments/` | Files attached to events. |
 | `ai/` | AI Chat's chats (`ai/chats/`), AI Workloads' state (`ai/workloads/`) and the Kokoro helper. |

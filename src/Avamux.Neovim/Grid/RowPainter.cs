@@ -102,6 +102,50 @@ public sealed class RowPainter
     }
 
     /// <summary>Records the cursor's cell: a block in the cursor's colours, a bar, or an outline when the view has no keyboard.</summary>
+    /// <summary>
+    /// The input method's composition (preedit), drawn over the cursor until it is committed: nvim's default
+    /// colours, underlined, each character one cell (two for wide ones). Width in cells comes back for the caret.
+    /// </summary>
+    public (SKPicture Picture, int Cells) PaintPreedit(NeovimModel model, string text)
+    {
+        var cw = Fonts.CellWidth;
+        var ch = Fonts.CellHeight;
+        var parts = new List<(string Text, int Col)>();
+        var col = 0;
+        var e = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+        while (e.MoveNext())
+        {
+            var t = e.GetTextElement();
+            parts.Add((t, col));
+            col += IsWide(t) ? 2 : 1;
+        }
+        using var rec = new SKPictureRecorder();
+        var canvas = rec.BeginRecording(new SKRect(0, 0, Math.Max(1, col) * cw, ch));
+        _fill.Color = Color(model.DefaultBg);
+        canvas.DrawRect(0, 0, col * cw, ch, _fill);
+        var i = 0;
+        while (i < parts.Count)
+        {
+            var face = Fonts.Face(parts[i].Text, false, false);
+            var n = 0;
+            for (; i < parts.Count && Fonts.Face(parts[i].Text, false, false) == face; i++)
+                n = AddGlyphs(face, parts[i].Text, parts[i].Col * cw, n);
+            if (n > 0) DrawRun(canvas, face, model.DefaultFg, n);
+        }
+        DrawDecorations(canvas, HlFlags.Underline, 0, col * cw, model.DefaultFg, model.DefaultFg, model.DefaultFg);
+        return (rec.EndRecording(), col);
+    }
+
+    /// <summary>East Asian wide and fullwidth characters, and emoji: two cells, as nvim counts them.</summary>
+    internal static bool IsWide(string s)
+    {
+        var r = System.Text.Rune.GetRuneAt(s, 0).Value;
+        return r is >= 0x1100 and <= 0x115F or >= 0x2E80 and <= 0x303E or >= 0x3041 and <= 0x33FF or >= 0x3400 and <= 0x4DBF
+            or >= 0x4E00 and <= 0x9FFF or >= 0xA000 and <= 0xA4CF or >= 0xAC00 and <= 0xD7A3 or >= 0xF900 and <= 0xFAFF
+            or >= 0xFE30 and <= 0xFE4F or >= 0xFF00 and <= 0xFF60 or >= 0xFFE0 and <= 0xFFE6 or >= 0x1F300 and <= 0x1F64F
+            or >= 0x1F900 and <= 0x1F9FF or >= 0x20000 and <= 0x3FFFD;
+    }
+
     public SKPicture PaintCursor(NeovimModel model, bool focused)
     {
         var cw = Fonts.CellWidth;

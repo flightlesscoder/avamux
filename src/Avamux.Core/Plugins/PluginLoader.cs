@@ -4,8 +4,8 @@ using System.Runtime.Loader;
 namespace Avamux.Core.Plugins;
 
 /// <summary>
-/// Loads plugin assemblies. Each load gets a context of its own, and the DLL is read into memory first so the file
-/// is not held open: a plugin can be rebuilt (or deleted) while avamux runs and loaded again. Anything avamux has
+/// Loads plugin assemblies. Each load gets a context of its own, and the DLL and the ones it brings are read into
+/// memory first so no file is held open or mapped: a plugin can be rebuilt (or deleted) while avamux runs and loaded again. Anything avamux has
 /// itself (the plugin contract, Avalonia, Avamux.Core, the framework) comes from avamux, so types are the same on both
 /// sides; the rest comes from beside the plugin.
 /// </summary>
@@ -15,7 +15,15 @@ public static class PluginLoader
     {
         var full = Path.GetFullPath(path);
         if (!File.Exists(full)) throw new FileNotFoundException($"Plugin DLL not found: {full}");
-        var context = new Context(full);
+        return FromBytes(new Context(full), full);
+    }
+
+    /// <summary>
+    /// Reads an assembly (and its symbols) into memory and loads it from there. Loaded from its path, it would be mapped
+    /// from the file, and copying a new build over the file would change the running code under avamux and crash it.
+    /// </summary>
+    private static Assembly FromBytes(AssemblyLoadContext context, string full)
+    {
         using var dll = new MemoryStream(File.ReadAllBytes(full));
         var symbols = Path.ChangeExtension(full, ".pdb");
         if (!File.Exists(symbols)) return context.LoadFromStream(dll);
@@ -48,7 +56,7 @@ public static class PluginLoader
             if (File.Exists(Path.Combine(AppContext.BaseDirectory, name.Name + ".dll"))) return null;
             var found = _resolver.ResolveAssemblyToPath(name);
             if (found is null && Path.Combine(_folder, name.Name + ".dll") is var beside && File.Exists(beside)) found = beside;
-            return found is null ? null : LoadFromAssemblyPath(found);
+            return found is null ? null : FromBytes(this, found);
         }
 
         /// <summary>Native libraries a plugin's packages bring (SQLite's, say): from its runtimes folder for this system.</summary>

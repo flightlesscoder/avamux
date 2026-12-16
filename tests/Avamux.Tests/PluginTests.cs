@@ -167,6 +167,53 @@ public class PluginTests
         public void Deactivate() { }
     }
 
+    private sealed class HookPlugin : IAvamuxPlugin
+    {
+        public static bool Unsaved = true;
+        public string Id => "hooks";
+        public string Name => "Hooks";
+        public string Description => "A settings section and quit checks.";
+        public void Activate(IPluginContext context)
+        {
+            context.AddSettingsSection(new PluginSettingsSection { Id = "editor", Title = "Hooks", Words = ["vim"], CreateView = () => new object() });
+            context.AddQuitCheck(() => Task.FromResult(Unsaved ? new PluginQuitCheck("Unsaved changes in Hooks", ["notes.md"]) { ShowLabel = "Show Hooks" } : null));
+            context.AddQuitCheck(() => throw new InvalidOperationException("broken"));
+            context.AddQuitCheck(async () => { await Task.Delay(5000); return new PluginQuitCheck("Too slow", []); });
+            // A section id must be usable in Settings' keys.
+            Assert.Throws<ArgumentException>(() => context.AddSettingsSection(new PluginSettingsSection { Id = "Bad Id", Title = "x", CreateView = () => new object() }));
+        }
+        public void Deactivate() { }
+    }
+
+    [Fact]
+    public async Task A_plugin_adds_a_settings_section_and_quit_checks_while_it_is_on()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new HookPlugin());
+        app.Plugins.Start();
+
+        var (plugin, section) = Assert.Single(app.Plugins.SettingsSections());
+        Assert.Equal(("hooks", "editor"), (plugin.Id, section.Id));
+        Assert.Contains("settings sections: Hooks", app.Plugins.Get("hooks").Adds);
+
+        // The failing check and the one slower than the timeout count as nothing to lose.
+        HookPlugin.Unsaved = true;
+        var started = DateTime.UtcNow;
+        var check = Assert.Single(await app.Plugins.QuitChecksAsync(timeout: TimeSpan.FromMilliseconds(300)));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(3));
+        Assert.Equal("Unsaved changes in Hooks", check.Check.Title);
+        Assert.Equal(["notes.md"], check.Check.Lines);
+        Assert.Empty(await app.Plugins.QuitChecksAsync(only: "someone-else", timeout: TimeSpan.FromMilliseconds(300)));
+        HookPlugin.Unsaved = false;
+        Assert.Empty(await app.Plugins.QuitChecksAsync(timeout: TimeSpan.FromMilliseconds(300)));
+
+        HookPlugin.Unsaved = true;
+        app.Plugins.SetEnabled("hooks", false);
+        Assert.Empty(app.Plugins.SettingsSections());
+        Assert.Empty(await app.Plugins.QuitChecksAsync(timeout: TimeSpan.FromMilliseconds(300)));
+    }
+
     [Fact]
     public async Task A_plugin_adds_a_page_and_commands_and_takes_them_back_when_switched_off()
     {
