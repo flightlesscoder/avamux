@@ -343,4 +343,38 @@ public class NeovimProtocolTests
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => new(Read(buffer.Span));
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => Task.FromResult(Read(buffer, offset, count));
     }
+
+    [Fact]
+    public void The_login_shells_PATH_comes_first_and_its_output_around_the_markers_is_ignored()
+    {
+        Assert.Equal("/a" + Path.PathSeparator + "/b" + Path.PathSeparator + "/usr/bin",
+            LoginShell.Merge("/a" + Path.PathSeparator + "/b", "/usr/bin" + Path.PathSeparator + "/a"));
+        Assert.Equal("/usr/bin", LoginShell.Merge(null, "/usr/bin"));
+        Assert.Equal("/opt/homebrew/bin:/usr/bin", LoginShell.Between("Welcome!\n__AVIM_PATH_START__/opt/homebrew/bin:/usr/bin__AVIM_PATH_END__\nbye"));
+        Assert.Null(LoginShell.Between("no markers"));
+        Assert.Null(LoginShell.Between("__AVIM_PATH_START____AVIM_PATH_END__"));
+        // Only asked on macOS.
+        if (!OperatingSystem.IsMacOS()) Assert.Null(LoginShell.Path);
+    }
+
+    [NvimFact]
+    public async Task nvim_gets_a_TERM_and_the_macOS_Cmd_keys_map_only_what_the_config_left_free()
+    {
+        await using var t = await TestNvim.StartAsync(options: new NvimStartOptions { Clean = true, Args = ["-n", "-i", "NONE"], Env = new Dictionary<string, string> { ["TERM"] = "" } });
+        var api = t.Session.Api!;
+        Assert.Equal("xterm-256color", await api.ExecLuaAsync("return vim.env.TERM"));
+        Assert.Equal("truecolor", await api.ExecLuaAsync("return vim.env.COLORTERM"));
+        await api.ExecLuaAsync("vim.keymap.set('x', '<D-c>', '\"ay') return 1");
+        await api.ExecLuaAsync(MacKeys.Lua);
+        Assert.Equal("\"ay", await api.ExecLuaAsync("return vim.fn.maparg('<D-c>', 'x')"));
+        Assert.Equal("\"+d", await api.ExecLuaAsync("return vim.fn.maparg('<D-x>', 'x')"));
+        foreach (var mode in new[] { "n", "x", "i", "c", "t" })
+            Assert.Contains("Paste (avim)", (string)(await api.ExecLuaAsync($"return vim.fn.maparg('<D-v>', '{mode}', false, true).desc"))!);
+        // Cmd+V in insert mode pastes the clipboard register through nvim's paste.
+        await api.ExecLuaAsync("vim.fn.setreg('+', 'pasted') return 1");
+        t.Session.Input("i<D-v><Esc>");
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < until && !((string?)await api.ExecLuaAsync("return vim.fn.getline(1)") ?? "").Contains("pasted")) await Task.Delay(50);
+        Assert.Equal("pasted", await api.ExecLuaAsync("return vim.fn.getline(1)"));
+    }
 }

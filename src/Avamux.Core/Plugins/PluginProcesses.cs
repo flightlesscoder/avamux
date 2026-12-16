@@ -49,6 +49,7 @@ public sealed class PluginProcesses : IPluginProcesses
     {
         ArgumentNullException.ThrowIfNull(start);
         if (start.UseShellExecute) throw new ArgumentException("A plugin's processes are started without the shell (UseShellExecute = false).");
+        ChildEnvironment.Repair(start.Environment);
         Process p;
         if (Contained)
         {

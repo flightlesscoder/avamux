@@ -125,6 +125,9 @@ public sealed class NeovimView : Control
     }
     private bool _useGuiFont = true;
 
+    /// <summary>macOS: Option + a key is Alt (&lt;M-a&gt;) rather than the character the Mac types for it (å).</summary>
+    public bool MacOptionIsMeta { get; set; }
+
     /// <summary>Whether the mouse goes to nvim (when nvim's 'mouse' option wants it too). Off: a click only gives the keyboard.</summary>
     public bool MouseEnabled
     {
@@ -409,7 +412,8 @@ public sealed class NeovimView : Control
         _swallowText = false;
         if (_session?.State != SessionState.Running) { base.OnKeyDown(e); return; }
         if (HostKeyFilter?.Invoke(e) == true) { base.OnKeyDown(e); return; }
-        var r = KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol, OperatingSystem.IsLinux());
+        var r = KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol, OperatingSystem.IsLinux(),
+            OperatingSystem.IsMacOS() ? (MacOptionIsMeta ? KeyTranslator.MacOption.Meta : KeyTranslator.MacOption.Types) : null);
         if (r.Keys is null) { base.OnKeyDown(e); return; }
         e.Handled = true;
         if (r.SwallowText)

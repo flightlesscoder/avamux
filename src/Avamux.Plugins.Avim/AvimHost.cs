@@ -93,6 +93,7 @@ internal sealed class AvimHost
         var v = _view!;
         v.UseGuiFont = Settings.UseGuifont;
         v.MouseEnabled = Settings.MouseOn;
+        v.MacOptionIsMeta = Settings.MacOptionIsMeta;
         v.HostKeyFilter = IsHostKey;
         var font = BaseFont();
         if (v.BaseFont != font) v.BaseFont = font;
@@ -115,7 +116,13 @@ internal sealed class AvimHost
     {
         await WaitRunningAsync(session, TimeSpan.FromSeconds(20));
         _context.Post(() => StateChanged?.Invoke());
+        if (OperatingSystem.IsMacOS() && session.State == SessionState.Running && session.Api is { } api)
+        {
+            try { await api.ExecLuaAsync(MacKeys.Lua); }
+            catch (Exception ex) { _context.Log("avim: the Cmd keys could not be set: " + ex.Message); }
+        }
     }
+
 
     private static async Task WaitRunningAsync(NeovimSession session, TimeSpan timeout)
     {

@@ -11,8 +11,9 @@ It is **not installed with avamux**. It comes ready to install: **Settings → P
 avamux plugin install avim
 ```
 
-It needs Neovim 0.10 or later. avim looks for `nvim` on your `PATH` and in the usual places (Homebrew, `/usr/local/bin`,
-`~/.local/bin`, `/usr/bin`, `/snap/bin`; Program Files on Windows), or uses the one you set under
+It needs Neovim 0.10 or later. avim looks for `nvim` on your `PATH` (on macOS, your login shell's) and in the usual
+places (Homebrew, MacPorts, Nix, `/usr/local/bin`, `~/.local/bin`, `/usr/bin`, `/snap/bin`, the release archive in
+`/opt`; Program Files on Windows), or uses the one you set under
 [Settings → avim](#settings). Until it is installed and switched on, none of it is loaded.
 
 ## The page
@@ -47,6 +48,13 @@ Every key goes to nvim except:
 F6, Shift+F6, Ctrl+Tab, Ctrl+Shift+Tab, Shift+F10, the Menu key and Tab, which move between regions, open menus or
 leave editors elsewhere in avamux, all go to nvim on this page. Leave the page with the palette, the mouse, or a key in
 `hostKeys`.
+
+On macOS, Cmd goes to nvim as `<D-…>`, apart from what the menu bar takes first: Cmd+O and Cmd+Shift+O
+(avamux's File menu), Cmd+Q, Cmd+H and Cmd+M. Unless your config maps them, Cmd+C and Cmd+X copy and cut a selection to
+the system clipboard, Cmd+V pastes it (in every mode, through nvim's own paste) and Cmd+A selects everything. Option
+types what the Mac gives it (Option+a is å, Option+e then e is é); turn on **Option is Alt (Meta)** in the settings
+to have Option+j arrive as `<M-j>` instead, for mappings such as LazyVim's `<A-j>`. Option with the arrows, Return
+and the function keys is always `<M-…>`.
 
 Text from input methods (IBus, Fcitx, dead keys, emoji pickers) arrives as typed. While an input method composes, the
 text being composed is shown at the cursor, underlined, and goes to nvim when committed.
@@ -84,11 +92,18 @@ folder:
 | Mouse | `mouse` | `on` or `off`. |
 | Font, Font size | `font`, `fontSize` | avim's own font (a list of families, the first one found is used). Empty and 0: the terminal's. |
 | Use 'guifont' | `useGuifont` | Whether nvim's `'guifont'` changes the font. |
+| Option is Alt (Meta) | `macOptionIsMeta` | macOS: Option + a key goes to nvim as `<M-…>` instead of typing a character. Shown on macOS only. |
 | Keys avamux keeps | `hostKeys` | Keys that do not go to nvim (`["Ctrl+PageUp", "Ctrl+PageDown"]`). |
 
 Changes to the font, the mouse and the keys apply at once. The rest apply when nvim starts again: **Restart nvim**
 does that (unsaved changes are lost), as does `avamux avim restart`, which also reads the file again after you edit it
 by hand. **Open :checkhealth** and **Show log** are there too.
+
+nvim gets avamux's environment, with a few changes. When avamux has no `TERM` (it was started from the desktop),
+nvim gets `TERM=xterm-256color` and `COLORTERM=truecolor`, so `:checkhealth` and the programs nvim runs find a
+terminal type. On macOS, where an app started from the Dock or Finder has almost no `PATH`, avim asks your login shell
+for its `PATH` (as Neovide does) and puts it first, so nvim and what it runs (git, rg, node, language servers) are
+found as in your terminal. **Environment** in the settings comes after all of this.
 
 Your config can tell it runs in avim: `g:avim` is 1 from the start (`if vim.g.avim then … end`), and `g:avim_channel`
 is the RPC channel avim talks to nvim on.
@@ -125,6 +140,8 @@ with real key presses, a key reached the screen in about 9 ms (95th percentile 1
 - nvim's externalised UI (`ext_cmdline`, `ext_popupmenu`, `ext_messages`, `ext_multigrid`): nvim draws its command
   line, completion menu, messages and windows itself, in the grid.
 - Ligatures: each character is drawn in its cell, so `->` stays two characters.
+- Pictures: nvim 0.13's `vim.ui.img` (and image plugins) draw with the kitty graphics protocol, which only a terminal
+  has. `:checkhealth` says "Graphics protocol: not supported by this terminal" in avim, and pictures are not shown.
 - avim is not restored after avamux restarts, and the session is not saved for you (`:mksession` and session plugins
   still work).
 

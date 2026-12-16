@@ -26,6 +26,8 @@ internal sealed class AvimSettings
     public double FontSize { get; set; }
     /// <summary>Whether nvim's 'guifont' is honoured.</summary>
     public bool UseGuifont { get; set; } = true;
+    /// <summary>macOS: Option + a key is Alt/Meta (&lt;M-a&gt;) instead of typing the character the Mac gives it (å).</summary>
+    public bool MacOptionIsMeta { get; set; }
     /// <summary>Keys that stay with avamux (the palette and boss keys always do).</summary>
     public List<string> HostKeys { get; set; } = ["Ctrl+PageUp", "Ctrl+PageDown"];
 

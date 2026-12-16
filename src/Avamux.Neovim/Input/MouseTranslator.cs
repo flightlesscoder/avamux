@@ -46,7 +46,9 @@ public sealed class MouseTranslator
     /// </summary>
     public (string Direction, int Count) Wheel(double dx, double dy)
     {
-        if (Math.Abs(dx) >= 10 || Math.Abs(dy) >= 10) return ("", 0);
+        // A trackpad's flick (macOS momentum scrolling) can be many steps at once: at most 10 a time.
+        dx = Math.Clamp(dx, -10, 10);
+        dy = Math.Clamp(dy, -10, 10);
         _wheelX += dx;
         _wheelY += dy;
         if (Math.Abs(_wheelY) >= 1 && Math.Abs(_wheelY) >= Math.Abs(_wheelX))

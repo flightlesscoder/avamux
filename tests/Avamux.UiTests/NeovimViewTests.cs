@@ -63,6 +63,26 @@ public sealed class NeovimViewTests
     }
 
     [Fact]
+    public void On_macOS_Option_types_unless_it_is_set_to_be_Meta()
+    {
+        static KeyTranslator.Result M(Key key, KeyModifiers mods, string? symbol, KeyTranslator.MacOption option) =>
+            KeyTranslator.Translate(key, mods, symbol, linux: false, macOption: option);
+        // The Mac's way: Option+a is å, typed by TextInput; Option+e starts é (a dead key, nothing typed yet).
+        Assert.Null(M(Key.A, KeyModifiers.Alt, "å", KeyTranslator.MacOption.Types).Keys);
+        Assert.Null(M(Key.E, KeyModifiers.Alt, "", KeyTranslator.MacOption.Types).Keys);
+        // Option with keys that type nothing is still <M-…>, and Cmd and Ctrl are unchanged.
+        Assert.Equal("<M-Left>", M(Key.Left, KeyModifiers.Alt, null, KeyTranslator.MacOption.Types).Keys);
+        Assert.Equal("<M-CR>", M(Key.Return, KeyModifiers.Alt, null, KeyTranslator.MacOption.Types).Keys);
+        Assert.Equal("<D-v>", M(Key.V, KeyModifiers.Meta, "v", KeyTranslator.MacOption.Types).Keys);
+        Assert.Equal("<C-M-a>", M(Key.A, KeyModifiers.Control | KeyModifiers.Alt, "å", KeyTranslator.MacOption.Types).Keys);
+        // Option as Meta: <M-j>, and the "∆" the Mac types for it is dropped.
+        var meta = M(Key.J, KeyModifiers.Alt, "∆", KeyTranslator.MacOption.Meta);
+        Assert.Equal("<M-j>", meta.Keys);
+        Assert.True(meta.SwallowText);
+        Assert.Equal("<M-S-K>", M(Key.K, KeyModifiers.Alt | KeyModifiers.Shift, "", KeyTranslator.MacOption.Meta).Keys); // as <C-S-X>
+    }
+
+    [Fact]
     public void Mouse_cells_modifiers_and_the_wheel()
     {
         Assert.Equal((2, 3), MouseTranslator.Cell(3 * 8 + 1, 2 * 16 + 15, 8, 16, 80, 24));
@@ -75,7 +95,7 @@ public sealed class NeovimViewTests
         Assert.Equal(("down", 1), m.Wheel(0, -0.7)); // -1.1 in all
         Assert.Equal(("down", 3), m.Wheel(0, -3));
         Assert.Equal(("left", 2), m.Wheel(2.2, 0));
-        Assert.Equal(("", 0), m.Wheel(0, 50)); // bogus
+        Assert.Equal(("up", 10), m.Wheel(0, 50)); // a trackpad's flick: at most 10 steps at a time
         Assert.True(m.DragMoved(1, 1));
         Assert.False(m.DragMoved(1, 1));
     }

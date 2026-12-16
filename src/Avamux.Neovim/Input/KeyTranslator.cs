@@ -51,7 +51,11 @@ public static class KeyTranslator
 
     /// <param name="symbol">KeyEventArgs.KeySymbol: what the key types on the current layout, when the platform says.</param>
     /// <param name="linux">Alt+key also types a character on X11, which must not reach nvim as well.</param>
-    public static Result Translate(Key key, KeyModifiers mods, string? symbol, bool linux = false)
+    /// <param name="macOption">
+    /// On macOS, what Option does with a key that types something: <see cref="MacOption.Types"/> (the Mac's way:
+    /// Option+a types å, Option+e starts é) or <see cref="MacOption.Meta"/> (Option+a is &lt;M-a&gt;, as Alt is elsewhere).
+    /// </param>
+    public static Result Translate(Key key, KeyModifiers mods, string? symbol, bool linux = false, MacOption? macOption = null)
     {
         if (Rejected.Contains(key)) return default;
         var ctrl = (mods & KeyModifiers.Control) != 0;
@@ -82,6 +86,11 @@ public static class KeyTranslator
         var printable = symbol is { Length: > 0 } && !char.IsControl(symbol[0]);
         if (!chord) return default; // text, by TextInput (or nothing, for keys that type nothing)
 
+        // macOS: Option (Alt) with a key that types is text, unless Option is set to be Meta. Option with the arrows,
+        // Return or a function key was handled above, as <M-…>.
+        var mac = macOption ?? (OperatingSystem.IsMacOS() ? MacOption.Types : (MacOption?)null);
+        if (mac is not null && alt && !ctrl && !meta && mac == MacOption.Types) return default;
+
         // AltGr is reported as Ctrl+Alt on Windows: when that types a character other than the key's own, it is text.
         if (ctrl && alt && !meta && printable && OperatingSystem.IsWindows() && !SameLetter(symbol!, key)) return default;
 
@@ -104,9 +113,13 @@ public static class KeyTranslator
             baseKey = symbol!;
         }
         if (baseKey is null) return default;
-        var swallow = linux && alt && !ctrl;
+        // The character the platform types for Alt (Option) + key comes as TextInput after this: drop it.
+        var swallow = (linux || mac == MacOption.Meta) && alt && !ctrl;
         return new Result(Wrap(Prefix(ctrl, alt, meta, keepShift), Escape(baseKey)), swallow);
     }
+
+    /// <summary>What Option does on macOS.</summary>
+    public enum MacOption { Types, Meta }
 
     private static bool SameLetter(string symbol, Key key) =>
         key is >= Key.A and <= Key.Z && symbol.Length == 1 && char.ToLowerInvariant(symbol[0]) == (char)('a' + (key - Key.A));

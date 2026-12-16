@@ -119,6 +119,7 @@ public sealed partial class TerminalManager : IDisposable
         var env = new Dictionary<string, string>();
         foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
             if (e.Key is string k && e.Value is string v) env[k] = v;
+        ChildEnvironment.RepairValues(env);
         foreach (var k in env.Keys.Where(k => k.StartsWith("AVAMUX_RELAUNCH") || k.StartsWith("WEBKIT_") || k is "TMUX" or "TMUX_PANE" or "COLUMNS" or "LINES" or "GDK_BACKEND" or "AVAMUX_TERMINAL_ID").ToList())
             env.Remove(k);
         env["TERM"] = settings.Term;

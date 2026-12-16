@@ -19,12 +19,14 @@
     <ProjectReference Include="..\Avamux.Plugins.Startup\Avamux.Plugins.Startup.csproj" />
     <ProjectReference Include="..\Avamux.Plugins.Dock\Avamux.Plugins.Dock.csproj" />
     <ProjectReference Include="..\Avamux.Plugins.Ports\Avamux.Plugins.Ports.csproj" />
-    <!-- Built with avamux but not referenced: the Data plugin ships ready to install, in plugins-available/data. -->
-    <ProjectReference Include="..\Avamux.Plugins.Data\Avamux.Plugins.Data.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
+    <!-- Built with avamux but not referenced: the Data plugin ships ready to install, in plugins-available/data.
+         Plugins are built for any system (their natives in runtimes/), never as a self-contained app for one: a
+         publish with -r would otherwise give each plugin a .NET runtime of its own. -->
+    <ProjectReference Include="..\Avamux.Plugins.Data\Avamux.Plugins.Data.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <!-- The same for MCP tools: in plugins-available/mcp. -->
-    <ProjectReference Include="..\Avamux.Plugins.Mcp\Avamux.Plugins.Mcp.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\Avamux.Plugins.Mcp\Avamux.Plugins.Mcp.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <!-- And avim (Neovim inside avamux): in plugins-available/avim. -->
-    <ProjectReference Include="..\Avamux.Plugins.Avim\Avamux.Plugins.Avim.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\Avamux.Plugins.Avim\Avamux.Plugins.Avim.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <AvaloniaResource Include="Assets\**" />
     <!-- The licence and the third-party notices go beside the program in every build. -->
     <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
@@ -39,9 +41,9 @@
       <_AvimPluginDir>$(MSBuildThisFileDirectory)../Avamux.Plugins.Avim/bin/$(Configuration)/$(TargetFramework)/</_AvimPluginDir>
     </PropertyGroup>
     <ItemGroup>
-      <_DataPluginFiles Include="$(_DataPluginDir)**/*" Exclude="$(_DataPluginDir)*.runtimeconfig.json" />
-      <_McpPluginFiles Include="$(_McpPluginDir)**/*" Exclude="$(_McpPluginDir)*.runtimeconfig.json" />
-      <_AvimPluginFiles Include="$(_AvimPluginDir)**/*" Exclude="$(_AvimPluginDir)*.runtimeconfig.json" />
+      <_DataPluginFiles Include="$(_DataPluginDir)**/*" Exclude="$(_DataPluginDir)*.runtimeconfig.json;$(_DataPluginDir)linux-*/**;$(_DataPluginDir)osx-*/**;$(_DataPluginDir)win-*/**" />
+      <_McpPluginFiles Include="$(_McpPluginDir)**/*" Exclude="$(_McpPluginDir)*.runtimeconfig.json;$(_McpPluginDir)linux-*/**;$(_McpPluginDir)osx-*/**;$(_McpPluginDir)win-*/**" />
+      <_AvimPluginFiles Include="$(_AvimPluginDir)**/*" Exclude="$(_AvimPluginDir)*.runtimeconfig.json;$(_AvimPluginDir)linux-*/**;$(_AvimPluginDir)osx-*/**;$(_AvimPluginDir)win-*/**" />
     </ItemGroup>
     <Copy SourceFiles="@(_DataPluginFiles)" DestinationFiles="@(_DataPluginFiles->'$(OutDir)plugins-available/data/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_McpPluginFiles)" DestinationFiles="@(_McpPluginFiles->'$(OutDir)plugins-available/mcp/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />

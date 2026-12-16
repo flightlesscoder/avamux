@@ -47,6 +47,9 @@ internal sealed class SettingsView : StackPanel
         Children.Add(look.Field("Font size", Text(s.FontSize > 0 ? s.FontSize.ToString(CultureInfo.InvariantCulture) : "", "as the terminal",
             v => Edit(x => x.FontSize = double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d > 0 ? d : 0)), "In pixels, as the terminal's."));
         Children.Add(Switch("Use nvim's 'guifont'", "When the config sets guifont (as for Neovide), it wins over the font above.", s.UseGuifont, v => Edit(x => x.UseGuifont = v)));
+        if (OperatingSystem.IsMacOS())
+            Children.Add(Switch("Option is Alt (Meta)", "Option + a key goes to nvim as <M-…>, for mappings such as LazyVim's <A-j>. Off: Option types what the Mac gives it (å, and é after Option+e).",
+                s.MacOptionIsMeta, v => Edit(x => x.MacOptionIsMeta = v)));
         Children.Add(look.Field("Keys avamux keeps", Text(string.Join(", ", s.HostKeys), "Ctrl+PageUp, Ctrl+PageDown",
             v => Edit(x => x.HostKeys = v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList())),
             "Not sent to nvim, separated by commas. The palette key and the boss key always stay with avamux. Every other key — F6, Ctrl+Tab, Shift+F10 — goes to nvim."));

@@ -115,7 +115,13 @@ public sealed class NvimProcess : IDisposable
         };
         foreach (var a in Arguments(o)) psi.ArgumentList.Add(a);
         if (!string.IsNullOrWhiteSpace(o.ConfigName)) psi.Environment["NVIM_APPNAME"] = o.ConfigName.Trim();
+        // An app started from the desktop has no TERM; nvim's :checkhealth, and programs nvim runs without a terminal
+        // of its own, expect one. avim draws 24-bit colour.
+        string? Get(string name) => psi.Environment.TryGetValue(name, out var v) ? v : null;
+        if (LoginShell.Path is { } login) psi.Environment["PATH"] = LoginShell.Merge(login, Get("PATH"));
         foreach (var (k, v) in o.Env) psi.Environment[k] = v;
+        if (string.IsNullOrEmpty(Get("TERM"))) psi.Environment["TERM"] = "xterm-256color";
+        if (string.IsNullOrEmpty(Get("COLORTERM"))) psi.Environment["COLORTERM"] = "truecolor";
         // nvim's TUI-only variables would mislead a GUI's nvim.
         psi.Environment.Remove("NVIM");
         psi.Environment.Remove("NVIM_LISTEN_ADDRESS");

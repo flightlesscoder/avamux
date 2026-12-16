@@ -28,9 +28,20 @@ public static partial class NvimLocator
         yield return "/home/linuxbrew/.linuxbrew/bin/nvim";
         yield return "/opt/homebrew/bin/nvim";
         yield return "/usr/local/bin/nvim";
+        yield return "/opt/local/bin/nvim"; // MacPorts
         yield return Path.Combine(home, ".local", "bin", "nvim");
+        yield return Path.Combine(home, "bin", "nvim");
+        yield return Path.Combine(home, ".nix-profile", "bin", "nvim");
+        yield return "/run/current-system/sw/bin/nvim"; // NixOS, nix-darwin
+        yield return "/nix/var/nix/profiles/default/bin/nvim";
         yield return "/usr/bin/nvim";
         yield return "/snap/bin/nvim";
+        // The release archive, unpacked as its README says.
+        yield return "/opt/nvim-linux-x86_64/bin/nvim";
+        yield return "/opt/nvim-linux-arm64/bin/nvim";
+        yield return "/opt/nvim-macos-arm64/bin/nvim";
+        yield return "/opt/nvim-macos-x86_64/bin/nvim";
+        yield return "/Applications/Neovim.app/Contents/MacOS/nvim";
     }
 
     /// <summary>Every candidate in order: the configured path (when given), PATH, then the usual places, without repeats.</summary>
@@ -44,7 +55,8 @@ public static partial class NvimLocator
             yield break;
         }
         var exe = OperatingSystem.IsWindows() ? "nvim.exe" : "nvim";
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        // On macOS, the login shell's PATH first: an app started from the Dock has almost none.
+        foreach (var dir in LoginShell.Merge(LoginShell.Path, Environment.GetEnvironmentVariable("PATH")).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             var p = Path.Combine(dir, exe);
             if (File.Exists(p) && seen.Add(p)) yield return p;
