@@ -413,10 +413,19 @@ public sealed class MainWindow : AppWindow
     }
 
     /// <summary>The window's title follows what the page in view is showing.</summary>
-    private void FollowTitle(Control page) => page.PropertyChanged += (sender, e) =>
+    private void FollowTitle(Control page)
     {
-        if (e.Property == PageTitle.DetailProperty && ReferenceEquals(sender, _pages.GetValueOrDefault(CurrentPage))) UpdateTitle();
-    };
+        page.PropertyChanged += (sender, e) =>
+        {
+            if (e.Property == PageTitle.DetailProperty && ReferenceEquals(sender, _pages.GetValueOrDefault(CurrentPage))) UpdateTitle();
+        };
+        // A plugin page says what it shows through the contract.
+        if (page is Avamux.Plugins.IPageTitle titled)
+        {
+            PageTitle.SetDetail(page, titled.PageDetail);
+            titled.PageDetailChanged += () => PageTitle.SetDetail(page, titled.PageDetail);
+        }
+    }
 
     /// <summary>The window's title: "avamux", the page's name, then what the page in view shows.</summary>
     private void UpdateTitle()
@@ -452,6 +461,8 @@ public sealed class MainWindow : AppWindow
         {
             if (_pages.GetValueOrDefault(CurrentPage) is not { IsVisible: true } page) return;
             if (page is IPage p && p.FocusDefault()) return;
+            try { if (page is Avamux.Plugins.IPageFocus pf && pf.FocusDefault()) return; }
+            catch (Exception ex) { Avamux.Core.Logging.Log.Warn("page", $"{CurrentPage}: {ex.Message}"); }
             var inner = Regions.In(this).Where(r => Avalonia.VisualTree.VisualExtensions.GetVisualAncestors(r).Contains(page) || ReferenceEquals(r, page)).ToList();
             if (inner.Count > 0) Regions.Enter(inner[0]); else Regions.FocusFirst(page);
         }
@@ -579,38 +590,75 @@ public sealed class MainWindow : AppWindow
         DispatcherTimer.RunOnce(Remove, TimeSpan.FromSeconds(action is null ? 6 : 60));
     }
 
-    private bool _serversAsked;
+    private bool _quitAsked;
 
     /// <summary>
-    /// When the window is closed by hand and servers avamux started are still running: "Close AI servers?" (stop them,
-    /// leave them running, or stay). They outlive avamux otherwise, as model servers started any other way do.
+    /// When the window is closed by hand, avamux asks once before quitting about what would be lost: work in plugins
+    /// (their quit checks: avim's unsaved buffers) and servers avamux started that are still running ("Close AI
+    /// servers?": stop them, leave them running, or stay). Servers outlive avamux otherwise, as model servers started
+    /// any other way do.
     /// </summary>
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (!_serversAsked && e.CloseReason == WindowCloseReason.WindowClosing && !e.IsProgrammatic && App.Services.Workloads.MayHaveStarted)
+        if (!_quitAsked && e.CloseReason == WindowCloseReason.WindowClosing && !e.IsProgrammatic
+            && (App.Services.Workloads.MayHaveStarted || Plugins.Entries.Any(p => p.QuitChecks.Count > 0)))
         {
             e.Cancel = true;
-            _ = AskAboutServersAsync();
+            _ = AskBeforeQuitAsync();
         }
         base.OnClosing(e);
     }
 
-    private async Task AskAboutServersAsync()
+    private async Task AskBeforeQuitAsync()
     {
-        IReadOnlyList<Avamux.Core.Workloads.WorkloadEntry> running;
-        try { running = await Task.Run(() => App.Services.Workloads.RunningStartedByAvamuxAsync()).WaitAsync(TimeSpan.FromSeconds(5)); }
-        catch { running = []; }
-        _serversAsked = true;
-        if (running.Count == 0) { Close(); return; }
+        _quitAsked = true;
+        var losing = await Plugins.QuitChecksAsync();
+        IReadOnlyList<Avamux.Core.Workloads.WorkloadEntry> running = [];
+        if (App.Services.Workloads.MayHaveStarted)
+        {
+            try { running = await Task.Run(() => App.Services.Workloads.RunningStartedByAvamuxAsync()).WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch { running = []; }
+        }
+        if (running.Count == 0 && losing.Count == 0) { Close(); return; }
         var list = new StackPanel { Spacing = 3 };
-        foreach (var e in running)
-            list.Children.Add(Ui.Text("• " + e.Info.Name + (e.Info.VramMiB is { } v ? $" ({v / 1024.0:0.0} GB of GPU memory)" : ""), size: 12.5));
-        if (App.Services.Workloads.HeldLeases.Count > 0)
-            list.Children.Add(Ui.Text("Leases avamux holds on other machines for them end when avamux quits.", "dim", 12));
-        var choice = await Ui.ChoiceAsync(this, "Close AI servers?", running.Count == 1 ? "avamux started this server, and it is still running:" : "avamux started these servers, and they are still running:",
-            list, ("Cancel", false), ("Leave Running", false), ("Stop and Quit", true));
-        if (choice is null or 0) { _serversAsked = false; return; }
-        if (choice == 2)
+        foreach (var (plugin, check) in losing)
+        {
+            list.Children.Add(Ui.Apply(Ui.Text(check.Title, size: 13), t => t.FontWeight = FontWeight.SemiBold));
+            foreach (var line in check.Lines.Take(12)) list.Children.Add(Ui.Text("• " + line, size: 12.5));
+            if (check.Lines.Count > 12) list.Children.Add(Ui.Text($"… and {check.Lines.Count - 12} more", "dim", 12));
+        }
+        if (running.Count > 0)
+        {
+            if (losing.Count > 0) list.Children.Add(Ui.Apply(Ui.Text(running.Count == 1 ? "avamux started this server, and it is still running:" : "avamux started these servers, and they are still running:", size: 13), t => { t.FontWeight = FontWeight.SemiBold; t.Margin = new Thickness(0, 8, 0, 0); }));
+            foreach (var e in running)
+                list.Children.Add(Ui.Text("• " + e.Info.Name + (e.Info.VramMiB is { } v ? $" ({v / 1024.0:0.0} GB of GPU memory)" : ""), size: 12.5));
+            if (App.Services.Workloads.HeldLeases.Count > 0)
+                list.Children.Add(Ui.Text("Leases avamux holds on other machines for them end when avamux quits.", "dim", 12));
+        }
+        var choices = new List<(string Label, bool Accent)> { ("Cancel", false) };
+        var shows = losing.Where(l => l.Check.Show is not null && l.Check.ShowLabel is not null).Select(l => l.Check).ToList();
+        foreach (var show in shows) choices.Add((show.ShowLabel!, false));
+        var quitAt = choices.Count;
+        if (running.Count > 0)
+        {
+            choices.Add((losing.Count > 0 ? "Discard, Leave Servers Running" : "Leave Running", false));
+            choices.Add((losing.Count > 0 ? "Discard, Stop Servers and Quit" : "Stop and Quit", true));
+        }
+        else choices.Add(("Discard and Quit", true));
+        string title = losing.Count == 0 ? "Close AI servers?" : "Quit avamux?";
+        string message = losing.Count == 0
+            ? running.Count == 1 ? "avamux started this server, and it is still running:" : "avamux started these servers, and they are still running:"
+            : "Quitting now would lose this:";
+        var choice = await Ui.ChoiceAsync(this, title, message, list, [.. choices]);
+        if (choice is null or 0) { _quitAsked = false; return; }
+        if (choice < quitAt)
+        {
+            _quitAsked = false;
+            try { await shows[choice.Value - 1].Show!(); }
+            catch (Exception ex) { Avamux.Core.Logging.Log.Warn("plugin", "Showing what would be lost: " + ex.Message); }
+            return;
+        }
+        if (running.Count > 0 && choice == quitAt + 1)
         {
             Toast("Stopping AI servers", "avamux quits when they have stopped.");
             try { await Task.Run(() => App.Services.Workloads.StopAllStartedAsync()).WaitAsync(TimeSpan.FromSeconds(90)); }

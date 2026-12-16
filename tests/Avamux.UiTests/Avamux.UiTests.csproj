@@ -15,6 +15,7 @@
     <ProjectReference Include="..\..\src\Avamux\Avamux.csproj" />
     <ProjectReference Include="..\..\src\Avamux.Plugins.Mcp\Avamux.Plugins.Mcp.csproj" Aliases="mcp" />
     <ProjectReference Include="..\..\src\Avamux.Plugins.Data\Avamux.Plugins.Data.csproj" Aliases="data" />
+    <ProjectReference Include="..\..\src\Avamux.Neovim\Avamux.Neovim.csproj" />
     <Using Include="Xunit" />
     <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
   </ItemGroup>

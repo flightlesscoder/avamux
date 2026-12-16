@@ -24,7 +24,7 @@ These work across the app. A tooltip shows when the keyboard (rather than the po
 
 | Keys | What they do |
 |---|---|
-| F6, Shift+F6 | Move the keyboard to the next or previous region of the window: the navigation bar, a sidebar, tabs, a list, an editor, a preview, a terminal. The region gets a brief outline. Works from inside terminals and web pages too. |
+| F6, Shift+F6 | Move the keyboard to the next or previous region of the window: the navigation bar, a sidebar, tabs, a list, an editor, a preview, a terminal. The region gets a brief outline. Works from inside terminals and web pages too (not from [avim](#avim), where they go to Neovim). |
 | Shift+F10, Menu key | Open the right-click menu of what has the keyboard |
 | Ctrl+Tab, Ctrl+Shift+Tab | Leave an editor where Tab indents (the wiki editor, C# Interactive, Data) for the next or previous control |
 | Esc | Close a window that shows something (wiki history, disk map, theme editor), as well as dialogs |
@@ -207,6 +207,12 @@ While the calendar has the keyboard (F6 to it, or Tab):
 | Home | Today |
 | Enter | Add an event on the selected day |
 | Space | Edit one of the selected day's events (a menu when there are several) |
+
+## avim
+
+On the [avim](avim.md) page (a plugin, `g v` in which-key), every key goes to Neovim, F6, Ctrl+Tab, Shift+F10, the
+Menu key and Tab included, except the palette key, the boss key, and the keys in avim's **Keys avamux keeps**
+(Ctrl+PageUp and Ctrl+PageDown at first). Leave the page with one of those, or the mouse.
 
 ## Other pages
 

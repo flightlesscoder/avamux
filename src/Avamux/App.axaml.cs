@@ -31,6 +31,10 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             Timeline.Note("ui toolkit ready");
+            // GTK starts later, when a web view or file dialog first needs it, and then spoils WAYLAND_DISPLAY for the
+            // programs avamux starts (see ChildEnvironment): put it back soon after, wherever that happened.
+            if (OperatingSystem.IsLinux())
+                new Avalonia.Threading.DispatcherTimer(TimeSpan.FromSeconds(2), Avalonia.Threading.DispatcherPriority.Background, (_, _) => Avamux.Core.ChildEnvironment.Repair()).Start();
             // macOS hands files from Finder (Open With, a double-click, a drop on the Dock icon) to the running app as
             // events, at launch too; they wait for the window (see OpenFiles).
             if (this.TryGetFeature<IActivatableLifetime>() is { } activatable)

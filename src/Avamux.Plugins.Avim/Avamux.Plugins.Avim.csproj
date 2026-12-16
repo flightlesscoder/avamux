@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- avim: Neovim inside avamux, as a page with one nvim (Avamux.Neovim draws it). Not installed by default: avamux
+       ships it ready to install (Settings → Plugins, or `avamux plugin install avim`) in plugins-available/avim. While
+       it is not installed, or switched off, nothing of it is loaded. -->
+  <PropertyGroup>
+    <RootNamespace>Avamux.Plugins.Avim</RootNamespace>
+    <!-- Avamux.Neovim and MessagePack are copied beside it, with a deps.json, so the plugin loader finds them. -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Provided by avamux at run time: not copied beside the plugin. -->
+    <PackageReference Include="Avalonia" Version="12.1.2" ExcludeAssets="runtime" />
+    <PackageReference Include="Avalonia.Skia" Version="12.1.2" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\Avamux.Plugin.Abstractions\Avamux.Plugin.Abstractions.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\Avamux.Neovim\Avamux.Neovim.csproj" />
+    <Compile Include="..\Avamux.Plugins.Shared\*.cs" LinkBase="Shared" />
+    <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="Avamux.Tests" />
+    <InternalsVisibleTo Include="Avamux.UiTests" />
+  </ItemGroup>
+  <!-- Skia and HarfBuzz come with avamux (through Avalonia): their native libraries are not copied beside the plugin. -->
+  <Target Name="DropAvaloniaNatives" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.NuGetPackageId)').StartsWith('SkiaSharp')) Or $([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.NuGetPackageId)').StartsWith('HarfBuzzSharp'))" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="$([System.String]::Copy('%(NativeCopyLocalItems.NuGetPackageId)').StartsWith('SkiaSharp')) Or $([System.String]::Copy('%(NativeCopyLocalItems.NuGetPackageId)').StartsWith('HarfBuzzSharp'))" />
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="$([System.String]::Copy('%(RuntimeCopyLocalItems.NuGetPackageId)').StartsWith('SkiaSharp')) Or $([System.String]::Copy('%(RuntimeCopyLocalItems.NuGetPackageId)').StartsWith('HarfBuzzSharp'))" />
+    </ItemGroup>
+  </Target>
+</Project>

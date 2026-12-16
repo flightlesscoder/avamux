@@ -35,6 +35,10 @@ public sealed class PluginEntry
     public bool RestartToFinish { get; set; }
     /// <summary>Panels of its own settings (Avalonia controls, made on the UI thread).</summary>
     public IReadOnlyList<Func<object>> SettingsViews => Context?.SettingsViews ?? [];
+    /// <summary>Sections of its settings at the top level of Settings.</summary>
+    public IReadOnlyList<PluginSettingsSection> SettingsSections => Context?.SettingsSections ?? [];
+    /// <summary>Its questions before quitting or being switched off.</summary>
+    public IReadOnlyList<Func<Task<PluginQuitCheck?>>> QuitChecks => Context?.QuitChecks ?? [];
 
     internal Func<IAvamuxPlugin>? Factory { get; set; }
     /// <summary>The DLL to load when it is switched on, for a plugin listed from its plugin.json and not loaded yet.</summary>
@@ -168,6 +172,7 @@ public sealed class PluginService
     private void ScanFolder()
     {
         var dir = _app.Paths.PluginsDir;
+        RefreshShipped();
         foreach (var dll in Directory.EnumerateFiles(dir, "*.dll")) LoadDll(dll, dll);
         foreach (var sub in Directory.EnumerateDirectories(dir).Where(d => !Path.GetFileName(d).StartsWith('.')))
             LoadFolder(sub);
@@ -512,6 +517,47 @@ public sealed class PluginService
     private static string CustomPagesPath(string path) =>
         path.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..]) : path;
 
+    /// <summary>
+    /// Brings plugins that ship with avamux (installed from plugins-available) up to date with this avamux, before
+    /// anything is loaded: installing copies them once, and an avamux update would otherwise leave the old copy running
+    /// against the new avamux. A copy whose DLL, dependency list or plugin.json differ from the shipped ones is replaced.
+    /// Its settings and data are in plugin-data/, so they stay.
+    /// </summary>
+    internal void RefreshShipped()
+    {
+        if (!Directory.Exists(AvailableDir) || !Directory.Exists(_app.Paths.PluginsDir)) return;
+        foreach (var shipped in Directory.EnumerateDirectories(AvailableDir))
+        {
+            try
+            {
+                if (JsonUtil.Parse(File.ReadAllText(Path.Combine(shipped, "plugin.json"))) is not JsonObject o
+                    || o["id"]?.GetValue<string>() is not { Length: > 0 } id || o["assembly"]?.GetValue<string>() is not { Length: > 0 } assembly) continue;
+                var target = Path.Combine(_app.Paths.PluginsDir, string.Concat(id.Split(Path.GetInvalidFileNameChars())).Replace(':', '-'));
+                var installed = Path.Combine(target, "plugin.json");
+                if (!File.Exists(installed) || JsonUtil.Parse(File.ReadAllText(installed)) is not JsonObject mine || mine["id"]?.GetValue<string>() != id) continue;
+                var stem = Path.GetFileNameWithoutExtension(assembly);
+                if (new[] { assembly, stem + ".deps.json", "plugin.json" }.All(f => SameFile(Path.Combine(shipped, f), Path.Combine(target, f)))) continue;
+                var fresh = target + ".updating";
+                if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+                Directory.CreateDirectory(fresh);
+                CopyFolder(shipped, fresh);
+                Directory.Delete(target, true);
+                Directory.Move(fresh, target);
+                Log.Info("plugin", $"Updated {o["name"]?.GetValue<string>() ?? id} to the one this avamux ships.");
+            }
+            catch (Exception ex) { Log.Warn("plugin", $"Could not update the plugin in {Path.GetFileName(shipped)} from plugins-available: {ex.Message}"); }
+        }
+    }
+
+    private static bool SameFile(string a, string b)
+    {
+        var ea = File.Exists(a);
+        if (ea != File.Exists(b)) return false;
+        if (!ea) return true;
+        if (new FileInfo(a).Length != new FileInfo(b).Length) return false;
+        return File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
+    }
+
     private static void CopyFolder(string from, string to)
     {
         foreach (var dir in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories))
@@ -609,6 +655,29 @@ public sealed class PluginService
     public List<(PluginEntry Plugin, PluginFileHandler Handler)> FileHandlers() =>
         Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.FileHandlers.Select(h => (e, h))).ToList();
 
+    /// <summary>The top-level settings sections of the plugins that are on, in the order the plugins were found.</summary>
+    public List<(PluginEntry Plugin, PluginSettingsSection Section)> SettingsSections() =>
+        Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.SettingsSections.Select(x => (e, x))).ToList();
+
+    /// <summary>
+    /// Asks the plugins that are on (or one of them) what would be lost by quitting: their answers, each given up to
+    /// <paramref name="timeout"/> (3 s). A check that fails or is too slow counts as nothing to lose, and is logged.
+    /// </summary>
+    public async Task<List<(PluginEntry Plugin, PluginQuitCheck Check)>> QuitChecksAsync(string? only = null, TimeSpan? timeout = null)
+    {
+        var found = new List<(PluginEntry, PluginQuitCheck)>();
+        foreach (var e in Entries.Where(e => e.Context is not null && (only is null || e.Id == only)).ToList())
+            foreach (var check in e.Context!.QuitChecks.ToList())
+            {
+                try
+                {
+                    if (await check().WaitAsync(timeout ?? TimeSpan.FromSeconds(3)) is { } answer) found.Add((e, answer));
+                }
+                catch (Exception ex) { Log.Warn("plugin", $"{e.Name}'s quit check failed: {ex.Message}"); }
+            }
+        return found;
+    }
+
     public List<(PluginEntry Plugin, PluginPage Page)> Pages() =>
         Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Pages.Select(p => (e, p))).ToList();
 
@@ -664,6 +733,8 @@ internal sealed class PluginContext : IPluginContext
     public List<IWorkloadLeaseProvider> LeaseProviders { get; } = [];
     public List<IWatchProvider> WatchProviders { get; } = [];
     public List<Func<object>> SettingsViews { get; } = [];
+    public List<PluginSettingsSection> SettingsSections { get; } = [];
+    public List<Func<Task<PluginQuitCheck?>>> QuitChecks { get; } = [];
     public List<PluginPage> Pages { get; } = [];
     public List<PluginCommand> Commands { get; } = [];
     public List<PluginAction> Actions { get; } = [];
@@ -686,6 +757,7 @@ internal sealed class PluginContext : IPluginContext
         if (Packs.Count > 0) yield return "tools: " + string.Join(", ", Packs.Select(p => p.Name));
         if (Host is not null) yield return "hands tools to models";
         if (SettingsViews.Count > 0) yield return "settings";
+        if (SettingsSections.Count > 0) yield return "settings sections: " + string.Join(", ", SettingsSections.Select(x => x.Title));
     }
 
     public void RemoveAll()
@@ -693,7 +765,7 @@ internal sealed class PluginContext : IPluginContext
         foreach (var w in WatchProviders) _app.Watches.RemoveProvider(w);
         foreach (var c in Commands) _app.Commands.RemovePlugin(c.Name);
         Commands.Clear(); Pages.Clear(); Actions.Clear(); FileHandlers.Clear();
-        MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear();
+        MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear(); SettingsSections.Clear(); QuitChecks.Clear();
         if (AiSetups.Count > 0) { _app.Ai.Unprovide("plugin:" + _entry.Id); AiSetups.Clear(); }
         var tools = Packs.Count > 0 || Host is not null;
         Packs.Clear(); Host = null;
@@ -724,6 +796,22 @@ internal sealed class PluginContext : IPluginContext
     public void AddWorkloadSource(IWorkloadSource source) { WorkloadSources.Add(source); _owner.ContributionsChanged(); }
     public void AddLeaseProvider(IWorkloadLeaseProvider provider) { LeaseProviders.Add(provider); _owner.ContributionsChanged(); }
     public void AddSettingsView(Func<object> createView) => SettingsViews.Add(createView);
+
+    public void AddSettingsSection(PluginSettingsSection section)
+    {
+        ArgumentNullException.ThrowIfNull(section);
+        var id = section.Id.Trim().ToLowerInvariant();
+        if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))) throw new ArgumentException($"A settings section id is lower case letters, digits and dashes, not '{section.Id}'.");
+        if (SettingsSections.Any(x => x.Id == id)) throw new InvalidOperationException($"The plugin already has a settings section '{id}'.");
+        SettingsSections.Add(new PluginSettingsSection { Id = id, Title = section.Title, Icon = section.Icon, Words = section.Words, CreateView = section.CreateView });
+        _owner.ContributionsChanged();
+    }
+
+    public void AddQuitCheck(Func<Task<PluginQuitCheck?>> check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        QuitChecks.Add(check);
+    }
 
     public void AddToolPack(AiToolPack pack)
     {

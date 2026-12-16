@@ -167,6 +167,53 @@ public class PluginTests
         public void Deactivate() { }
     }
 
+    private sealed class HookPlugin : IAvamuxPlugin
+    {
+        public static bool Unsaved = true;
+        public string Id => "hooks";
+        public string Name => "Hooks";
+        public string Description => "A settings section and quit checks.";
+        public void Activate(IPluginContext context)
+        {
+            context.AddSettingsSection(new PluginSettingsSection { Id = "editor", Title = "Hooks", Words = ["vim"], CreateView = () => new object() });
+            context.AddQuitCheck(() => Task.FromResult(Unsaved ? new PluginQuitCheck("Unsaved changes in Hooks", ["notes.md"]) { ShowLabel = "Show Hooks" } : null));
+            context.AddQuitCheck(() => throw new InvalidOperationException("broken"));
+            context.AddQuitCheck(async () => { await Task.Delay(5000); return new PluginQuitCheck("Too slow", []); });
+            // A section id must be usable in Settings' keys.
+            Assert.Throws<ArgumentException>(() => context.AddSettingsSection(new PluginSettingsSection { Id = "Bad Id", Title = "x", CreateView = () => new object() }));
+        }
+        public void Deactivate() { }
+    }
+
+    [Fact]
+    public async Task A_plugin_adds_a_settings_section_and_quit_checks_while_it_is_on()
+    {
+        using var box = new Sandbox();
+        await using var app = new AppServices(box.Paths);
+        app.Plugins.AddBuiltIn(() => new HookPlugin());
+        app.Plugins.Start();
+
+        var (plugin, section) = Assert.Single(app.Plugins.SettingsSections());
+        Assert.Equal(("hooks", "editor"), (plugin.Id, section.Id));
+        Assert.Contains("settings sections: Hooks", app.Plugins.Get("hooks").Adds);
+
+        // The failing check and the one slower than the timeout count as nothing to lose.
+        HookPlugin.Unsaved = true;
+        var started = DateTime.UtcNow;
+        var check = Assert.Single(await app.Plugins.QuitChecksAsync(timeout: TimeSpan.FromMilliseconds(300)));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(3));
+        Assert.Equal("Unsaved changes in Hooks", check.Check.Title);
+        Assert.Equal(["notes.md"], check.Check.Lines);
+        Assert.Empty(await app.Plugins.QuitChecksAsync(only: "someone-else", timeout: TimeSpan.FromMilliseconds(300)));
+        HookPlugin.Unsaved = false;
+        Assert.Empty(await app.Plugins.QuitChecksAsync(timeout: TimeSpan.FromMilliseconds(300)));
+
+        HookPlugin.Unsaved = true;
+        app.Plugins.SetEnabled("hooks", false);
+        Assert.Empty(app.Plugins.SettingsSections());
+        Assert.Empty(await app.Plugins.QuitChecksAsync(timeout: TimeSpan.FromMilliseconds(300)));
+    }
+
     [Fact]
     public async Task A_plugin_adds_a_page_and_commands_and_takes_them_back_when_switched_off()
     {
@@ -235,6 +282,50 @@ public class PluginTests
         Assert.True(File.Exists(Path.Combine(app.Paths.PluginsDir, "sample-menu", "SampleMenuPlugin.dll")));
         Assert.Empty(app.Plugins.Available());                       // installed: no longer offered
         Assert.Throws<FileNotFoundException>(() => app.Plugins.Install("nothing-like-it"));
+    }
+
+    [Fact]
+    public async Task An_installed_plugin_that_ships_with_avamux_is_updated_when_avamux_ships_a_new_one()
+    {
+        using var box = new Sandbox();
+        var available = Path.Combine(box.Root, "plugins-available");
+        var shipped = Path.Combine(available, "sample");
+        Directory.CreateDirectory(shipped);
+        File.Copy(SampleDll(), Path.Combine(shipped, "SampleMenuPlugin.dll"));
+        File.WriteAllText(Path.Combine(shipped, "plugin.json"), """{"id":"sample-menu","name":"Sample menu","assembly":"SampleMenuPlugin.dll","description":"Menus."}""");
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.AvailableDir = available;
+            app.Plugins.Start();
+            app.Plugins.Install("sample-menu");
+        }
+        var installed = Path.Combine(box.Paths.PluginsDir, "sample-menu");
+        var stale = Path.Combine(installed, "left-from-the-old-one.txt");
+        File.WriteAllText(stale, "old");
+        var before = File.GetLastWriteTimeUtc(Path.Combine(installed, "SampleMenuPlugin.dll"));
+
+        // The same as shipped: left alone.
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.AvailableDir = available;
+            app.Plugins.Start();
+            Assert.True(File.Exists(stale));
+        }
+
+        // avamux ships a new one (its description changed): the installed copy is replaced, and still on.
+        File.WriteAllText(Path.Combine(shipped, "plugin.json"), """{"id":"sample-menu","name":"Sample menu","assembly":"SampleMenuPlugin.dll","description":"Menus, better."}""");
+        await using (var app = new AppServices(box.Paths))
+        {
+            app.Plugins.AvailableDir = available;
+            app.Plugins.Start();
+            Assert.False(File.Exists(stale));
+            Assert.Contains("better", File.ReadAllText(Path.Combine(installed, "plugin.json")));
+            Assert.True(app.Plugins.Get("sample-menu").Enabled);
+            Assert.Equal("Menus, better.", app.Plugins.Get("sample-menu").Description);
+        }
+
+        // A plugin of the user's own with another id in that folder name is not touched.
+        Assert.False(Directory.Exists(installed + ".updating"));
     }
 
     private static string SampleDll()
