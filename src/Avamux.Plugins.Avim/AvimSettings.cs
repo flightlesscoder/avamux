@@ -28,6 +28,8 @@ internal sealed class AvimSettings
     public bool UseGuifont { get; set; } = true;
     /// <summary>macOS: Option + a key is Alt/Meta (&lt;M-a&gt;) instead of typing the character the Mac gives it (å).</summary>
     public bool MacOptionIsMeta { get; set; }
+    /// <summary>Ctrl+Shift+V and Shift+Insert paste the clipboard into nvim, in any mode (not on macOS: Cmd+V does).</summary>
+    public bool PasteKeys { get; set; } = true;
     /// <summary>Keys that stay with avamux (the palette and boss keys always do).</summary>
     public List<string> HostKeys { get; set; } = ["Ctrl+PageUp", "Ctrl+PageDown"];
     /// <summary>

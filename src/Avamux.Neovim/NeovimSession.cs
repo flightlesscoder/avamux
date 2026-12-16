@@ -225,6 +225,14 @@ public sealed class NeovimSession : IAsyncDisposable
         Interlocked.CompareExchange(ref _inputStamp, Stopwatch.GetTimestamp(), 0);
     }
 
+    /// <summary>Pastes text into nvim, in whatever mode it is in (nvim_paste).</summary>
+    public void Paste(string text)
+    {
+        if (State != SessionState.Running || Api is null || text.Length == 0) return;
+        MarkInput();
+        Api.Paste(text);
+    }
+
     /// <summary>Sends keys (nvim notation).</summary>
     public void Input(string keys)
     {

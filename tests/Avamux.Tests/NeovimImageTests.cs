@@ -740,3 +740,32 @@ public sealed class PlaceholderLookupTests
         Assert.False(scene.TryVirtual(31, 12, out _, out _, out _));
     }
 }
+
+public sealed class NeovimPasteTests
+{
+    [Theory]
+    [InlineData(Avalonia.Input.Key.V, Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift, false, true)]
+    [InlineData(Avalonia.Input.Key.Insert, Avalonia.Input.KeyModifiers.Shift, false, true)]
+    [InlineData(Avalonia.Input.Key.V, Avalonia.Input.KeyModifiers.Control, false, false)] // Ctrl+V stays nvim's
+    [InlineData(Avalonia.Input.Key.V, Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift, true, false)] // macOS: Cmd+V
+    public void PasteKeys(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers mods, bool macOS, bool paste) =>
+        Assert.Equal(paste, NeovimView.IsPasteKey(key, mods, macOS));
+
+    [NvimFact]
+    public async Task PasteGoesIntoTheCommandLine()
+    {
+        await using var n = await TestNvim.StartAsync(options: new NvimStartOptions { Clean = true, Args = ["-n", "-i", "NONE"] });
+        n.Session.Input(":");
+        await n.WaitAsync(() => n.Read(m => m.Mode) is "cmdline_normal");
+        n.Session.Paste("echo 'two\nlines'");
+        // In the command line, nvim's paste joins lines (a newline would run the command).
+        var line = "";
+        for (var i = 0; i < 200 && line.Length == 0; i++)
+        {
+            line = (string?)await n.Session.Api!.EvalAsync("getcmdline()") ?? "";
+            if (line.Length == 0) await Task.Delay(25);
+        }
+        Assert.StartsWith("echo 'two", line);
+        Assert.Equal("cmdline_normal", n.Read(m => m.Mode)); // still on the command line: nothing ran
+    }
+}

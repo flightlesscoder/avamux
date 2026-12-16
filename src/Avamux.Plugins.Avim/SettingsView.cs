@@ -50,6 +50,9 @@ internal sealed class SettingsView : StackPanel
         if (OperatingSystem.IsMacOS())
             Children.Add(Switch("Option is Alt (Meta)", "Option + a key goes to nvim as <M-…>, for mappings such as LazyVim's <A-j>. Off: Option types what the Mac gives it (å, and é after Option+e).",
                 s.MacOptionIsMeta, v => Edit(x => x.MacOptionIsMeta = v)));
+        if (!OperatingSystem.IsMacOS())
+            Children.Add(Switch("Ctrl+Shift+V pastes", "Ctrl+Shift+V and Shift+Insert paste the clipboard into nvim, as in a terminal: in any mode, the : command line included. Off: the keys go to nvim, for your own mappings.",
+                s.PasteKeys, v => Edit(x => x.PasteKeys = v)));
         Children.Add(look.Field("Keys avamux keeps", Text(string.Join(", ", s.HostKeys), "Ctrl+PageUp, Ctrl+PageDown",
             v => Edit(x => x.HostKeys = v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList())),
             "Not sent to nvim, separated by commas. The palette key and the boss key always stay with avamux. Every other key — F6, Ctrl+Tab, Shift+F10 — goes to nvim."));

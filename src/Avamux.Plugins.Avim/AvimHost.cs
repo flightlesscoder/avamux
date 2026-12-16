@@ -93,6 +93,7 @@ internal sealed class AvimHost
         var v = _view!;
         v.UseGuiFont = Settings.UseGuifont;
         v.MouseEnabled = Settings.MouseOn;
+        v.PasteKeys = Settings.PasteKeys;
         v.MacOptionIsMeta = Settings.MacOptionIsMeta;
         v.HostKeyFilter = IsHostKey;
         var font = BaseFont();

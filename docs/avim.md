@@ -43,7 +43,11 @@ Every key goes to nvim except:
 
 - the [palette key](command-palette.md) (Shift twice by default) and the [boss key](window.md), always;
 - the keys listed in **Keys avamux keeps** (`hostKeys`): `Ctrl+PageUp` and `Ctrl+PageDown` at first, so you can still
-  switch pages with them.
+  switch pages with them;
+- on Linux and Windows, `Ctrl+Shift+V` and `Shift+Insert`, which paste the clipboard as in a terminal: in every mode,
+  the `:` command line included, through nvim's own paste (so nvim needs no clipboard tool for it). Turn off
+  **Ctrl+Shift+V pastes** (`pasteKeys`) to have them go to nvim, for mappings of your own. Inside nvim, `Ctrl+R` then
+  `+` pastes the clipboard register on the command line too, when nvim has a clipboard tool.
 
 F6, Shift+F6, Ctrl+Tab, Ctrl+Shift+Tab, Shift+F10, the Menu key and Tab, which move between regions, open menus or
 leave editors elsewhere in avamux, all go to nvim on this page. Leave the page with the palette, the mouse, or a key in
@@ -93,6 +97,7 @@ folder:
 | Font, Font size | `font`, `fontSize` | avim's own font (a list of families, the first one found is used). Empty and 0: the terminal's. |
 | Use 'guifont' | `useGuifont` | Whether nvim's `'guifont'` changes the font. |
 | Option is Alt (Meta) | `macOptionIsMeta` | macOS: Option + a key goes to nvim as `<M-…>` instead of typing a character. Shown on macOS only. |
+| Ctrl+Shift+V pastes | `pasteKeys` | Linux and Windows: Ctrl+Shift+V and Shift+Insert paste the clipboard into nvim (see [Keys](#keys)). On by default. |
 | Keys avamux keeps | `hostKeys` | Keys that do not go to nvim (`["Ctrl+PageUp", "Ctrl+PageDown"]`). |
 | Pictures from terminal plugins | `images` | avim acts as a terminal for what nvim and plugins send it: see [Pictures](#pictures). On by default. |
 | Terminal name | `terminalName` | What avim answers when asked which terminal it is (XTVERSION). Default `avim`. |

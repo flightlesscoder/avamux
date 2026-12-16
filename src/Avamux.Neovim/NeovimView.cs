@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.TextInput;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -142,6 +143,30 @@ public sealed class NeovimView : Control
         }
     }
     private bool _mouseEnabled = true;
+
+    /// <summary>
+    /// Ctrl+Shift+V and Shift+Insert paste the clipboard into nvim (in any mode, the command line included), as in a
+    /// terminal. Not on macOS, where Cmd+V is mapped in nvim (<see cref="MacKeys"/>).
+    /// </summary>
+    public bool PasteKeys { get; set; } = true;
+
+    /// <summary>Whether the key is one of the paste keys (<see cref="PasteKeys"/>).</summary>
+    public static bool IsPasteKey(Key key, KeyModifiers mods, bool macOS) =>
+        !macOS && ((key == Key.V && mods == (KeyModifiers.Control | KeyModifiers.Shift)) || (key == Key.Insert && mods == KeyModifiers.Shift));
+
+    private async Task PasteClipboardAsync()
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            var text = await clipboard.TryGetTextAsync();
+            if (!string.IsNullOrEmpty(text)) _session?.Paste(text);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine("avim: paste failed: " + ex.Message);
+        }
+    }
 
     /// <summary>Keys that stay with the host: return true and the key is neither sent nor marked handled.</summary>
     public Func<KeyEventArgs, bool>? HostKeyFilter { get; set; }
@@ -438,6 +463,13 @@ public sealed class NeovimView : Control
         _swallowText = false;
         if (_session?.State != SessionState.Running) { base.OnKeyDown(e); return; }
         if (HostKeyFilter?.Invoke(e) == true) { base.OnKeyDown(e); return; }
+        if (PasteKeys && IsPasteKey(e.Key, e.KeyModifiers, OperatingSystem.IsMacOS()))
+        {
+            e.Handled = true;
+            _ = PasteClipboardAsync();
+            RestartBlink();
+            return;
+        }
         var r = KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol, OperatingSystem.IsLinux(),
             OperatingSystem.IsMacOS() ? (MacOptionIsMeta ? KeyTranslator.MacOption.Meta : KeyTranslator.MacOption.Types) : null);
         if (r.Keys is null) { base.OnKeyDown(e); return; }

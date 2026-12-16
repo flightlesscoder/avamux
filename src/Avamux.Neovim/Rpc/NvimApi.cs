@@ -20,6 +20,9 @@ public sealed class NvimApi(RpcChannel rpc)
     /// <summary>Queues keys in nvim's notation (<c>&lt;C-x&gt;</c>); sent without waiting for an answer.</summary>
     public void Input(string keys) => rpc.Notify("nvim_input", keys);
 
+    /// <summary>Pastes text as nvim's own paste does (any mode: normal, insert, the command line, terminal buffers).</summary>
+    public void Paste(string text) => rpc.Notify("nvim_paste", text, true, -1);
+
     /// <summary>A mouse event: button left/right/middle/wheel/move, action press/drag/release (wheel: up/down/left/right), modifiers as "C-S".</summary>
     public void InputMouse(string button, string action, string modifiers, int grid, int row, int col) =>
         rpc.Notify("nvim_input_mouse", button, action, modifiers, grid, row, col);
