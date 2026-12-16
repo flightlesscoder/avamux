@@ -14,8 +14,8 @@ and the full text of each licence follows at the end.
 
 ## Packages in avamux's builds
 
-Packages are fetched from NuGet when avamux is built and copied into its output. "Data" and "MCP" mark packages that
-only the Data and MCP tools plugins bring (in `plugins-available/`).
+Packages are fetched from NuGet when avamux is built and copied into its output. "Data", "MCP" and "avim" mark packages
+that only the Data, MCP tools and avim plugins bring (in `plugins-available/`).
 
 | Package | Licence | Copyright |
 |---|---|---|
@@ -35,6 +35,8 @@ only the Data and MCP tools plugins bring (in `plugins-available/`).
 | Microsoft.CodeAnalysis.Common, .CSharp, .Scripting.Common, .CSharp.Scripting (Roslyn) | MIT | © Microsoft Corporation |
 | AngleSharp (MCP) | MIT | Copyright 2013-2026, AngleSharp |
 | ReverseMarkdown (MCP) | MIT | Copyright Babu Annamalai |
+| MessagePack (MessagePack-CSharp), MessagePack.Annotations (avim) | MIT | © Yoshifumi Kawai and contributors |
+| Microsoft.NET.StringTools (avim, used by MessagePack) | MIT | © Microsoft Corporation |
 | Microsoft.Data.Sqlite.Core (Data) | MIT | © Microsoft Corporation |
 | SQLitePCLRaw.core, .bundle_e_sqlite3, .provider.e_sqlite3, .lib.e_sqlite3 (Data) | Apache-2.0 (the bundled SQLite itself is in the public domain) | Copyright 2014-2024 SourceGear, LLC |
 | Npgsql (Data) | PostgreSQL | Copyright 2025 © The Npgsql Development Team |
