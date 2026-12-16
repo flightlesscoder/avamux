@@ -266,6 +266,7 @@ public sealed class NeovimView : Control
         var spec = CurrentSpec(_session?.Model);
         var lineSpace = _session?.Model.LineSpace ?? 0;
         _fonts = new FontSet(spec, Scale, lineSpace);
+        if (_session is not null) _session.Facts.CellPixels = (_fonts.CellWidth, _fonts.CellHeight);
         _painter = new RowPainter(_fonts);
         _rows = new SKPicture?[_rows.Length];
         _overlayVersion = -1;

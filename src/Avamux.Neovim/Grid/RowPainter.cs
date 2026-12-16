@@ -157,7 +157,8 @@ public sealed class RowPainter
         foreach (var p in model.Images.Direct)
         {
             if (model.Images.Get(p.Image) is not { Image: { } full } img) continue;
-            var src = p.Source is { } sr ? new SKRect(sr.Left, sr.Top, sr.Right, sr.Bottom) : new SKRect(0, 0, full.Width, full.Height);
+            var src = new SKRect(0, 0, full.Width, full.Height);
+            if (p.Source is { } sr) src.Intersect(new SKRect(sr.Left, sr.Top, sr.Right, sr.Bottom)); // kitty's x, y, w, h, clipped to the image
             if (src.Width <= 0 || src.Height <= 0) continue;
             var (w, h) = ExtentPixels(p.Cols, p.Rows, src.Width, src.Height, cw, ch);
             var image = full;

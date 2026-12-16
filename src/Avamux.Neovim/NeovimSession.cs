@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avamux.Neovim.Grid;
+using Avamux.Neovim.Images;
 using Avamux.Neovim.Redraw;
 using Avamux.Neovim.Rpc;
 
@@ -32,6 +33,44 @@ public sealed class NeovimSession : IAsyncDisposable
     {
         Options = options;
         _dispatch = dispatch ?? (a => a());
+        Facts = new TerminalFacts(this);
+        // AVIM_TRACE_UI_SEND=<file>: appends what nvim sends to "the terminal" (<<) and avim's answers (>>), for debugging.
+        var trace = Environment.GetEnvironmentVariable("AVIM_TRACE_UI_SEND") is { Length: > 0 } t ? t : null;
+        Terminal = new KittyTerminal(Model.Images, Facts, reply =>
+        {
+            if (trace is not null) Trace(trace, ">> ", System.Text.Encoding.ASCII.GetBytes(reply));
+            Api?.Channel.Notify("nvim_ui_term_event", "termresponse", reply);
+        });
+        if (options.TerminalImages)
+            Model.TerminalOutput = data =>
+            {
+                if (trace is not null) Trace(trace, "<< ", data);
+                Terminal.Feed(data);
+            };
+    }
+
+    private static void Trace(string file, string dir, byte[] data)
+    {
+        var text = new System.Text.StringBuilder(dir);
+        foreach (var b in data.Length > 600 ? data[..600] : data)
+            text.Append(b switch { 0x1B => "\\e", 0x07 => "\\a", < 0x20 or >= 0x7F => $"\\x{b:x2}", _ => ((char)b).ToString() });
+        if (data.Length > 600) text.Append($"… ({data.Length} bytes)");
+        try { File.AppendAllText(file, text.Append('\n').ToString()); } catch (IOException) { }
+    }
+
+    /// <summary>What avim answers about itself as a terminal; the view keeps the cell size current.</summary>
+    public TerminalFacts Facts { get; }
+    /// <summary>The terminal avim pretends to be for ui_send output (only fed when <see cref="NvimStartOptions.TerminalImages"/>).</summary>
+    public KittyTerminal Terminal { get; }
+
+    public sealed class TerminalFacts(NeovimSession session) : ITerminalFacts
+    {
+        public string Name => string.IsNullOrWhiteSpace(session.Options.TerminalName) ? "avim" : session.Options.TerminalName.Trim();
+        public string Version { get; set; } = typeof(NeovimSession).Assembly.GetName().Version?.ToString(3) ?? "0";
+        public (int W, int H) CellPixels { get; set; } = (10, 20);
+        public (int Cols, int Rows) GridCells => (session.Model.Grid.Width, session.Model.Grid.Height);
+        public int Foreground => session.Model.DefaultFg;
+        public int Background => session.Model.DefaultBg;
     }
 
     public NvimStartOptions Options { get; }
@@ -100,6 +139,7 @@ public sealed class NeovimSession : IAsyncDisposable
             catch (NvimException) { }
             var extra = new Dictionary<string, object?>();
             if (ExtImages) extra["ext_images"] = true;
+            if (Options.TerminalImages) extra["stdout_tty"] = true;
             await Api.UiAttachAsync(Math.Max(cols, 2), Math.Max(rows, 2), extra).ConfigureAwait(false);
             State = SessionState.Running;
         }

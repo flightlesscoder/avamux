@@ -20,6 +20,13 @@ public sealed class NvimStartOptions
     public IReadOnlyList<string> Files { get; init; } = [];
     /// <summary>Starts the process (a plugin's <c>Processes.Start</c>, so it ends with the plugin); null: <see cref="Process.Start(ProcessStartInfo)"/>.</summary>
     public Func<ProcessStartInfo, Process>? Starter { get; init; }
+    /// <summary>
+    /// Attach with stdout_tty, so nvim and plugins send "terminal" output (ui_send): avim then answers terminal
+    /// queries and shows kitty graphics protocol images.
+    /// </summary>
+    public bool TerminalImages { get; init; }
+    /// <summary>The terminal name avim gives when asked (XTVERSION).</summary>
+    public string TerminalName { get; init; } = "avim";
 }
 
 /// <summary>A running nvim --embed: its process, its stdin and stdout for RPC, and the last lines of its stderr.</summary>

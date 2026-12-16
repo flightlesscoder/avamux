@@ -54,6 +54,15 @@ internal sealed class SettingsView : StackPanel
             v => Edit(x => x.HostKeys = v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList())),
             "Not sent to nvim, separated by commas. The palette key and the boss key always stay with avamux. Every other key — F6, Ctrl+Tab, Shift+F10 — goes to nvim."));
 
+        Children.Add(Switch("Pictures from terminal plugins",
+            "avim tells nvim it is a terminal, answers its terminal questions and shows pictures sent with the kitty graphics protocol " +
+            "(vim.ui.img, snacks.nvim's images, hologram.nvim). Pictures sent with nvim's newer ext_images events show either way.",
+            s.Images, v => Edit(x => x.Images = v)));
+        Children.Add(look.Field("Terminal name", Text(s.TerminalName, "avim", v => Edit(x => x.TerminalName = v.Trim())),
+            "What avim answers when a plugin asks which terminal this is. kitty makes plugins that only know terminals by name treat avim as kitty."));
+        Children.Add(Switch("snacks.nvim: treat avim as kitty", "Sets SNACKS_KITTY=1 for nvim (unless Environment sets it), so snacks.nvim shows its images here.",
+            s.SnacksAsKitty, v => Edit(x => x.SnacksAsKitty = v)));
+
         host.SettingsSaved += Probe;
         DetachedFromVisualTree += (_, _) => host.SettingsSaved -= Probe;
         Probe();

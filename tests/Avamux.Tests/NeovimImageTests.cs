@@ -412,3 +412,247 @@ public sealed class NeovimExtImagesTests
         Assert.Equal([(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (1, 1), (1, 2), (1, 3)], resolved.Select(c => (c.Row, c.Col)));
     }
 }
+
+/// <summary>The terminal avim pretends to be for ui_send output: replies to queries and the kitty graphics protocol.</summary>
+public sealed class KittyTerminalTests
+{
+    private sealed class Facts : ITerminalFacts
+    {
+        public string Name { get; set; } = "avim";
+        public string Version => "1.2.3";
+        public (int W, int H) CellPixels => (10, 20);
+        public (int Cols, int Rows) GridCells => (80, 24);
+        public int Foreground => 0xEEDDCC;
+        public int Background => 0x112233;
+    }
+
+    private readonly ImageScene _scene = new();
+    private readonly List<string> _replies = [];
+    private readonly KittyTerminal _t;
+
+    public KittyTerminalTests() => _t = new KittyTerminal(_scene, new Facts(), _replies.Add);
+
+    private void Send(string s) => _t.Feed(Encoding.Latin1.GetBytes(s));
+
+    private static string B64(byte[] b) => Convert.ToBase64String(b);
+    private static string B64(string s) => B64(Encoding.UTF8.GetBytes(s));
+
+    private static byte[] Png(int w = 4, int h = 2)
+    {
+        using var bmp = new SKBitmap(w, h);
+        bmp.Erase(SKColors.Red);
+        using var img = SKImage.FromBitmap(bmp);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
+    [Fact]
+    public void AnswersTheQueriesNvimSendsAtStartup()
+    {
+        Send("\x1b]11;?\x07\x1b[5n");
+        Send("\x1b[> q"); // kitty multicursor probe: no answer, nvim then draws cursors itself
+        Send("\x1b[c\x1bP+q4D73\x1b\\\x1bP$qm\x1b\\");
+        Send("\x1b[>q\x1b[16t\x1b[14t\x1b[18t\x1b]10;?\x1b\\");
+        Assert.Equal(
+        [
+            "\x1b]11;rgb:1111/2222/3333\x1b\\", "\x1b[0n", "\x1b[?62;22c", "\x1bP0+r\x1b\\", "\x1bP1$r0m\x1b\\",
+            "\x1bP>|avim(1.2.3)\x1b\\", "\x1b[6;20;10t", "\x1b[4;480;800t", "\x1b[8;24;80t", "\x1b]10;rgb:eeee/dddd/cccc\x1b\\",
+        ], _replies);
+        Assert.Equal(1, _t.Ignored["CSI > q"]);
+    }
+
+    [Fact]
+    public void SequencesSplitAnywhereStillWork()
+    {
+        foreach (var b in Encoding.Latin1.GetBytes("\x1b]11;?\x1b\\\x1b[3;7H\x1b[5n")) _t.Feed([b]);
+        Assert.Equal(["\x1b]11;rgb:1111/2222/3333\x1b\\", "\x1b[0n"], _replies);
+        Assert.Equal((2, 6), _t.Cursor);
+    }
+
+    [Fact]
+    public void CursorMovesFollowCupSaveAndRestore()
+    {
+        Send("\x1b[5;9H");
+        Assert.Equal((4, 8), _t.Cursor);
+        Send("\u001b7\x1b[2;3H\u001b8");
+        Assert.Equal((4, 8), _t.Cursor);
+        // hologram: CSI s, CUP with a colon, CSI u.
+        Send("\x1b[s\x1b[10:20H");
+        Assert.Equal((9, 19), _t.Cursor);
+        Send("\x1b[u");
+        Assert.Equal((4, 8), _t.Cursor);
+    }
+
+    [Fact]
+    public void ChunkedTransmitThenPlaceAtTheCursor()
+    {
+        var data = B64(Png());
+        Send($"\x1b_Ga=t,f=100,t=d,i=7,q=2,m=1;{data[..8]}\x1b\\");
+        Send($"\x1b_Gm=1;{data[8..16]}\x1b\\");
+        Send($"\x1b_Gm=0;{data[16..]}\x1b\\");
+        Send("\u001b7\x1b[?25l\x1b[3;5H\x1b_Ga=p,i=7,p=2,c=6,r=3,z=4,C=1,q=2\x1b\\\u001b8\x1b[?25h");
+        _scene.Commit();
+        var key = new ImageKey(ImageRoute.Kitty, 7);
+        Assert.NotNull(_scene.Get(key));
+        Assert.Equal(new DirectPlacement(key, 2, 2, 4, 6, 3, 4), Assert.Single(_scene.Direct));
+        Assert.Empty(_replies); // q=2
+    }
+
+    [Fact]
+    public void RepliesUnlessQuietAndErrorsForUnknownImages()
+    {
+        Send($"\x1b_Ga=T,f=100,i=3;{B64(Png())}\x1b\\");
+        Assert.Equal("\x1b_Gi=3;OK\x1b\\", Assert.Single(_replies));
+        _replies.Clear();
+        Send("\x1b_Ga=p,i=99,p=1\x1b\\");
+        Assert.StartsWith("\x1b_Gi=99,p=1;ENOENT", Assert.Single(_replies));
+        _replies.Clear();
+        Send("\x1b_Ga=p,i=99,q=1\x1b\\"); // q=1 still reports errors
+        Assert.Single(_replies);
+        _replies.Clear();
+        Send("\x1b_Ga=p,i=99,q=2\x1b\\");
+        Assert.Empty(_replies);
+        // nvim's support check (no data) gets an answer it accepts.
+        Send("\x1b_Gv=1,a=q,s=1,i=5\x1b\\");
+        Assert.Equal("\x1b_Gi=5;OK\x1b\\", Assert.Single(_replies));
+    }
+
+    [Fact]
+    public void RawPixelsAndZlib()
+    {
+        // 2×1 RGB, zlib-compressed.
+        byte[] rgb = [255, 0, 0, 0, 0, 255];
+        var z = new MemoryStream();
+        using (var zs = new System.IO.Compression.ZLibStream(z, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true)) zs.Write(rgb);
+        Send($"\x1b_Ga=t,f=24,s=2,v=1,o=z,i=4,q=2;{B64(z.ToArray())}\x1b\\");
+        // 1×1 RGBA.
+        Send($"\x1b_Ga=t,f=32,s=1,v=1,i=5,q=2;{B64([0, 255, 0, 128])}\x1b\\");
+        _scene.Commit();
+        var a = _scene.Get(new ImageKey(ImageRoute.Kitty, 4))!.Image!;
+        Assert.Equal((2, 1), (a.Width, a.Height));
+        using var bmp = SKBitmap.FromImage(a);
+        Assert.Equal(SKColors.Red, bmp.GetPixel(0, 0));
+        Assert.Equal(SKColors.Blue, bmp.GetPixel(1, 0));
+        Assert.NotNull(_scene.Get(new ImageKey(ImageRoute.Kitty, 5))!.Image);
+        // Too little data is an error.
+        Send($"\x1b_Ga=t,f=32,s=4,v=4,i=6;{B64([1, 2, 3, 4])}\x1b\\");
+        Assert.StartsWith("\x1b_Gi=6;ENODATA", _replies[^1]);
+    }
+
+    [Fact]
+    public void FileTransmissionReadsRegularFilesAndDeletesKittyTempFilesOnly()
+    {
+        var dir = Directory.CreateTempSubdirectory("avim-kitty-");
+        try
+        {
+            var plain = Path.Combine(dir.FullName, "pic.png");
+            File.WriteAllBytes(plain, Png());
+            Send($"\x1b_Ga=t,t=f,f=100,i=1,q=2;{B64(plain)}\x1b\\");
+            var temp = Path.Combine(dir.FullName, "tty-graphics-protocol-1.png");
+            File.WriteAllBytes(temp, Png());
+            Send($"\x1b_Ga=t,t=t,f=100,i=2,q=2;{B64(temp)}\x1b\\");
+            var other = Path.Combine(dir.FullName, "keep.png");
+            File.WriteAllBytes(other, Png());
+            Send($"\x1b_Ga=t,t=t,f=100,i=3,q=2;{B64(other)}\x1b\\");
+            _scene.Commit();
+            Assert.NotNull(_scene.Get(new ImageKey(ImageRoute.Kitty, 1)));
+            Assert.True(File.Exists(plain));
+            Assert.False(File.Exists(temp));
+            Assert.True(File.Exists(other));
+
+            Send($"\x1b_Ga=t,t=f,f=100,i=9;{B64("/proc/self/environ")}\x1b\\");
+            Send($"\x1b_Ga=t,t=f,f=100,i=10;{B64("relative/path.png")}\x1b\\");
+            Send($"\x1b_Ga=t,t=s,f=100,i=11;{B64("shm-name")}\x1b\\");
+            Assert.StartsWith("\x1b_Gi=9;EPERM", _replies[^3]);
+            Assert.StartsWith("\x1b_Gi=10;ENOENT", _replies[^2]);
+            Assert.StartsWith("\x1b_Gi=11;EINVAL", _replies[^1]);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void VirtualPlacementsServePlaceholderCells()
+    {
+        Send($"\x1b_Ga=t,f=100,i=42,q=2;{B64(Png())}\x1b\\\x1b_Ga=p,U=1,i=42,p=3,c=5,r=2,C=1,q=2\x1b\\");
+        _scene.Commit();
+        Assert.True(_scene.TryVirtual(42, 3, out var p, out _));
+        Assert.Equal((5, 2), (p.Cols, p.Rows));
+        Assert.True(_scene.TryVirtual(42, 0, out _, out _)); // placement id 0 = any
+        Assert.Empty(_scene.Direct);
+    }
+
+    [Fact]
+    public void DeleteModes()
+    {
+        var png = B64(Png(10, 20)); // one cell at 10×20
+        Send($"\x1b_Ga=t,f=100,i=1,q=2;{png}\x1b\\\x1b_Ga=t,f=100,i=2,q=2;{png}\x1b\\");
+        Send("\x1b[1;1H\x1b_Ga=p,i=1,p=1,z=1,q=2\x1b\\\x1b[3;3H\x1b_Ga=p,i=1,p=2,z=2,q=2\x1b\\\x1b[5;5H\x1b_Ga=p,i=2,p=1,c=2,r=2,q=2\x1b\\");
+        Send("\x1b_Ga=p,U=1,i=2,p=9,c=1,r=1,q=2\x1b\\");
+        _scene.Commit();
+        Assert.Equal(3, _scene.Direct.Count);
+
+        Send("\x1b_Ga=d,d=p,x=6,y=6,q=2\x1b\\"); // the cell (6,6) is inside image 2's 2×2 placement
+        _scene.Commit();
+        Assert.Equal(2, _scene.Direct.Count);
+        Send("\x1b_Ga=d,d=z,z=2,q=2\x1b\\");
+        _scene.Commit();
+        Assert.Equal([1], _scene.Direct.Select(p => p.PlacementId));
+        Send("\x1b_Ga=d,d=i,i=1,q=2\x1b\\"); // lowercase: placements go, data stays
+        _scene.Commit();
+        Assert.Empty(_scene.Direct);
+        Assert.NotNull(_scene.Get(new ImageKey(ImageRoute.Kitty, 1)));
+        // d=a removes placements on screen, not virtual ones.
+        Send("\x1b_Ga=p,i=1,p=5,q=2\x1b\\\x1b_Ga=d,q=2\x1b\\");
+        _scene.Commit();
+        Assert.Empty(_scene.Direct);
+        Assert.True(_scene.TryVirtual(2, 9, out _, out _));
+        Send("\x1b_Ga=d,d=I,i=2,q=2\x1b\\"); // uppercase: data freed too
+        _scene.Commit();
+        Assert.Null(_scene.Get(new ImageKey(ImageRoute.Kitty, 2)));
+        Assert.False(_scene.TryVirtual(2, 9, out _, out _));
+    }
+
+    [Fact]
+    public void ImageNumbersGetIdsAndADeleteAbortsAnUpload()
+    {
+        Send($"\x1b_Ga=t,f=100,I=13;{B64(Png())}\x1b\\");
+        Assert.Matches(@"^\x1b_Gi=\d+,I=13;OK\x1b\\$", Assert.Single(_replies));
+        Send($"\x1b_Ga=t,f=100,i=20,q=2,m=1;{B64(Png())[..8]}\x1b\\");
+        Send("\x1b_Ga=d,d=a,q=2\x1b\\");
+        Send($"\x1b_Ga=t,f=100,i=21,q=2;{B64(Png())}\x1b\\");
+        _scene.Commit();
+        Assert.Null(_scene.Get(new ImageKey(ImageRoute.Kitty, 20)));
+        Assert.NotNull(_scene.Get(new ImageKey(ImageRoute.Kitty, 21)));
+    }
+}
+
+/// <summary>The kitty route with a real (released) nvim: avim attached as a terminal UI.</summary>
+public sealed class NeovimTerminalImagesTests
+{
+    [NvimFact]
+    public async Task NvimStartsCleanlyAsATerminalUiAndVimUiImgDraws()
+    {
+        await using var n = await TestNvim.StartAsync(options: new NvimStartOptions { Clean = true, Args = ["-n", "-i", "NONE"], TerminalImages = true });
+        var api = n.Session.Api!;
+        Assert.Equal(true, await api.ExecLuaAsync("return vim.api.nvim_list_uis()[1].stdout_tty"));
+        // The startup background query was answered (avim's default background is black), without E1568.
+        Assert.Equal("dark", await api.ExecLuaAsync("return vim.o.background"));
+        var messages = (string?)await api.ExecLuaAsync("return vim.api.nvim_exec2('messages', { output = true }).output") ?? "";
+        Assert.DoesNotContain("E1568", messages);
+        if (await api.ExecLuaAsync("return vim.ui.img ~= nil and vim.api.nvim_ui_send ~= nil") is not true) return; // nvim before 0.13
+
+        Assert.Equal(true, await api.ExecLuaAsync("return require('vim.ui.img')._supported()"));
+        if (n.Session.ExtImages) return; // an nvim with ext_images sends events instead (tested elsewhere)
+        using var bmp = new SKBitmap(30, 10);
+        bmp.Erase(SKColors.Purple);
+        using var img = SKImage.FromBitmap(bmp);
+        using var png = img.Encode(SKEncodedImageFormat.Png, 100);
+        var b64 = Convert.ToBase64String(png.ToArray());
+        await api.ExecLuaAsync($"_G.id = vim.ui.img.set(vim.base64.decode('{b64}'), {{ row = 4, col = 6, width = 3, height = 2 }})");
+        await n.WaitAsync(() => n.Read(m => m.Images.Direct.Count) == 1);
+        var p = n.Read(m => m.Images.Direct[0]);
+        Assert.Equal((ImageRoute.Kitty, 3, 5, 3, 2), (p.Image.Route, p.Row, p.Col, p.Cols!.Value, p.Rows!.Value));
+        await api.ExecLuaAsync("vim.ui.img.del(_G.id)");
+        await n.WaitAsync(() => n.Read(m => m.Images.Direct.Count) == 0);
+    }
+}

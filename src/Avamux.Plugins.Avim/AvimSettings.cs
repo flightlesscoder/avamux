@@ -30,14 +30,33 @@ internal sealed class AvimSettings
     public bool MacOptionIsMeta { get; set; }
     /// <summary>Keys that stay with avamux (the palette and boss keys always do).</summary>
     public List<string> HostKeys { get; set; } = ["Ctrl+PageUp", "Ctrl+PageDown"];
+    /// <summary>
+    /// Pictures sent as terminal output (the kitty graphics protocol, used by snacks.nvim, hologram.nvim and nvim's
+    /// own vim.ui.img on released nvims): avim attaches as a terminal UI and answers terminal queries. nvim's
+    /// ext_images events (an nvim that has them) work either way.
+    /// </summary>
+    public bool Images { get; set; } = true;
+    /// <summary>The terminal name avim answers with (XTVERSION). "kitty" makes plugins that check names treat avim as kitty.</summary>
+    public string TerminalName { get; set; } = "avim";
+    /// <summary>Sets SNACKS_KITTY=1 for nvim (unless Env sets it), so snacks.nvim's images treat avim as kitty.</summary>
+    public bool SnacksAsKitty { get; set; } = true;
 
     [JsonIgnore] public bool MouseOn => !string.Equals(Mouse.Trim(), "off", StringComparison.OrdinalIgnoreCase);
 
     public NvimStartOptions StartOptions(Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process>? starter, IReadOnlyList<string>? files = null) => new()
     {
         Path = Path, Args = Args.Where(a => a.Length > 0).ToList(), Clean = Clean, ConfigName = ConfigName,
-        Env = Env, StartFolder = StartFolder, Files = files ?? [], Starter = starter,
+        Env = NvimEnv(), StartFolder = StartFolder, Files = files ?? [], Starter = starter,
+        TerminalImages = Images, TerminalName = TerminalName,
     };
+
+    /// <summary>The Env setting, plus SNACKS_KITTY=1 when images are on and snacks should treat avim as kitty.</summary>
+    public Dictionary<string, string> NvimEnv()
+    {
+        var env = new Dictionary<string, string>(Env);
+        if (Images && SnacksAsKitty && !env.ContainsKey("SNACKS_KITTY")) env["SNACKS_KITTY"] = "1";
+        return env;
+    }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
