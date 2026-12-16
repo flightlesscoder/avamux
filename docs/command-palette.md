@@ -30,7 +30,8 @@ The panel lists every key of the level you're on: `key → what it does`, with g
   takes back what was typed, then leaves the filter.
 - **`.`** opens the actions of the page in front: on the Wiki page it is the same as `w`, on Terminals `t`.
 - Next and previous (tabs, panes, back and forward) **keep the panel open** to press again: `t ] ] ]` moves three tabs
-  on. Any other key, or Esc, ends it.
+  on. Any other key, or Esc, ends it, and so does a pause: the panel closes `ui.whichKeyRepeatCloseMs` (1200 ms) after
+  the last press. 0 keeps it open until another key.
 - An action that needs a choice (a terminal profile, a repository, a wiki page) lists the choices: **1–9** take one
   straight away, typing narrows the list (digits too, once something is typed), the arrow keys and Enter choose. Backspace
   takes back what was typed, then goes back to the group.
@@ -232,4 +233,5 @@ when nothing else has it, or else a free letter beside it, and `~/avamux.keys.js
 | `ui.commandPaletteMode` | `palette` | `palette` or `whichKey`. |
 | `ui.commandPaletteOtherKey` | (none) | Opens the other one. |
 | `ui.whichKeyDelayMs` | 250 | How long the panel waits before showing itself. |
+| `ui.whichKeyRepeatCloseMs` | 1200 | After next/previous and other repeatable actions, the panel closes once this many milliseconds pass without another key. 0 keeps it open. |
 | `ui.whichKeyShake` | true | Shake when a key does nothing. |

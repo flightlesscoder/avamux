@@ -62,6 +62,8 @@ public sealed class AvamuxApi(AppServices services)
     public Task<JsonNode?> Run(params string[] argv)
     {
         var parsed = CliParser.Parse(services.Commands, argv);
+        // `/?`, `--help` and the like: the help text, as the command line prints it, rather than running anything.
+        if (parsed.Help) return Task.FromResult<JsonNode?>(JsonValue.Create(CliParser.Help(services.Commands, parsed.HelpTopic)));
         if (parsed.Error is not null) throw new InvalidOperationException(parsed.Error);
         if (parsed.Command is null) throw new InvalidOperationException("No command given.");
         return Command(parsed.Command.Name, parsed.Args);

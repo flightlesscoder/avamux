@@ -23,6 +23,12 @@ public sealed class BrowserService
         using var r = new StreamReader(s);
         return r.ReadToEnd();
     });
+    private static readonly Lazy<string> LinkStatusSource = new(() =>
+    {
+        using var s = typeof(BrowserService).Assembly.GetManifestResourceStream("Avamux.Core.Browser.linkstatus.js")!;
+        using var r = new StreamReader(s);
+        return r.ReadToEnd();
+    });
     private static readonly Lazy<string> SkillSource = new(() =>
     {
         using var s = typeof(BrowserService).Assembly.GetManifestResourceStream("Avamux.Core.Browser.SKILL.md")!;
@@ -47,6 +53,9 @@ public sealed class BrowserService
         AgentSource.Value.Replace("'__AVX_VERSION__'", "'" + AgentVersion + "'").Replace("__AVX_KEEP_ALIVE__", keepAlive ? "true" : "false");
 
     public static string Skill => SkillSource.Value;
+
+    /// <summary>The script that shows where a link goes in the pane's lower-left corner (browser.statusBar), in every frame of a page.</summary>
+    public static string LinkStatusScript => LinkStatusSource.Value;
 
     public BrowserLog Log(string id) => _logs.GetOrAdd(id, _ => new BrowserLog());
     public void Forget(string id) { _logs.TryRemove(id, out _); _initScripts.TryRemove(id, out _); }

@@ -20,6 +20,7 @@ public sealed class BrowserHost : IBrowserSurfaces
     public static BrowserHost Instance { get; } = new();
 
     private readonly List<BrowserSurface> _surfaces = [];
+    private bool _statusBar;
     private readonly Dictionary<string, string> _activeByTerminal = new();
     private readonly HashSet<string> _dockHidden = [];
     private readonly Dictionary<string, BrowserWindow> _windows = new();
@@ -37,6 +38,15 @@ public sealed class BrowserHost : IBrowserSurfaces
         App.Services.Terminals.Closed += s => Dispatcher.UIThread.Post(() => OnTerminalClosed(s.Id));
         // Browser panes are docked under a terminal tab; a pane of a split tab uses its tab's dock.
         TerminalLayout.TabRenamed += OnTabRenamed;
+        // The link status bar (browser.statusBar) is switched in the open panes as soon as it changes.
+        _statusBar = App.Services.Config.Settings.Browser.StatusBar;
+        App.Services.Config.Changed += () => Dispatcher.UIThread.Post(() =>
+        {
+            var on = App.Services.Config.Settings.Browser.StatusBar;
+            if (on == _statusBar) return;
+            _statusBar = on;
+            foreach (var s in _surfaces.ToList()) _ = s.ApplyStatusBarAsync();
+        });
         // A safety net for anything that changes visibility without telling us (window state, a page swap).
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.Background, (_, _) => Sync());
         _timer.Start();

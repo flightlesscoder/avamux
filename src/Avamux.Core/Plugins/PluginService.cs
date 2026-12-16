@@ -804,6 +804,8 @@ internal sealed class PluginContext : IPluginContext
     public Task<JsonNode?> RunAsync(params string[] argv)
     {
         var parsed = CliParser.Parse(_app.Commands, argv);
+        // `/?`, `--help` and the like: the help text, as the command line prints it, rather than running anything.
+        if (parsed.Help) return Task.FromResult<JsonNode?>(JsonValue.Create(CliParser.Help(_app.Commands, parsed.HelpTopic)));
         if (parsed.Error is not null) throw new InvalidOperationException(parsed.Error);
         if (parsed.Command is null) throw new InvalidOperationException("No command given.");
         return CommandAsync(parsed.Command.Name, parsed.Args);

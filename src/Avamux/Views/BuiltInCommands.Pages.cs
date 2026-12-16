@@ -329,6 +329,16 @@ internal static partial class BuiltInCommands
         Br("external", "Open in the System Browser", "o", "external", Icons.OpenInNew),
         new()
         {
+            Id = "browser.statusBar", Title = "Show or Hide the Link Status Bar", Topic = "Browser panes", Icon = Icons.Web, Keys = "B s", Words = ["hover", "link", "url", "status"],
+            Run = _ =>
+            {
+                var on = App.Services.Config.Settings.Browser.StatusBar;
+                App.Services.Config.Set("browser.statusBar", System.Text.Json.Nodes.JsonValue.Create(!on));
+                return Task.CompletedTask;
+            },
+        },
+        new()
+        {
             Id = "browser.close", Title = "Close the Browser Pane", Topic = "Browser panes", Icon = Icons.Close, Keys = "B x",
             Disabled = c => Surface(c) is null ? "There is no browser pane here." : null,
             Run = c => { if (Surface(c) is { } s) BrowserHost.Instance.Close(s.Id); return Task.CompletedTask; },

@@ -61,6 +61,7 @@ that scrolls forever.
 | `ui.commandPaletteMode` | `palette` | What the palette key opens: `palette` or `whichKey`. See [which-key](command-palette.md). |
 | `ui.commandPaletteOtherKey` | (none) | A second key that opens the other one. |
 | `ui.whichKeyDelayMs` | 250 | How long the which-key panel waits before showing itself. |
+| `ui.whichKeyRepeatCloseMs` | 1200 | How long the which-key panel stays open after a next/previous action without another key. 0: until another key. |
 | `ui.whichKeyShake` | true | The which-key panel shakes when a key does nothing. |
 | `ui.bossKey` | `Ctrl+Shift+B` | Shows and hides the boss screen. Empty turns it off. |
 | `ui.bossScreen` | `spreadsheet` | `spreadsheet` or `build`. |

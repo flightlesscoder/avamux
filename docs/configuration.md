@@ -79,6 +79,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `browser.externalSites` | empty | |
 | `browser.developerTools` | true | |
 | `browser.setBrowserVariable` | false | |
+| `browser.statusBar` | true | |
 | **wiki** | | [Wiki](wiki.md#settings) |
 | `wiki.dailyNoteFormat` | `yyyy-MM-dd dddd` | |
 | `wiki.dailyNoteFolder` | `Daily` | |
@@ -130,6 +131,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `ui.commandPaletteMode` | `palette` | [Which-key](command-palette.md) |
 | `ui.commandPaletteOtherKey` | empty | |
 | `ui.whichKeyDelayMs` | 250 | |
+| `ui.whichKeyRepeatCloseMs` | 1200 | |
 | `ui.whichKeyShake` | true | |
 | `ui.bossScreen` | `spreadsheet` | |
 | `ui.bossHidesWindows` | true | |
