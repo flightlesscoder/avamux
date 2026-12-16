@@ -65,7 +65,7 @@ public sealed class PluginsCard : UserControl
                 Children =
                 {
                     Ui.Row(8, new TextBlock { Text = a.Name, FontWeight = FontWeight.SemiBold }, Ui.Chip("comes with avamux", Ui.Tk("faint"))),
-                    new TextBlock { Text = a.Description, Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap },
+                    Description("available:" + a.Id, a.Description),
                 },
             };
             var install = Ui.IconButton(Icons.Download, $"Install {a.Name} (copied into the plugins folder, and switched on)", () =>
@@ -89,6 +89,40 @@ public sealed class PluginsCard : UserControl
         }
     }
 
+    /// <summary>Plugins whose long description is shown whole; kept while the list is rebuilt.</summary>
+    private readonly HashSet<string> _expanded = [];
+
+    /// <summary>Longer than this, a description shows its first two lines, with More to see the rest.</summary>
+    internal const int LongDescription = 240;
+
+    /// <summary>A plugin's description: a long one is cut to two lines, and More and Less open and close it.</summary>
+    internal Control Description(string key, string description)
+    {
+        var block = new TextBlock { Text = description, Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        if (description.Length <= LongDescription) return block;
+        var panel = new StackPanel { Spacing = 0 };
+        Button? toggle = null;
+        void Show()
+        {
+            var open = _expanded.Contains(key);
+            block.MaxLines = open ? 0 : 2;
+            block.TextTrimming = open ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+            ((TextBlock)toggle!.Content!).Text = open ? "Less" : "More";
+            ToolTip.SetTip(toggle, open ? "Show only the start of the description" : "Show the whole description");
+        }
+        toggle = Ui.Link("More", () =>
+        {
+            if (!_expanded.Remove(key)) _expanded.Add(key);
+            Show();
+        });
+        toggle.HorizontalAlignment = HorizontalAlignment.Left;
+        toggle.FontSize = 11.5;
+        panel.Children.Add(block);
+        panel.Children.Add(toggle);
+        Show();
+        return panel;
+    }
+
     private Control Row(PluginEntry e)
     {
         var on = new ToggleSwitch { OnContent = "", OffContent = "", MinWidth = 0, IsChecked = e.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
@@ -110,7 +144,7 @@ public sealed class PluginsCard : UserControl
         var title = Ui.Row(8, new TextBlock { Text = e.Name, FontWeight = FontWeight.SemiBold }, Ui.Chip(source.Item1, Ui.Tk(source.Item2)));
         if (e.Version.Length > 0) title.Children.Add(new TextBlock { Text = "v" + e.Version, Foreground = Ui.Dim, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Opacity = e.Enabled ? 1 : 0.6, Children = { title } };
-        if (e.Description.Length > 0) text.Children.Add(new TextBlock { Text = e.Description, Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        if (e.Description.Length > 0) text.Children.Add(Description(e.Id, e.Description));
         var adds = e.Adds.Count > 0 ? "Adds " + string.Join("; ", e.Adds) + "." : e.Enabled ? "" : e.Loaded ? "Switched off." : "Switched off, and not loaded.";
         if (e.Location.Length > 0) adds += (adds.Length > 0 ? "  " : "") + e.Location;
         if (adds.Length > 0) text.Children.Add(new TextBlock { Text = adds, Foreground = Ui.Tk("faint"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
