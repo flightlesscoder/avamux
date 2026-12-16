@@ -40,12 +40,15 @@ internal sealed class AvimSettings
     public string TerminalName { get; set; } = "avim";
     /// <summary>Sets SNACKS_KITTY=1 for nvim (unless Env sets it), so snacks.nvim's images treat avim as kitty.</summary>
     public bool SnacksAsKitty { get; set; } = true;
+    /// <summary>Use avim's copy of hologram.nvim (pets.nvim draws with it) in place of an installed one: it shows images with vim.ui.img.</summary>
+    public bool HologramShim { get; set; }
 
     [JsonIgnore] public bool MouseOn => !string.Equals(Mouse.Trim(), "off", StringComparison.OrdinalIgnoreCase);
 
-    public NvimStartOptions StartOptions(Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process>? starter, IReadOnlyList<string>? files = null) => new()
+    /// <param name="shimLua">Lua run before nvim reads its config (avim's shims), or null.</param>
+    public NvimStartOptions StartOptions(Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process>? starter, IReadOnlyList<string>? files = null, string? shimLua = null) => new()
     {
-        Path = Path, Args = Args.Where(a => a.Length > 0).ToList(), Clean = Clean, ConfigName = ConfigName,
+        Path = Path, Args = (shimLua is null ? [] : new[] { "--cmd", "lua " + shimLua }).Concat(Args.Where(a => a.Length > 0)).ToList(), Clean = Clean, ConfigName = ConfigName,
         Env = NvimEnv(), StartFolder = StartFolder, Files = files ?? [], Starter = starter,
         TerminalImages = Images, TerminalName = TerminalName,
     };

@@ -656,3 +656,27 @@ public sealed class NeovimTerminalImagesTests
         await n.WaitAsync(() => n.Read(m => m.Images.Direct.Count) == 0);
     }
 }
+
+public sealed class ImageQuotaTests
+{
+    [Fact]
+    public void ImagesWithoutPlacementsAreDroppedOldestFirstPastTheirQuota()
+    {
+        var scene = new ImageScene { UnplacedQuotaBytes = 3 * 100 * 100 * 4 };
+        StoredImage Img()
+        {
+            using var bmp = new SKBitmap(100, 100);
+            var s = new StoredImage([]);
+            s.SetDecoded(SKImage.FromBitmap(bmp));
+            return s;
+        }
+        var placed = new ImageKey(ImageRoute.Kitty, 1);
+        scene.PutImage(placed, Img());
+        scene.PlaceDirect(new DirectPlacement(placed, 1, 0, 0, null, null, 0));
+        for (var i = 2; i <= 6; i++) scene.PutImage(new ImageKey(ImageRoute.Kitty, i), Img());
+        scene.Commit();
+        // The placed one stays; of the five unplaced, the newest three.
+        Assert.NotNull(scene.Get(placed));
+        Assert.Equal([4L, 5, 6], Enumerable.Range(2, 5).Where(i => scene.Get(new ImageKey(ImageRoute.Kitty, i)) is not null).Select(i => (long)i));
+    }
+}

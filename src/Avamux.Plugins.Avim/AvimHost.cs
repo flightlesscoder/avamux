@@ -103,7 +103,13 @@ internal sealed class AvimHost
     public void Start()
     {
         if (Session is { State: SessionState.Starting or SessionState.Running }) return;
-        var session = new NeovimSession(Settings.StartOptions(_context.Processes.Start), _context.Post);
+        string? shim = null;
+        if (Settings.HologramShim)
+        {
+            try { shim = Shims.HologramPreload(Shims.Extract(_context.DataDirectory)); }
+            catch (Exception ex) { _context.Log("avim: the hologram.nvim shim could not be written: " + ex.Message); }
+        }
+        var session = new NeovimSession(Settings.StartOptions(_context.Processes.Start, shimLua: shim), _context.Post);
         session.Ended += _ => StateChanged?.Invoke();
         session.Log += m => _context.Log(m);
         Session = session;

@@ -276,15 +276,26 @@ public sealed class ImageScene
     /// <summary>Called on the UI thread after <see cref="ImageReady"/>, so the version changes where it is read.</summary>
     public void MarkDecoded() => Version++;
 
+    /// <summary>
+    /// Images kept without any placement, at most (oldest dropped first). kitty keeps them until its quota is reached,
+    /// and nvim 0.13's vim.ui.img.del leaves them so (d=i): a plugin that swaps images many times a second (pets.nvim)
+    /// would otherwise pile them up to <see cref="QuotaBytes"/>.
+    /// </summary>
+    public long UnplacedQuotaBytes { get; set; } = 32L * 1024 * 1024;
+
     private void EnforceQuota()
     {
+        var placed = _direct.Keys.Select(k => k.Item1).Concat(_virtual.Keys.Select(k => k.Item1)).ToHashSet();
         var total = DecodedBytes;
-        if (total <= QuotaBytes) return;
+        var unplaced = _images.Where(kv => !placed.Contains(kv.Key)).Sum(kv => kv.Value.DecodedBytes);
+        if (total <= QuotaBytes && unplaced <= UnplacedQuotaBytes) return;
         foreach (var key in _images.Keys.ToList())
         {
-            if (total <= QuotaBytes) break;
-            if (_direct.Keys.Any(k => k.Item1 == key) || _virtual.Keys.Any(k => k.Item1 == key)) continue;
-            total -= _images[key].DecodedBytes;
+            if (total <= QuotaBytes && unplaced <= UnplacedQuotaBytes) break;
+            if (placed.Contains(key)) continue;
+            var bytes = _images[key].DecodedBytes;
+            total -= bytes;
+            unplaced -= bytes;
             _images.Remove(key);
         }
     }
