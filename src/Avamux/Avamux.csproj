@@ -24,6 +24,8 @@
     <!-- The same for MCP tools: in plugins-available/mcp. -->
     <ProjectReference Include="..\Avamux.Plugins.Mcp\Avamux.Plugins.Mcp.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
     <AvaloniaResource Include="Assets\**" />
+    <!-- The licence and the third-party notices go beside the program in every build. -->
+    <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Avamux.UiTests" />
   </ItemGroup>
 

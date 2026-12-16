@@ -10,6 +10,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <Version>0.1.0</Version>
+    <Authors>Flightless Coder</Authors>
+    <Copyright>Copyright (c) 2026 Flightless Coder</Copyright>
+    <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- Hidden extras in EasterEggs folders. Off unless a local override (or -p:AvamuxEasterEggs=true) turns them on. -->
     <AvamuxEasterEggs Condition="'$(AvamuxEasterEggs)' == ''">false</AvamuxEasterEggs>

@@ -88,3 +88,12 @@ folder.
 - [Custom pages](docs/custom-pages.md): pages built by a plugin, a web page or a terminal command.
 - [Watches](docs/watches.md#script-watches): any script that prints a little JSON.
 - [Dashboard](docs/dashboard.md): HTML and JavaScript that calls `avamux.command(…)`.
+
+## License
+
+avamux is licensed under the [Mozilla Public License 2.0](LICENSE). Copyright (c) 2026 Flightless Coder.
+
+In short: you may use, change and share avamux, also inside other software. If you distribute a changed copy,
+the files of avamux you changed stay under the MPL and their source must be available. Your own files (a plugin, a
+program that uses avamux) can use any licence. avamux comes as is, without any warranty; see the licence for the
+exact terms. Third-party components and their licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

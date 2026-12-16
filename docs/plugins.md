@@ -215,3 +215,9 @@ Plugins are also the place for anything specific to your own machines: how your 
 written, which containers count as AI workloads, what to do after a server starts. avamux has generic hooks for these
 (see [AI Workloads](ai-workloads.md#for-plugins)), so a private plugin can carry the details while avamux stays
 general.
+
+## Licence
+
+avamux is under the [Mozilla Public License 2.0](../LICENSE), which applies file by file. A plugin in files of its own
+is a separate work and can use any licence, including a closed one. Code copied from avamux's files (the samples
+included) stays under the MPL in the files it is copied into.
