@@ -23,6 +23,10 @@ windows (`avamux repo window [repo]`).
   is staged**) and the message. The message is optional: left empty, the commit says what happened to the files
   ("Update Home.md", "Add a.md and b.md", "Update 5 files"), or tick **Leave the message blank** for none at all
   (`repositories.blankCommitMessage` makes that the default). Ctrl+Enter commits.
+- With avim chosen for commit messages (Settings → Editors → **Commit messages**, `editor.commit`), the message is
+  written in Neovim, as git has it: the message, then `#` lines that say what goes in, which are left out of the commit.
+  `:wq` (or Ctrl+Enter) commits, and `:q`, `:q!` or `:cq` closes the window without committing. A commit that fails
+  leaves the message in the built-in box to try again. The wiki's **Commit All Changes…** is the same window.
 - Open a file in `repositories.editor` (nvim to begin with) in a new terminal tab: `avamux repo edit <repo> <file>`.
 
 When a merge, rebase, cherry-pick or revert stops for conflicts, the conflicted files are listed first and open in the

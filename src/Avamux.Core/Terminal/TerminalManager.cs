@@ -140,7 +140,7 @@ public sealed partial class TerminalManager : IDisposable
             if (_config.Settings.Browser.SetBrowserVariable && BrowserOpener() is { } opener) env["BROWSER"] = opener;
             // The profile's own EDITOR (options.Env) wins; the shell's startup files can still set theirs.
             if (_config.Settings.Terminal.EditorEnvironment && EditorHelper() is { } editor)
-                foreach (var name in new[] { "EDITOR", "VISUAL", "GIT_EDITOR" })
+                foreach (var name in new[] { "EDITOR", "VISUAL", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR" })
                     if (options.Env?.ContainsKey(name) != true) env[name] = editor;
             var pty = Pty.Spawn(command, args, cwd, env, options.Cols, options.Rows);
             // Raw replay budget: generous relative to the configured scrollback so a reconnecting view can rebuild it.

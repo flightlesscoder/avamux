@@ -56,7 +56,7 @@ public sealed class EditorWindow : AppWindow
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         _surface = new EditorSurface(new EditorRequest
         {
-            Place = EditorPlaces.Files, Text = text, FilePath = path, Title = Path.GetFileName(path), Line = line,
+            Place = PlaceOf(path), Text = text, FilePath = path, Title = Path.GetFileName(path), Line = line,
         });
         _surface.SaveRequested += Save;
         _surface.TextChanged += UpdateTitle;
@@ -137,4 +137,15 @@ public sealed class EditorWindow : AppWindow
         _closeConfirmed = true;
         Close();
     }
+
+    /// <summary>
+    /// Git's own files (a commit message, a merge or tag message, a rebase's todo list) are commit messages to
+    /// Settings → Editors; every other file is a file.
+    /// </summary>
+    internal static string PlaceOf(string path) => Path.GetFileName(path) switch
+    {
+        "COMMIT_EDITMSG" or "MERGE_MSG" or "TAG_EDITMSG" or "SQUASH_MSG" or "EDIT_DESCRIPTION" or "git-rebase-todo" or "addp-hunk-edit.diff" => EditorPlaces.Commit,
+        _ => EditorPlaces.Files,
+    };
 }
+

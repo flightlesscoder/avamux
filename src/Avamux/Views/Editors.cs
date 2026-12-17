@@ -193,6 +193,16 @@ public sealed class EditorSurface : DockPanel, IDisposable
     public event Action<EditorClose>? CloseRequested;
     /// <summary>Another editor took over (after a failure, or <see cref="SwitchTo"/>).</summary>
     public event Action? EditorChanged;
+    /// <summary>
+    /// For an action asked for from inside the editor (<see cref="EditorRequest.Actions"/>: Ctrl+Enter in avim runs);
+    /// returns whether it was done. Kept across editors.
+    /// </summary>
+    public Func<EditorAction, bool>? ActionHandler
+    {
+        get => _actions;
+        set { _actions = value; if (_editor is IEditorExtras x) x.ActionHandler = value; }
+    }
+    private Func<EditorAction, bool>? _actions;
 
     private IEmbeddedEditor Make(EditorRequest request, string? providerId)
     {
@@ -210,6 +220,7 @@ public sealed class EditorSurface : DockPanel, IDisposable
         e.SaveRequested += OnSave;
         e.CloseRequested += OnClose;
         e.Failed += OnFailed;
+        if (e is IEditorExtras x) x.ActionHandler = _actions;
         _host.Content = e.Control;
     }
 
@@ -254,7 +265,7 @@ public sealed class EditorSurface : DockPanel, IDisposable
     private EditorRequest Request(IEmbeddedEditor from) => new()
     {
         Place = _request.Place, Text = from.Text, FileType = _request.FileType, FilePath = _request.FilePath, Title = _request.Title,
-        ReadOnly = from.IsReadOnly, StartInsert = _request.StartInsert, Modified = from.Text != _saved,
+        ReadOnly = from.IsReadOnly, StartInsert = _request.StartInsert, Modified = from.Text != _saved, Actions = _request.Actions,
     };
 
     private void Replace(IEmbeddedEditor next)
@@ -299,7 +310,7 @@ public sealed class EditorSlot : DockPanel, IDisposable
     private IEmbeddedEditor? _other;
     private AvaloniaEdit.Document.TextDocument? _doc;
     private string? _choice, _failed;
-    private bool _pulling, _disposed, _attached;
+    private bool _pulling, _disposed, _attached, _active = true;
 
     /// <param name="builtIn">The place's own editor; its document is the text.</param>
     /// <param name="place">The place (<see cref="EditorPlaces"/>), for its setting.</param>
@@ -332,6 +343,16 @@ public sealed class EditorSlot : DockPanel, IDisposable
     {
         get => _choice;
         set { if (_choice == value) return; _choice = value; _failed = null; _strip.IsVisible = false; Refresh(); }
+    }
+
+    /// <summary>
+    /// Whether the chosen editor is used at all: a place that edits only now and then (the merge tool's Edit Result)
+    /// turns it on while it edits, so no nvim waits around in between.
+    /// </summary>
+    public bool Active
+    {
+        get => _active;
+        set { if (_active == value) return; _active = value; if (value) { _failed = null; _strip.IsVisible = false; } Refresh(); }
     }
 
     /// <summary>The editor shown in the built-in one's stead, if one is.</summary>
@@ -374,6 +395,7 @@ public sealed class EditorSlot : DockPanel, IDisposable
     /// <summary>The editor the setting (or <see cref="Choice"/>) wants now; the built-in one when it is not there.</summary>
     private string Wanted()
     {
+        if (!_active) return EditorService.BuiltInId;
         var id = _choice ?? App.Services.Editors.ChosenFor(Place);
         if (string.Equals(id, EditorService.BuiltInId, StringComparison.OrdinalIgnoreCase) || App.Services.Editors.Find(id) is null) return EditorService.BuiltInId;
         return id == _failed ? EditorService.BuiltInId : id;

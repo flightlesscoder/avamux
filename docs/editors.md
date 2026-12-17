@@ -20,8 +20,9 @@ Places in avamux that edit text can each use their own editor: avamux's built-in
 `default` (or empty) follows `editor.default`. An editor whose plugin is switched off or not installed gives way to the
 built-in one.
 
-So far `avamux edit` and the wiki ([Editing in avim](wiki.md#editing-in-avim)) use this setting; the other places
-follow as they are switched over to it.
+So far `avamux edit`, the wiki ([Editing in avim](wiki.md#editing-in-avim)), the commit window
+([Repositories](repositories.md#changes)) and the merge tool's result ([Merge tool](merge-tool.md)) use this setting;
+the other places follow as they are switched over to it.
 
 ## When an editor stops
 
@@ -56,10 +57,12 @@ saved. A wiki page opens in the wiki instead, unless `--wait` is given.
 
 `--wait` returns once the window closes: exit code 0, or 1 when editing was cancelled (`:cq`) or the window closed
 with changes not saved. That is what `EDITOR` and `GIT_EDITOR` need. With **Set EDITOR in terminals**
-(`terminal.editorEnvironment`) on, new terminals get `EDITOR`, `VISUAL` and `GIT_EDITOR` set to a small script that
-runs `avamux edit --wait` (it takes vi's `+42` for the line), so `git commit`, `git rebase -i`, `crontab -e`, bash's
-`Ctrl+X Ctrl+E` and agents' "edit in your editor" keys edit in an avamux window. A terminal profile's own `EDITOR`
-wins, and so does one your shell's startup files set.
+(`terminal.editorEnvironment`) on, new terminals get `EDITOR`, `VISUAL`, `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` set to
+a small script that runs `avamux edit --wait` (it takes vi's `+42` for the line), so `git commit`, `git rebase -i`,
+`crontab -e`, bash's `Ctrl+X Ctrl+E` and agents' "edit in your editor" keys edit in an avamux window. Git's own files
+(`COMMIT_EDITMSG`, `MERGE_MSG`, `TAG_EDITMSG`, a rebase's `git-rebase-todo` …) use the **Commit messages** editor
+(`editor.commit`); every other file **Files**. A terminal profile's own `EDITOR` wins, and so does one your shell's
+startup files set.
 
 ## For plugins
 

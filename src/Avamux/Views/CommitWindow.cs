@@ -29,6 +29,8 @@ public sealed class CommitWindow : AppWindow
     private List<HeavyFile> _heavy = [];
     private CheckBox? _leaveOut;
     private bool _busy;
+    /// <summary>The message in the editor Settings → Editors → Commit messages chooses (avim), when that is not the built-in one.</summary>
+    private readonly EditorSurface? _editor;
 
     /// <summary>Whether a commit was made before it closed.</summary>
     public bool Committed { get; private set; }
@@ -64,6 +66,32 @@ public sealed class CommitWindow : AppWindow
         {
             if (e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { e.Handled = true; _ = CommitAsync(); }
         };
+        Control message = _message;
+        if (UsesOtherEditor())
+        {
+            // As git does it: the message, then '#' lines that say what goes in (left out of the commit).
+            var editor = _editor = new EditorSurface(new Avamux.Plugins.EditorRequest
+            {
+                Place = Avamux.Plugins.EditorPlaces.Commit, Text = WithComments(""), FileType = "gitcommit", Title = "COMMIT_EDITMSG",
+                StartInsert = true, Actions = [Avamux.Plugins.EditorActions.Run],
+            });
+            editor.ActionHandler = a =>
+            {
+                if (a.Name != Avamux.Plugins.EditorActions.Run) return false;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = CommitAsync());
+                return true;
+            };
+            // :wq commits; :q, :q! and :cq leave without committing, as with git.
+            editor.CloseRequested += how => Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            {
+                if (how != Avamux.Plugins.EditorClose.Saved) { Close(); return; }
+                await CommitAsync();
+                // It did not go through: the message stays, in the built-in editor, to try again.
+                if (!Committed) editor.SwitchTo(Core.Editing.EditorService.BuiltInId);
+            });
+            message = new Border { Height = 220, Child = editor, BorderBrush = Ui.Line, BorderThickness = new Thickness(1) };
+            Closed += (_, _) => editor.Dispose();
+        }
 
         var composer = new Border
         {
@@ -76,7 +104,7 @@ public sealed class CommitWindow : AppWindow
                     _summary,
                     Ui.Column(2, _all, _staged),
                     _warning,
-                    Ui.Field("Message", _message),
+                    Ui.Field("Message", message),
                     _blank,
                     _error,
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, _commit } },
@@ -86,7 +114,7 @@ public sealed class CommitWindow : AppWindow
         Page.AddComposer(composer);
         Page.StatusRead += st => { if (st.Id == _repo.Id) { _status = st; Update(); } };
         Body = Page;
-        Opened += (_, _) => _message.Focus();
+        Opened += (_, _) => { if (_editor is not null) _editor.FocusEditor(); else _message.Focus(); };
         Update();
     }
 
@@ -108,6 +136,38 @@ public sealed class CommitWindow : AppWindow
     }
 
     private bool Everything => _all.IsChecked == true;
+
+    private static bool UsesOtherEditor() =>
+        App.Services.Editors.For(Avamux.Plugins.EditorPlaces.Commit) is { } p && p.Id != Core.Editing.EditorService.BuiltInId;
+
+    /// <summary>The message as it will be committed: without the '#' lines (git's "strip" clean-up).</summary>
+    internal static string Message(string text)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n').Where(l => !l.StartsWith('#')).Select(l => l.TrimEnd());
+        return string.Join("\n", lines).Trim('\n');
+    }
+
+    /// <summary>The message with the '#' lines after it saying what the commit takes, as git writes COMMIT_EDITMSG.</summary>
+    private string WithComments(string text)
+    {
+        var message = string.Join("\n", text.Replace("\r\n", "\n").Split('\n').TakeWhile(l => !l.StartsWith('#'))).TrimEnd('\n');
+        var lines = new List<string>
+        {
+            "# Write the message above. Lines starting with '#' are left out; an empty message is as the Commit button says.",
+            "# :wq (or Ctrl+Enter) commits; :q!, :cq and :q close without committing.",
+            "#",
+            $"# On branch {_status?.Branch ?? "?"}",
+        };
+        var taken = Taken();
+        if (taken.Count > 0)
+        {
+            lines.Add(Everything ? "# Everything that changed goes in:" : "# Only what is staged goes in:");
+            foreach (var (kind, path) in taken)
+                lines.Add($"#\t{(kind switch { 'A' => "new file", 'D' => "deleted", 'R' => "renamed", _ => "modified" }) + ":",-12}{path}");
+        }
+        else if (_status is not null) lines.Add("# Nothing to commit yet: stage something, or commit everything.");
+        return message + "\n\n" + string.Join("\n", lines) + "\n";
+    }
 
     /// <summary>The files the commit would take, with how each changed (for the message git gets when none is written).</summary>
     private List<(char Kind, string Path)> Taken() => _status is not { } st ? [] : st.Changes
@@ -132,6 +192,8 @@ public sealed class CommitWindow : AppWindow
         _commit.IsEnabled = !_busy && taken.Count > 0;
         ToolTip.SetTip(_commit, taken.Count > 0 ? "Commit (Ctrl+Enter)" : Everything ? "Nothing has changed" : "Nothing is staged: stage files, hunks or lines, or commit everything");
         _ = CheckHeavyAsync(taken.Select(t => t.Path).ToList(), st);
+        // The '#' lines in the editor follow what the commit takes.
+        if (_editor is not null && WithComments(_editor.Text) is var fresh && fresh != _editor.Text) _editor.Text = fresh;
     }
 
     private static string Files(int n) => $"{n} file{(n == 1 ? "" : "s")}";
@@ -175,7 +237,7 @@ public sealed class CommitWindow : AppWindow
             if (leaveOut && !everything) await Repos.StageAsync(_repo, ".gitignore"); // the new patterns go in with this commit
             if (everything) await Repos.StageAllAsync(_repo);
             else if (leaveOut && (await Repos.StatusAsync(_repo)).Changes.All(c => !c.Staged)) throw new InvalidOperationException("Nothing is left to commit: everything staged was left out.");
-            await Repos.CommitAsync(_repo, _message.Text, _blank.IsChecked == true);
+            await Repos.CommitAsync(_repo, _editor is not null ? Message(_editor.Text) : _message.Text, _blank.IsChecked == true);
             Committed = true;
             Close();
         }

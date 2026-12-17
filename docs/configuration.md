@@ -70,7 +70,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `terminal.profiles` | `[]` (your shell) | [Profiles](terminals.md#profiles) |
 | `terminal.defaultProfile` | empty (the first) | |
 | `terminal.detectProfiles` | true | |
-| `terminal.editorEnvironment` | false | `EDITOR`, `VISUAL` and `GIT_EDITOR` in new terminals: `avamux edit --wait`. [Editors](editors.md) |
+| `terminal.editorEnvironment` | false | `EDITOR`, `VISUAL`, `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` in new terminals: `avamux edit --wait`. [Editors](editors.md) |
 | **browser** | | [Browser panes](browser-panes.md#settings) |
 | `browser.agentControl` | true | |
 | `browser.homePage` | `about:blank` | |

@@ -2,9 +2,11 @@ extern alias avim;
 
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Avamux.Neovim.Rpc;
 using Avamux.Plugins;
 using Avamux.Views;
+using Avamux.Core;
 using AvimEditor = avim::Avamux.Plugins.Avim.AvimEditor;
 using AvimPlugin = avim::Avamux.Plugins.Avim.AvimPlugin;
 
@@ -127,5 +129,141 @@ public sealed class AvimPlacesTests
         var again2 = (AvimEditor)view.OtherEditor!;
         again2.Session.Input(":q<CR>");
         Pump(() => h.Page.ActiveView is null || !ReferenceEquals(h.Page.ActiveView, view), what: "the tab never closed");
+    }
+
+    [AvaloniaFact]
+    public async Task A_commit_message_is_written_in_avim_as_git_would_have_it()
+    {
+        if (Nvim is null) return;
+        var root = Path.Combine(Path.GetTempPath(), "avamux-avim-commit-" + Guid.NewGuid().ToString("N")[..8]);
+        var dir = Path.Combine(root, "repo");
+        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(Path.Combine(root, "home"));
+        var services = new Avamux.Core.AppServices(new Avamux.Core.AppPaths(Path.Combine(root, "data"), Path.Combine(root, "home"), root));
+        typeof(App).GetProperty(nameof(App.Services))!.SetValue(null, services);
+        async Task<string> Git(params string[] args) { var r = await Shell.RunAsync("git", args, dir); Assert.True(r.ExitCode == 0, r.Stderr); return r.Stdout; }
+        await Git("init", "-q", "-b", "main");
+        await Git("config", "user.email", "t@example.com"); await Git("config", "user.name", "T"); await Git("config", "commit.gpgsign", "false");
+        File.WriteAllText(Path.Combine(dir, "a.txt"), "one\n");
+        await Git("add", "."); await Git("commit", "-q", "-m", "first");
+        UseAvim(services, EditorPlaces.Commit);
+        var repo = await services.Repos.AddAsync(dir);
+
+        CommitWindow Open()
+        {
+            var w = new CommitWindow(repo, everything: true);
+            w.Show();
+            return w;
+        }
+        AvimEditor EditorOf(CommitWindow w)
+        {
+            var surface = (EditorSurface)typeof(CommitWindow).GetField("_editor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(w)!;
+            Pump(() => surface.Editor is AvimEditor { IsOpen: true }, what: "avim never opened the message");
+            return (AvimEditor)surface.Editor;
+        }
+        try
+        {
+            // :wq commits, without the '#' lines, which said what goes in.
+            File.WriteAllText(Path.Combine(dir, "a.txt"), "two\n");
+            File.WriteAllText(Path.Combine(dir, "b.txt"), "new\n");
+            var window = Open();
+            var e = EditorOf(window);
+            Pump(() => Buffer(e).Contains("#\tnew file:   b.txt") && Buffer(e).Contains("#\tmodified:   a.txt") && Buffer(e).Contains("# On branch main"), what: "the '#' lines never came: " + Buffer(e));
+            Assert.Equal("gitcommit", e.Session.Api!.ExecLuaAsync("return vim.bo.filetype").Result);
+            e.Session.Input("Fix the things<CR><CR>Because.<Esc>:wq<CR>");
+            Pump(() => window.Committed, what: "never committed");
+            Assert.Equal("Fix the things\n\nBecause.", (await Git("log", "-1", "--format=%B")).Trim());
+            Assert.Equal("a.txt\nb.txt", (await Git("show", "--name-only", "--format=", "HEAD")).Trim());
+            Pump(() => !window.IsVisible, what: "the window stayed");
+
+            // :cq leaves without committing.
+            File.WriteAllText(Path.Combine(dir, "a.txt"), "three\n");
+            window = Open();
+            e = EditorOf(window);
+            e.Session.Input("Not this<Esc>:cq<CR>");
+            Pump(() => !window.IsVisible, what: "the window stayed after :cq");
+            Assert.False(window.Committed);
+            Assert.Equal("Fix the things", (await Git("log", "-1", "--format=%s")).Trim());
+
+            // Ctrl+Enter commits from inside nvim, as in the built-in box.
+            window = Open();
+            e = EditorOf(window);
+            Pump(() => Buffer(e).Contains("modified:   a.txt"));
+            e.Session.Input("Third<C-CR>");
+            Pump(() => window.Committed, what: "Ctrl+Enter never committed");
+            Assert.Equal("Third", (await Git("log", "-1", "--format=%s")).Trim());
+            window.Close();
+        }
+        finally
+        {
+            try { await services.DisposeAsync(); } catch { }
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task A_merge_result_is_edited_in_avim_and_quitting_keeps_it_or_not()
+    {
+        if (Nvim is null) return;
+        var root = Path.Combine(Path.GetTempPath(), "avamux-avim-merge-" + Guid.NewGuid().ToString("N")[..8]);
+        var dir = Path.Combine(root, "repo");
+        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(Path.Combine(root, "home"));
+        var services = new Avamux.Core.AppServices(new Avamux.Core.AppPaths(Path.Combine(root, "data"), Path.Combine(root, "home"), root));
+        typeof(App).GetProperty(nameof(App.Services))!.SetValue(null, services);
+        async Task<Avamux.Core.Shell.RunResult> Git(params string[] args) => await Shell.RunAsync("git", args, dir);
+        await Git("init", "-q", "-b", "main");
+        await Git("config", "user.email", "t@example.com"); await Git("config", "user.name", "T"); await Git("config", "commit.gpgsign", "false");
+        File.WriteAllText(Path.Combine(dir, "a.txt"), "one\ntwo\nthree\n");
+        await Git("add", "."); await Git("commit", "-q", "-m", "first");
+        await Git("switch", "-q", "-c", "other");
+        File.WriteAllText(Path.Combine(dir, "a.txt"), "one\nTWO from other\nthree\n");
+        await Git("commit", "-q", "-am", "other");
+        await Git("switch", "-q", "main");
+        File.WriteAllText(Path.Combine(dir, "a.txt"), "one\ntwo from main\nthree\n");
+        await Git("commit", "-q", "-am", "main");
+        await Git("merge", "other");   // conflicts
+        UseAvim(services, EditorPlaces.Merge);
+        var repo = await services.Repos.AddAsync(dir);
+        var view = new MergeView();
+        var window = new Avalonia.Controls.Window { Width = 1300, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            var state = await services.Repos.MergeStateAsync(repo);
+            var change = (await services.Repos.StatusAsync(repo)).Changes.First(c => c.Path == "a.txt");
+            await view.ShowFileAsync(repo, change, state, false);
+            Pump(() => true);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var slot = (EditorSlot)typeof(MergeView).GetField("_slot", flags)!.GetValue(view)!;
+            var doc = (Avamux.Core.Repos.MergeDoc)typeof(MergeView).GetField("_doc", flags)!.GetValue(view)!;
+            Assert.Null(slot.Other);   // no nvim until editing starts
+            Avalonia.Controls.Button EditButton() => view.GetVisualDescendants().OfType<Avalonia.Controls.Button>().First(b => b.Content is "Edit Result" or "Done Editing");
+
+            EditButton().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            Pump(() => slot.Other is AvimEditor { IsOpen: true }, what: "avim never opened the result");
+            var e = (AvimEditor)slot.Other!;
+            Assert.Contains("<<<<<<<", Buffer(e));
+            // :q! drops what was typed.
+            e.Session.Input(":%d<CR>ithrown away<Esc>:q!<CR>");
+            Pump(() => slot.Other is null, what: "the edit never ended");
+            Assert.False(doc.Done);
+            Assert.Contains("<<<<<<<", doc.EditableText("ours", "theirs"));
+
+            // :wq keeps it: the conflict is settled.
+            EditButton().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            Pump(() => slot.Other is AvimEditor { IsOpen: true }, what: "avim never opened the result again");
+            e = (AvimEditor)slot.Other!;
+            e.Session.Input(":%d<CR>ione<CR>two, both<CR>three<Esc>:wq<CR>");
+            Pump(() => slot.Other is null, what: "the edit never ended after :wq");
+            Assert.True(doc.Done);
+            Assert.Equal("one\ntwo, both\nthree\n", doc.ResultText());
+        }
+        finally
+        {
+            window.Close();
+            try { await services.DisposeAsync(); } catch { }
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 }

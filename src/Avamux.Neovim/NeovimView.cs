@@ -248,7 +248,8 @@ public sealed class NeovimView : Control
             _overlayVersion = model.Images.Version;
             _overlay = model.Images.Direct.Count == 0 ? null : _painter.PaintOverlay(model, width, grid.Height * _fonts.CellHeight);
         }
-        _cursor = _painter.PaintCursor(model, IsFocused);
+        // No grid yet (sized before nvim drew anything): no cursor to draw.
+        _cursor = grid.Width > 0 && grid.Height > 0 ? _painter.PaintCursor(model, IsFocused) : null;
         if ((changes & (ModelChanges.Cursor | ModelChanges.Mode | ModelChanges.Cells)) != 0) RestartBlink();
         if ((changes & ModelChanges.Cursor) != 0) CursorMoved();
         if ((changes & ModelChanges.Mouse) != 0) UpdatePointerCursor();
@@ -454,7 +455,7 @@ public sealed class NeovimView : Control
 
     private void RepaintCursor()
     {
-        if (_session?.Model is { } m && _painter is not null && m.Grid.Width > 0) _cursor = _painter.PaintCursor(m, IsFocused);
+        if (_session?.Model is { } m && _painter is not null && m.Grid.Width > 0 && m.Grid.Height > 0) _cursor = _painter.PaintCursor(m, IsFocused);
         RestartBlink();
         InvalidateVisual();
     }
