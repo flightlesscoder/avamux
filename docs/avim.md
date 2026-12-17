@@ -176,9 +176,9 @@ answers, to that file.
 ## avim in avamux's places
 
 avim is also an **editor** that avamux's places can use: choose it under **Settings → Editors** (`editor.default`, or
-one place, such as `editor.files`). Each such editor is an nvim of its own, with your config, inside the place (the
-editor window of `avamux edit` today; the wiki, commit messages and the rest as they are switched over). How it fits
-together is in [Editors](editors.md); what is avim's own:
+one place, such as `editor.files`). Each such editor is an nvim of its own, with your config, inside the place: the
+editor window of `avamux edit`, and the wiki's tabs ([Editing in avim](wiki.md#editing-in-avim)); commit messages and
+the rest as they are switched over. How it fits together is in [Editors](editors.md); what is avim's own:
 
 - **Quitting is how you finish.** `:w` saves through avamux, `:wq` (`ZZ`, `:x`) saves and closes, `:q` closes,
   `:q!` (`ZQ`) closes without saving, and `:cq` cancels (`avamux edit --wait` then fails, as git expects).
@@ -205,6 +205,11 @@ Every nvim avim starts loads avamux's Lua module before your config:
 - The rest of the module binds buffers to the text avamux edits: `on_lines` keeps avamux's copy in step, `:w` hands
   the text to avamux, and quitting says how. A buffer for a real file is that file (its file type, language servers
   and folder are right), but avamux writes it. Text with no file is an `acwrite` buffer called `avamux://<place>/…`.
+
+In places that offer them, the module maps keys in the buffer that ask the place to act: `gf` and Enter follow a
+link, `<localleader>` plus a letter formats markdown (`:AvamuxFormat`), `<localleader>m` shows the place's menu
+(`:AvamuxMenu`), and Ctrl+Enter runs (`:AvamuxRun`). `require("avamux").range()` gives the selection,
+`select(...)` and `scroll(...)` move it.
 
 The module is loaded through `package.preload`, so it works with lazy.nvim, which resets `'runtimepath'`.
 

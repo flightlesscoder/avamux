@@ -34,7 +34,7 @@ public sealed class MarkdownToolbar : Border
             Control content = glyph.Length > 0 ? text : new PathIcon { Data = LinkIcon, Width = 14, Height = 14 };
             var b = new Button { Content = content, Classes = { "flat" }, Padding = new Thickness(5, 2), MinWidth = 24, Focusable = false };
             ToolTip.SetTip(b, tip);
-            b.Click += (_, _) => Apply(style);
+            b.Click += (_, _) => Run(() => Apply(style));
             return b;
         }
         Control Gap() => new Border { Width = 1, Height = 16, Background = Ui.Line, Margin = new Thickness(3, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -84,7 +84,7 @@ public sealed class MarkdownToolbar : Border
     {
         var b = new Button { Content = new PathIcon { Data = Icons.Table, Width = 14, Height = 14 }, Classes = { "flat" }, Padding = new Thickness(5, 2), MinWidth = 24, Focusable = false };
         ToolTip.SetTip(b, "Table: a new one, or the selection made into one: comma- or tab-separated lines (as a spreadsheet copies them), JSON or YAML (a list of objects, an object, a list …).\nIn a table, Tab and Shift+Tab go from cell to cell; right-click for rows, columns, sorting and more.");
-        b.Click += (_, _) => InsertTable();
+        b.Click += (_, _) => Run(InsertTable);
         return b;
     }
 
@@ -141,6 +141,18 @@ public sealed class MarkdownToolbar : Border
         else { _editor.SelectionLength = 0; _editor.CaretOffset = at + 2; }
         _editor.TextArea.Caret.BringCaretToView();
         _editor.TextArea.Focus();
+    }
+
+    /// <summary>
+    /// Wraps what the buttons do, for a place that shows another editor (avim) in the built-in one's stead: it puts
+    /// that editor's selection on the built-in one first, and hands the result back.
+    /// </summary>
+    public Func<Action, Task>? Around { get; set; }
+
+    private void Run(Action act)
+    {
+        if (Around is { } around) _ = around(act);
+        else act();
     }
 
     /// <summary>Whether the editor holds markdown to format: the shortcuts work then, whether or not the bar is shown.</summary>

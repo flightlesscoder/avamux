@@ -20,7 +20,8 @@ Places in avamux that edit text can each use their own editor: avamux's built-in
 `default` (or empty) follows `editor.default`. An editor whose plugin is switched off or not installed gives way to the
 built-in one.
 
-So far `avamux edit` uses this setting; the other places follow as they are switched over to it.
+So far `avamux edit` and the wiki ([Editing in avim](wiki.md#editing-in-avim)) use this setting; the other places
+follow as they are switched over to it.
 
 ## When an editor stops
 

@@ -24,12 +24,12 @@ internal sealed class AvimEditorProvider(AvimHost host) : IEditorProvider
 /// :w hands the text to the place (<see cref="SaveRequested"/>); quitting nvim tells the place how it was closed
 /// (<see cref="CloseRequested"/>); nvim ending any other way is a failure (<see cref="Failed"/>) and the text is kept.
 /// </summary>
-internal sealed class AvimEditor : IEmbeddedEditor
+internal sealed class AvimEditor : IEmbeddedEditor, IEditorExtras
 {
     private static int _nextId;
 
     private readonly AvimHost _host;
-    private readonly EditorRequest _request;
+    private EditorRequest _request;
     private readonly NeovimSession _session;
     private readonly NeovimView _nvim;
     private readonly AvimEditorView _view;
@@ -147,6 +147,14 @@ internal sealed class AvimEditor : IEmbeddedEditor
         if (_disposed || _session.State != SessionState.Running || _session.Api is not { } api) return; // OnEnded reports it
         try
         {
+            // nvim answers requests while it is still starting (its own vim.wait calls), before --cmd has loaded
+            // avamux's module: wait for VimEnter.
+            while (MsgPack.ToLong(await api.ExecLuaAsync("return vim.v.vim_did_enter")) != 1)
+            {
+                if (_disposed) return;
+                if (DateTime.UtcNow > until) { Fail("Neovim did not finish starting in 30 seconds."); return; }
+                await Task.Delay(20);
+            }
             await api.ExecLuaAsync("local place = ... local g = vim.g.avamux or {} g.place = place vim.g.avamux = g", _request.Place);
             var sent = _sync;
             var o = new Dictionary<string, object?>
@@ -159,6 +167,7 @@ internal sealed class AvimEditor : IEmbeddedEditor
                 ["line"] = _request.Line,
                 ["insert"] = _request.StartInsert,
                 ["modified"] = _request.Modified,
+                ["actions"] = _request.Actions.Count > 0 ? _request.Actions.ToArray() : null,
             };
             foreach (var k in o.Where(p => p.Value is null).Select(p => p.Key).ToList()) o.Remove(k);
             var r = await api.ExecLuaAsync("return require('avamux').open(...)", Id, o) as object?[];
@@ -198,8 +207,13 @@ internal sealed class AvimEditor : IEmbeddedEditor
     private void OnNotified(string method, object?[] args)
     {
         if (_disposed || args.Length == 0 || MsgPack.ToLong(args[0]) != Id) return;
+        // Between pages (Reload) the old buffer's last words are not about this text.
+        if (!IsOpen && method is "avamux_lines" or "avamux_tick" or "avamux_full" or "avamux_applied" or "avamux_view") return;
         switch (method)
         {
+            case "avamux_view" when args.Length >= 3:
+                ViewMoved?.Invoke((int)MsgPack.ToLong(args[1]), (int)MsgPack.ToLong(args[2]));
+                break;
             case "avamux_lines" when args.Length >= 5:
                 if (_sync.ApplyLines(MsgPack.ToLong(args[1]), (int)MsgPack.ToLong(args[2]), (int)MsgPack.ToLong(args[3]), Strings(args[4])))
                     TextChanged?.Invoke();
@@ -225,10 +239,15 @@ internal sealed class AvimEditor : IEmbeddedEditor
 
     private Task<object?> OnRequestAsync(string method, object?[] args)
     {
-        if (method is "avamux_write" or "avamux_leave")
+        if (method is "avamux_write" or "avamux_leave" or "avamux_action")
         {
             if (args.Length == 0 || MsgPack.ToLong(args[0]) != Id) return Task.FromException<object?>(new InvalidOperationException("Not this editor's buffer."));
-            return _host.OnUi<object?>(() => Task.FromResult(method == "avamux_write" ? Write(Strings(args.ElementAtOrDefault(1))) : Leave(args)));
+            return _host.OnUi<object?>(() => Task.FromResult(method switch
+            {
+                "avamux_write" => Write(Strings(args.ElementAtOrDefault(1))),
+                "avamux_action" => Act(args),
+                _ => Leave(args),
+            }));
         }
         return AvimRpc.HandleAsync(_host.Context, method, args);
     }
@@ -236,12 +255,134 @@ internal sealed class AvimEditor : IEmbeddedEditor
     private object? Write(List<string> lines)
     {
         if (_disposed) return "the editor was closed";
+        var before = _sync.Text;
         _sync.ApplyFull(_sync.Tick, lines);
         var text = BufferSync.Join(lines, _sync.Crlf, _sync.FinalNewline);
+        if (_sync.Text != before) TextChanged?.Invoke();
         try { SaveRequested?.Invoke(text); }
         catch (Exception ex) { return ex.Message; }
         _saved = text;
         _written = true;
+        return true;
+    }
+
+    /// <summary>An action of the request's Actions asked for from inside nvim, with nvim's selection then.</summary>
+    private object? Act(object?[] args)
+    {
+        if (_disposed || ActionHandler is not { } handler) return false;
+        var name = args.ElementAtOrDefault(1) as string ?? "";
+        var arg = args.ElementAtOrDefault(2) as string is { Length: > 0 } a ? a : null;
+        var (start, length) = args.ElementAtOrDefault(3) is object?[] { Length: 4 } r
+            ? Span((int)MsgPack.ToLong(r[0]), (int)MsgPack.ToLong(r[1]), (int)MsgPack.ToLong(r[2]), (int)MsgPack.ToLong(r[3]))
+            : (0, 0);
+        try { return handler(new EditorAction(name, arg, start, length)); }
+        catch (Exception ex)
+        {
+            _host.Context.Log($"avim: the {name} action failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    // ---- positions: nvim counts lines from 1 and bytes (UTF-8) from 0; avamux counts characters (UTF-16) ----
+
+    // Positions go by the text as avamux has it, avamux's changes on their way included: nvim makes those before it
+    // reads anything sent after them.
+    private (List<string> Lines, int Newline) Layout()
+    {
+        var (lines, crlf, _) = BufferSync.Split(Text);
+        return (lines, crlf ? 2 : 1);
+    }
+
+    /// <summary>The offset in <see cref="Text"/> of a line (from 1) and a byte in it (from 0).</summary>
+    internal int OffsetOf(int line, int bytes)
+    {
+        var (lines, Newline) = Layout();
+        if (lines.Count == 0) return 0;
+        line = Math.Clamp(line, 1, lines.Count);
+        var offset = 0;
+        for (var i = 0; i < line - 1; i++) offset += lines[i].Length + Newline;
+        return offset + CharsOf(lines[line - 1], bytes);
+    }
+
+    private static int CharsOf(string line, int bytes)
+    {
+        if (bytes <= 0) return 0;
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(line);
+        return System.Text.Encoding.UTF8.GetCharCount(utf8, 0, Math.Min(bytes, utf8.Length));
+    }
+
+    /// <summary>A line (from 1) and byte (from 0) for an offset in <see cref="Text"/>.</summary>
+    internal (int Line, int Byte) PositionOf(int offset)
+    {
+        var (lines, Newline) = Layout();
+        if (lines.Count == 0) return (1, 0);
+        offset = Math.Max(0, offset);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (offset <= lines[i].Length || i == lines.Count - 1)
+                return (i + 1, System.Text.Encoding.UTF8.GetByteCount(lines[i].AsSpan(0, Math.Min(offset, lines[i].Length))));
+            offset -= lines[i].Length + Newline;
+            if (offset < 0) return (i + 1, System.Text.Encoding.UTF8.GetByteCount(lines[i]));
+        }
+        return (lines.Count, 0);
+    }
+
+    private (int Start, int Length) Span(int sl, int sc, int el, int ec)
+    {
+        var start = OffsetOf(sl, sc);
+        return (start, Math.Max(0, OffsetOf(el, ec) - start));
+    }
+
+    // ---- IEditorExtras ----
+
+    public Func<EditorAction, bool>? ActionHandler { get; set; }
+    public event Action<int, int>? ViewMoved;
+
+    public void ScrollTo(int topLine)
+    {
+        if (IsOpen) _session.Api?.Channel.Notify("nvim_exec_lua", "require('avamux').scroll(...)", new object?[] { _buf, topLine });
+    }
+
+    public async Task<(int Start, int Length)?> SelectionAsync()
+    {
+        if (!IsOpen || _session.Api is not { } api) return null;
+        try
+        {
+            if (await api.ExecLuaAsync("return require('avamux').range()") is not object?[] { Length: 4 } r) return null;
+            return Span((int)MsgPack.ToLong(r[0]), (int)MsgPack.ToLong(r[1]), (int)MsgPack.ToLong(r[2]), (int)MsgPack.ToLong(r[3]));
+        }
+        catch { return null; }
+    }
+
+    public void Select(int start, int length)
+    {
+        if (!IsOpen) return;
+        var (sl, sc) = PositionOf(start);
+        object? el = null, ec = null;
+        if (length > 0)
+        {
+            // nvim's visual selection includes its last character: the one before the end.
+            var text = Text;
+            var last = Math.Min(start + length, text.Length) - 1;
+            if (last > 0 && char.IsLowSurrogate(text[last])) last--;
+            if (text[last] == '\n') last = Math.Max(start, last - (last > 0 && text[last - 1] == '\r' ? 2 : 1));
+            (var l, var b) = PositionOf(last);
+            (el, ec) = (l, b);
+        }
+        _session.Api?.Channel.Notify("nvim_exec_lua", "require('avamux').select(...)", new object?[] { _buf, sl, sc, el, ec });
+    }
+
+    public bool Reload(EditorRequest request)
+    {
+        if (_disposed || _session.State != SessionState.Running) return false;
+        _request = request;
+        _buf = -1;
+        _sync = new BufferSync(request.Text);
+        _saved = request.Modified ? "\0unsaved" : request.Text;
+        _readOnly = request.ReadOnly;
+        _written = false;
+        _ = OpenAsync();
+        TextChanged?.Invoke();
         return true;
     }
 

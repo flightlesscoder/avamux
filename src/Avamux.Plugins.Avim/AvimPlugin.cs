@@ -52,6 +52,7 @@ public sealed class AvimPlugin : IAvamuxPlugin
         foreach (var (kind, help) in FileKinds)
             context.AddFileHandler(new PluginFileHandler { Id = "avim", Kind = kind, Title = "avim", Help = help, Open = path => host.OpenAsync(path) });
         foreach (var c in Commands(host).Concat(EditorCommands(host))) context.AddCommand(c);
+        context.AddMenuItems(new WikiMenu(context, host));
         context.AddAction(new PluginAction
         {
             Id = "restart", Title = "Restart avim", Icon = "refresh", Page = "avim", Words = ["neovim", "nvim"],
@@ -259,3 +260,28 @@ public sealed class AvimPlugin : IAvamuxPlugin
         _ => v.ToString(),
     };
 }
+
+/// <summary>"Open in avim" on the wiki's explorer: a page, a folder, or the whole wiki on the avim page.</summary>
+internal sealed class WikiMenu(IPluginContext context, AvimHost host) : IMenuContributor
+{
+    public IEnumerable<PluginMenuItem> Items(MenuContext menu)
+    {
+        if (menu.Menu != Menus.WikiTree || menu.WikiPath is not { } path) yield break;
+        var root = context.WikiDirectory;
+        var full = path.Length == 0 ? root : Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+        if (!menu.IsFolder)
+        {
+            yield return PluginMenuItem.Command("Open in avim", () => Open(full), AvimPlugin.EditorIcon);
+            yield break;
+        }
+        if (path.Length > 0) yield return PluginMenuItem.Command("Open Folder in avim", () => Open(full), AvimPlugin.EditorIcon);
+        yield return PluginMenuItem.Command("Open the Wiki in avim", () => Open(root), AvimPlugin.EditorIcon);
+    }
+
+    private async Task Open(string full)
+    {
+        try { await host.OpenAsync(full); }
+        catch (Exception ex) { context.Toast("Could not open it in avim", ex.Message); }
+    }
+}
+

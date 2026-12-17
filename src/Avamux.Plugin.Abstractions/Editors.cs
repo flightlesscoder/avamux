@@ -73,6 +73,48 @@ public sealed class EditorRequest
     public bool StartInsert { get; init; }
     /// <summary>The text has changes that are not saved yet (carried over from another editor): it starts out modified, so Neovim's :q warns.</summary>
     public bool Modified { get; init; }
+    /// <summary>
+    /// What the place can do when asked from inside the editor (<see cref="EditorActions"/>): Neovim maps keys for
+    /// them in the buffer and asks the place through <see cref="IEditorExtras.ActionHandler"/>.
+    /// </summary>
+    public IReadOnlyList<string> Actions { get; init; } = [];
+}
+
+/// <summary>What a place can be asked to do from inside an editor (<see cref="EditorRequest.Actions"/>).</summary>
+public static class EditorActions
+{
+    /// <summary>Follow the link at the cursor (Neovim: gf, Enter). Not handled: Neovim does what the key does anyway.</summary>
+    public const string Follow = "follow";
+    /// <summary>Format the selection as markdown; the argument is the style (bold, italic, heading1 …; Neovim: &lt;localleader&gt;b …).</summary>
+    public const string Format = "format";
+    /// <summary>Show the place's menu (plugins' items) at the cursor (Neovim: &lt;localleader&gt;m, :AvamuxMenu).</summary>
+    public const string Menu = "menu";
+    /// <summary>Run what is selected, or all of it (Neovim: Ctrl+Enter, :AvamuxRun): a query, a message to send.</summary>
+    public const string Run = "run";
+}
+
+/// <summary>
+/// One action asked for from inside an editor, with the selection then as offsets into <see cref="IEmbeddedEditor.Text"/>
+/// (no selection: <see cref="Length"/> 0 at the cursor).
+/// </summary>
+public sealed record EditorAction(string Name, string? Argument, int Start, int Length);
+
+/// <summary>
+/// What an editor can offer a place beyond <see cref="IEmbeddedEditor"/>: following where it is (a preview that scrolls
+/// with it), its selection as offsets, and actions asked for from inside it. avim's editors have it.
+/// </summary>
+public interface IEditorExtras
+{
+    /// <summary>Called on the UI thread when an action of <see cref="EditorRequest.Actions"/> is asked for; returns whether the place did something.</summary>
+    Func<EditorAction, bool>? ActionHandler { get; set; }
+    /// <summary>The first line shown and the cursor's line changed (1-based).</summary>
+    event Action<int, int>? ViewMoved;
+    /// <summary>Scrolls so that <paramref name="topLine"/> (1-based) is the first line shown.</summary>
+    void ScrollTo(int topLine);
+    /// <summary>The selection (or the cursor, with length 0) as offsets into the text; null when it cannot be read.</summary>
+    Task<(int Start, int Length)?> SelectionAsync();
+    /// <summary>Selects text by offsets (length 0: puts the cursor there).</summary>
+    void Select(int start, int length);
 }
 
 /// <summary>How an editor was closed from inside (Neovim's quit commands), for the place to act on.</summary>
@@ -121,6 +163,11 @@ public interface IEmbeddedEditor : IDisposable
     /// last text it had, so the place can carry on with another editor.
     /// </summary>
     event Action<string>? Failed;
+    /// <summary>
+    /// Shows other text in this same editor (the place moved on to another page), keeping it running. False when it
+    /// cannot: the place makes a new one.
+    /// </summary>
+    bool Reload(EditorRequest request) => false;
 }
 
 /// <summary>A kind of editor places can use (<see cref="IPluginContext.AddEditorProvider"/>): avamux's own, or a plugin's (avim).</summary>

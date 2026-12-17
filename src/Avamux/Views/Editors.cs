@@ -281,3 +281,248 @@ public sealed class EditorSurface : DockPanel, IDisposable
         _editor.Dispose();
     }
 }
+
+/// <summary>
+/// Where a place's own AvaloniaEdit editor sits, showing the editor its setting chooses (Settings → Editors: avim)
+/// in its stead. The place's <see cref="TextEditor"/> stays, hidden, with the document everyone works on (saving,
+/// the preview, plugins' edits, undo buttons); the other editor is kept in step with that document both ways, and
+/// follows it to other text when the place swaps documents (another page). When the other editor stops, the
+/// built-in one shows again with the text, and a strip says why.
+/// </summary>
+public sealed class EditorSlot : DockPanel, IDisposable
+{
+    private readonly TextEditor _builtIn;
+    private readonly Func<EditorRequest> _describe;
+    private readonly Panel _content = new();
+    private readonly Border _strip;
+    private readonly TextBlock _stripText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private IEmbeddedEditor? _other;
+    private AvaloniaEdit.Document.TextDocument? _doc;
+    private string? _choice, _failed;
+    private bool _pulling, _disposed, _attached;
+
+    /// <param name="builtIn">The place's own editor; its document is the text.</param>
+    /// <param name="place">The place (<see cref="EditorPlaces"/>), for its setting.</param>
+    /// <param name="describe">What the text is now (file type, path, title, actions); its Text is filled in here.</param>
+    public EditorSlot(TextEditor builtIn, string place, Func<EditorRequest> describe)
+    {
+        _builtIn = builtIn;
+        Place = place;
+        _describe = describe;
+        var again = Ui.TextButton("Start It Again", () => { _failed = null; _strip!.IsVisible = false; Refresh(); }, "Start that editor again, with the text as it is now");
+        var here = Ui.TextButton("Carry On Here", () => _strip!.IsVisible = false, "Keep the built-in editor here for now");
+        var right = Ui.Row(6, again, here);
+        SetDock(right, Dock.Right);
+        _strip = new Border
+        {
+            Background = Ui.Tk("panel"), Padding = new Thickness(10, 6), IsVisible = false,
+            Child = new DockPanel { Children = { right, _stripText } },
+        };
+        SetDock(_strip, Dock.Top);
+        Children.Add(_strip);
+        Children.Add(_content);
+        _content.Children.Add(builtIn);
+        builtIn.DocumentChanged += (_, _) => Rebind();
+    }
+
+    public string Place { get; }
+
+    /// <summary>This slot's own choice of editor (a provider id), over the place's setting; null follows the setting.</summary>
+    public string? Choice
+    {
+        get => _choice;
+        set { if (_choice == value) return; _choice = value; _failed = null; _strip.IsVisible = false; Refresh(); }
+    }
+
+    /// <summary>The editor shown in the built-in one's stead, if one is.</summary>
+    public IEmbeddedEditor? Other => _other;
+    /// <summary>The id of the editor shown: <see cref="EditorService.BuiltInId"/>, or the other one's.</summary>
+    public string ProviderId => _other?.ProviderId ?? EditorService.BuiltInId;
+    /// <summary>The other editor's extras (avim's: its view, selection, actions), if it has them.</summary>
+    public IEditorExtras? Extras => _other as IEditorExtras;
+
+    /// <summary>:w in the other editor (the text is in the document by then).</summary>
+    public event Action<string>? SaveRequested;
+    /// <summary>Closed from inside the other editor (:q, :wq, :cq …).</summary>
+    public event Action<EditorClose>? CloseRequested;
+    /// <summary>The editor shown changed (another one chosen, or it stopped).</summary>
+    public event Action? EditorChanged;
+    /// <summary>An action asked for from inside the other editor (<see cref="EditorRequest.Actions"/>); returns whether it was done.</summary>
+    public Func<EditorAction, bool>? ActionHandler { get; set; }
+    /// <summary>The other editor's first line shown and cursor line changed.</summary>
+    public event Action<int, int>? ViewMoved;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_attached) return;
+        _attached = true;
+        App.Services.Config.Changed += OnConfigChanged;
+        Refresh();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        // A tab moving within its window comes back: the other editor stays with it.
+        _attached = false;
+        App.Services.Config.Changed -= OnConfigChanged;
+    }
+
+    private void OnConfigChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (!_disposed && _choice is null) Refresh(); });
+
+    /// <summary>The editor the setting (or <see cref="Choice"/>) wants now; the built-in one when it is not there.</summary>
+    private string Wanted()
+    {
+        var id = _choice ?? App.Services.Editors.ChosenFor(Place);
+        if (string.Equals(id, EditorService.BuiltInId, StringComparison.OrdinalIgnoreCase) || App.Services.Editors.Find(id) is null) return EditorService.BuiltInId;
+        return id == _failed ? EditorService.BuiltInId : id;
+    }
+
+    /// <summary>Shows the editor wanted now (call after the setting or the text's kind changed).</summary>
+    public void Refresh()
+    {
+        if (_disposed) return;
+        var wanted = Wanted();
+        if (wanted == ProviderId) return;
+        var focused = IsKeyboardFocusWithin;
+        Drop();
+        if (wanted != EditorService.BuiltInId) Make(wanted);
+        EditorChanged?.Invoke();
+        if (focused) Avalonia.Threading.Dispatcher.UIThread.Post(() => FocusEditor(), Avalonia.Threading.DispatcherPriority.Input);
+    }
+
+    private EditorRequest Request()
+    {
+        var d = _describe();
+        return new EditorRequest
+        {
+            Place = Place, Text = _builtIn.Document?.Text ?? "", FileType = d.FileType, FilePath = d.FilePath, Title = d.Title,
+            ReadOnly = d.ReadOnly || _builtIn.IsReadOnly, Line = d.Line, StartInsert = d.StartInsert, Modified = d.Modified, Actions = d.Actions,
+        };
+    }
+
+    private void Make(string provider)
+    {
+        IEmbeddedEditor made;
+        try { made = App.Services.Editors.Create(Request(), provider); }
+        catch (Exception ex) { Log.Warn("editor", $"Could not make the {provider} editor for {EditorPlaces.Describe(Place)}: {ex.Message}"); return; }
+        if (made.ProviderId != provider) { made.Dispose(); return; } // it fell back to the built-in one: that is the TextEditor here
+        _other = made;
+        made.TextChanged += OnOtherChanged;
+        made.SaveRequested += OnSave;
+        made.CloseRequested += OnClose;
+        made.Failed += OnFailed;
+        if (made is IEditorExtras x)
+        {
+            x.ActionHandler = a => ActionHandler?.Invoke(a) ?? false;
+            x.ViewMoved += OnViewMoved;
+        }
+        Watch(_builtIn.Document);
+        _content.Children.Add((Control)made.Control);
+        _builtIn.IsVisible = false;
+    }
+
+    private void Drop()
+    {
+        if (_other is not { } o) return;
+        _other = null;
+        o.TextChanged -= OnOtherChanged;
+        o.SaveRequested -= OnSave;
+        o.CloseRequested -= OnClose;
+        o.Failed -= OnFailed;
+        if (o is IEditorExtras x) { x.ActionHandler = null; x.ViewMoved -= OnViewMoved; }
+        Watch(null);
+        _content.Children.Remove((Control)o.Control);
+        _builtIn.IsVisible = true;
+        o.Dispose();
+    }
+
+    private void OnViewMoved(int top, int line) => ViewMoved?.Invoke(top, line);
+
+    private void Watch(AvaloniaEdit.Document.TextDocument? doc)
+    {
+        if (_doc is not null) _doc.TextChanged -= OnDocChanged;
+        _doc = doc;
+        if (_doc is not null) _doc.TextChanged += OnDocChanged;
+    }
+
+    /// <summary>The place swapped documents (another page): the other editor shows the new text.</summary>
+    private void Rebind()
+    {
+        if (_other is not { } o) return;
+        Watch(_builtIn.Document);
+        if (!o.Reload(Request()))
+        {
+            Drop();
+            Refresh();
+        }
+    }
+
+    private void OnDocChanged(object? sender, EventArgs e)
+    {
+        if (_pulling || _other is null || _doc is null) return;
+        _other.Text = _doc.Text;
+    }
+
+    private void OnOtherChanged() => Pull();
+
+    /// <summary>The other editor's text into the document, as the smallest replacement (so undo and carets elsewhere keep sense).</summary>
+    private void Pull()
+    {
+        if (_other is null || _doc is null) return;
+        var text = _other.Text;
+        var now = _doc.Text;
+        if (text == now) return;
+        var prefix = 0;
+        var max = Math.Min(text.Length, now.Length);
+        while (prefix < max && text[prefix] == now[prefix]) prefix++;
+        var suffix = 0;
+        while (suffix < max - prefix && text[text.Length - 1 - suffix] == now[now.Length - 1 - suffix]) suffix++;
+        _pulling = true;
+        try { _doc.Replace(prefix, now.Length - prefix - suffix, text.Substring(prefix, text.Length - prefix - suffix)); }
+        finally { _pulling = false; }
+    }
+
+    private void OnSave(string text)
+    {
+        Pull();
+        SaveRequested?.Invoke(text);
+    }
+
+    private void OnClose(EditorClose how)
+    {
+        Pull();
+        var other = _other;
+        // The other editor is gone; the built-in one shows until the place does something else.
+        Drop();
+        _failed = other?.ProviderId;
+        EditorChanged?.Invoke();
+        CloseRequested?.Invoke(how);
+    }
+
+    private void OnFailed(string why)
+    {
+        if (_disposed || _other is not { } o) return;
+        Pull();
+        var provider = o.ProviderId;
+        Log.Warn("editor", $"The {provider} editor for {EditorPlaces.Describe(Place)} stopped: {why}");
+        Drop();
+        _failed = provider;
+        _stripText.Text = $"{provider} stopped: {why} Carrying on in the built-in editor; nothing you typed was lost.";
+        _stripText.Foreground = Ui.Tk("warn");
+        _strip.IsVisible = true;
+        EditorChanged?.Invoke();
+    }
+
+    /// <summary>Gives the editor shown the keyboard.</summary>
+    public bool FocusEditor() => _other?.Focus() ?? _builtIn.TextArea.Focus();
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        App.Services.Config.Changed -= OnConfigChanged;
+        Drop();
+    }
+}

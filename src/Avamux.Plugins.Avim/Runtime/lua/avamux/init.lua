@@ -98,6 +98,129 @@ function M.bind(buf, id)
   })
 end
 
+--- Lets go of a buffer bound to an editor; `wipe` also removes it (avamux keeps the text).
+function M.unbind(b, wipe)
+  bound[b] = nil
+  pcall(vim.api.nvim_del_augroup_by_name, "avamux_editor_" .. b)
+  if wipe and vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+end
+
+--- The selection in the current window (or the cursor), as { first_line, first_byte, last_line, end_byte }: lines
+--- from 1, bytes from 0, the end not included.
+local function range()
+  local mode = vim.fn.mode()
+  local cur = vim.api.nvim_win_get_cursor(0)
+  if not (mode == "v" or mode == "V" or mode == "\22") then
+    return { cur[1], cur[2], cur[1], cur[2] }
+  end
+  local s, e = vim.fn.getpos("v"), vim.fn.getpos(".")
+  if s[2] > e[2] or (s[2] == e[2] and s[3] > e[3]) then s, e = e, s end
+  local buf = vim.api.nvim_get_current_buf()
+  if mode == "V" then
+    local last = vim.api.nvim_buf_get_lines(buf, e[2] - 1, e[2], false)[1] or ""
+    return { s[2], 0, e[2], #last }
+  end
+  local last = vim.api.nvim_buf_get_lines(buf, e[2] - 1, e[2], false)[1] or ""
+  local stop = math.min(e[3] - 1, #last)
+  -- The last character is included: step over all of its bytes.
+  if stop < #last then stop = stop + #vim.fn.strcharpart(last:sub(stop + 1), 0, 1) end
+  return { s[2], s[3] - 1, e[2], stop }
+end
+M.range = range
+
+--- Asks the place to act (EditorRequest.Actions); true when it did.
+function M.action(id, name, arg)
+  local ok, res = pcall(M.request, "avamux_action", id, name, arg or "", range())
+  if not ok then vim.notify("avamux: " .. tostring(res), vim.log.levels.ERROR) return false end
+  return res == true
+end
+
+local styles = {
+  b = "bold", i = "italic", u = "underline", s = "strikethrough", h = "highlight", c = "code", k = "link",
+  ["1"] = "heading1", ["2"] = "heading2", ["3"] = "heading3", ["-"] = "bullet", n = "numbered", x = "task",
+  q = "quote", C = "codeblock",
+}
+
+local function map_actions(buf, id, actions)
+  local has = {}
+  for _, a in ipairs(actions or {}) do has[a] = true end
+  local function map(modes, lhs, fn, desc) vim.keymap.set(modes, lhs, fn, { buffer = buf, desc = desc, silent = true }) end
+  if has.follow then
+    for _, key in ipairs({ "gf", "<CR>" }) do
+      map("n", key, function()
+        if not M.action(id, "follow") then
+          vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(key, true, false, true), "n", false)
+        end
+      end, "avamux: follow the link here")
+    end
+  end
+  if has.format then
+    for key, style in pairs(styles) do
+      map({ "n", "x" }, "<localleader>" .. key, function() M.action(id, "format", style) end, "avamux: " .. style)
+    end
+    vim.api.nvim_buf_create_user_command(buf, "AvamuxFormat", function(o) M.action(id, "format", o.args) end, {
+      nargs = 1, range = true, desc = "Format the selection as markdown",
+      complete = function() local l = {} for _, v in pairs(styles) do l[#l + 1] = v end table.sort(l) return l end,
+    })
+  end
+  if has.menu then
+    map({ "n", "x" }, "<localleader>m", function() M.action(id, "menu") end, "avamux: the menu (plugins' items)")
+    vim.api.nvim_buf_create_user_command(buf, "AvamuxMenu", function() M.action(id, "menu") end, { range = true, desc = "avamux's menu here" })
+  end
+  if has.run then
+    map({ "n", "x", "i" }, "<C-CR>", function() M.action(id, "run") end, "avamux: run")
+    vim.api.nvim_buf_create_user_command(buf, "AvamuxRun", function() M.action(id, "run") end, { range = true, desc = "Run it in avamux" })
+  end
+end
+
+--- Selects from (first_line, first_byte) to (last_line, last_byte), both included, in the window showing `buf`;
+--- with no last position, only moves the cursor there.
+function M.select(buf, sl, sc, el, ec)
+  local win = vim.fn.bufwinid(buf)
+  if win < 0 then return end
+  vim.api.nvim_win_call(win, function()
+    local mode = vim.fn.mode()
+    if mode == "v" or mode == "V" or mode == "\22" then
+      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+    end
+    local count = vim.api.nvim_buf_line_count(buf)
+    pcall(vim.api.nvim_win_set_cursor, win, { math.min(sl, count), sc })
+    if el and el > 0 then
+      vim.cmd("normal! v")
+      pcall(vim.api.nvim_win_set_cursor, win, { math.min(el, count), ec })
+    end
+  end)
+end
+
+--- Puts line `top` at the top of the window showing `buf`.
+function M.scroll(buf, top)
+  local win = vim.fn.bufwinid(buf)
+  if win < 0 then return end
+  vim.api.nvim_win_call(win, function()
+    local view = vim.fn.winsaveview()
+    view.topline = math.max(1, math.min(top, vim.api.nvim_buf_line_count(buf)))
+    if view.lnum < view.topline then view.lnum = view.topline end
+    vim.fn.winrestview(view)
+  end)
+end
+
+local last_view = {}
+local function report_view()
+  if not M.connected() then return end
+  local b = vim.api.nvim_get_current_buf()
+  local id = bound[b]
+  if not id then return end
+  local top, line = vim.fn.line("w0"), vim.fn.line(".")
+  local was = last_view[b]
+  if was and was[1] == top and was[2] == line then return end
+  last_view[b] = { top, line }
+  vim.rpcnotify(channel(), "avamux_view", id, top, line)
+end
+vim.api.nvim_create_autocmd({ "WinScrolled", "CursorMoved", "CursorMovedI", "BufWinEnter" }, {
+  group = vim.api.nvim_create_augroup("avamux_view", { clear = true }),
+  callback = report_view,
+})
+
 --- Opens the text avamux edits in the current window. `o`:
 ---   lines, path (a real file: the buffer is that file, so language servers and file-type plugins treat it as such;
 ---   avamux still does the writing), name (no file: shown as avamux://<name>), filetype (a type or an extension),
@@ -106,6 +229,10 @@ end
 function M.open(id, o)
   -- nil inside a table sent over RPC arrives as vim.NIL, which is true in Lua.
   for k, v in pairs(o) do if v == vim.NIL then o[k] = nil end end
+  -- The editor moved on to other text (another page): the buffer it had goes.
+  for b, bid in pairs(bound) do
+    if bid == id then M.unbind(b, true) end
+  end
   local buf
   if o.path and o.path ~= "" then
     -- The place notes its own file in Recent; BufReadPost leaves it alone.
@@ -145,6 +272,7 @@ function M.open(id, o)
     vim.bo[buf].readonly = true
   end
   M.bind(buf, id)
+  map_actions(buf, id, o.actions)
   if o.line and o.line > 0 then
     pcall(vim.api.nvim_win_set_cursor, 0, { math.min(o.line, vim.api.nvim_buf_line_count(buf)), 0 })
     vim.cmd("normal! zz")

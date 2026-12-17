@@ -161,6 +161,7 @@ public sealed class AvamuxLuaModuleTests
         public readonly ConcurrentQueue<(string Method, object?[] Args)> Requests = new();
         public readonly List<string> Notes = [];
         public readonly ConcurrentQueue<string[]> Runs = new();
+        public readonly ConcurrentQueue<(long Top, long Line)> Views = new();
         public long Buf;
 
         public static async Task<Rig> StartAsync(string text, string? path = null, string filetype = "")
@@ -189,6 +190,7 @@ public sealed class AvamuxLuaModuleTests
         private void OnNote(string method, object?[] a)
         {
             lock (Notes) Notes.Add(method);
+            if (method == "avamux_view") Views.Enqueue((MsgPack.ToLong(a[1]), MsgPack.ToLong(a[2])));
             if (method == "avamux_run") Runs.Enqueue((a[0] as object?[] ?? []).Select(x => (string)x!).ToArray());
             List<string> L(object? v) => (v as object?[] ?? []).Select(x => (string)x!).ToList();
             lock (Sync)
@@ -300,6 +302,45 @@ public sealed class AvamuxLuaModuleTests
         await rig.Nvim.Session.Api!.CommandAsync("edit " + own);
         await Task.Delay(300);
         Assert.Single(rig.Runs);
+    }
+
+    [NvimFact]
+    public async Task SelectionsAndPlacesGoBothWaysInBytesAndTheViewIsReported()
+    {
+        await using var rig = await Rig.StartAsync(string.Join("\n", Enumerable.Range(1, 60).Select(i => i == 2 ? "héllo wörld" : "line " + i)));
+        var api = rig.Nvim.Session.Api!;
+        // A selection of "wörld" on line 2 (bytes, as nvim counts): from 7 to its "d" at 12; range() gives the end after it, 13.
+        await api.ExecLuaAsync("require('avamux').select(...)", rig.Buf, 2L, 7L, 2L, 12L);
+        var r = ((object?[])(await api.ExecLuaAsync("return require('avamux').range()"))!).Select(x => MsgPack.ToLong(x)).ToArray();
+        Assert.Equal([2L, 7L, 2L, 13L], r);
+        Assert.Equal("wörld", await api.ExecLuaAsync("return require('avamux').selection(...)", rig.Buf));
+        // Only the cursor: an empty range there.
+        await api.ExecLuaAsync("require('avamux').select(...)", rig.Buf, 3L, 2L);
+        r = ((object?[])(await api.ExecLuaAsync("return require('avamux').range()"))!).Select(x => MsgPack.ToLong(x)).ToArray();
+        Assert.Equal([3L, 2L, 3L, 2L], r);
+        Assert.Equal("n", await api.ExecLuaAsync("return vim.fn.mode()"));
+        // Scrolling puts the line at the top, and the view is reported.
+        await api.ExecLuaAsync("require('avamux').scroll(...)", rig.Buf, 30L);
+        Assert.Equal(30L, MsgPack.ToLong(await api.ExecLuaAsync("return vim.fn.line('w0')")));
+        await rig.Nvim.WaitAsync(() => rig.Views.Any(v => v.Top == 30));
+    }
+
+    [NvimFact]
+    public async Task OpeningOtherTextForTheSameEditorLetsGoOfTheOldBuffer()
+    {
+        await using var rig = await Rig.StartAsync("first");
+        var api = rig.Nvim.Session.Api!;
+        var r = (object?[])(await api.ExecLuaAsync("return require('avamux').open(...)", 1L, new Dictionary<string, object?> { ["lines"] = new[] { "second" }, ["name"] = "x/1/two", ["actions"] = new[] { "follow" } }))!;
+        var buf = MsgPack.ToLong(r[0]);
+        Assert.Equal(0L, MsgPack.ToLong(await api.ExecLuaAsync("return vim.api.nvim_buf_is_valid(...) and 1 or 0", rig.Buf)));
+        Assert.Equal("second", await api.ExecLuaAsync("return vim.api.nvim_get_current_line()"));
+        // The place's keys are mapped in the new buffer: gf asks avamux, and avamux said no, so nothing else happens.
+        rig.Nvim.Session.Input("gf");
+        await rig.Nvim.WaitAsync(() => rig.Requests.Any(q => q.Method == "avamux_action"));
+        var ask = rig.Requests.First(q => q.Method == "avamux_action");
+        Assert.Equal("follow", ask.Args[1]);
+        Assert.Equal([1L, 0L, 1L, 0L], ((object?[])ask.Args[3]!).Select(x => MsgPack.ToLong(x)));
+        Assert.Equal(buf, MsgPack.ToLong(await api.ExecLuaAsync("return vim.api.nvim_get_current_buf()")));
     }
 
     [NvimFact]

@@ -594,6 +594,8 @@ public sealed class WikiPage : UserControl, IPage
             else { group.Refresh(); if (!_window) SaveLayout(); }
         };
         view.TitleChanged += () => GroupOf(view)?.Refresh();
+        // Neovim quit in the tab (:q, :wq): the tab closes, as a window of nvim would.
+        view.CloseAsked += () => Dispatcher.UIThread.Post(() => { if (GroupOf(view) is { } g && g.Find(view) is { } t) CloseTab(g, t); });
         view.Used += () => { if (GroupOf(view) is { } g) Activate(g); };
         return view;
     }
@@ -1510,6 +1512,30 @@ internal sealed class WikiGroup : UserControl
         menu.Items.Add(Ui.Item("Move to New Window", () => _page.MoveTabOut(this, tab, null), !( _page.IsWindow && _page.Groups().Sum(g => g.Tabs.Count) == 1), Icons.OpenInNew));
         foreach (var (label, other) in _page.OtherPages())
             menu.Items.Add(Ui.Item($"Move to {label}", () => { if (!other.IsWindow) Ui.Main?.Navigate("wiki"); _page.MoveTabOut(this, tab, other); }));
+        // Which editor this tab uses (Settings → Editors → Wiki pages chooses for every tab): the others, by name.
+        const string EditorItem = "editor-choice";
+        menu.Opening += (_, _) =>
+        {
+            foreach (var old in menu.Items.OfType<Control>().Where(c => c.Tag as string == EditorItem).ToList()) menu.Items.Remove(old);
+            if (tab.View is not { IsReadOnlyFile: false } view) return;
+            var providers = App.Services.Editors.Providers();
+            if (providers.Count < 2) return;
+            var items = new List<Control>();
+            foreach (var p in providers.Where(p => p.Id != view.EditorShown))
+            {
+                var builtIn = p.Id == Core.Editing.EditorService.BuiltInId;
+                items.Add(Ui.Apply(Ui.Item(builtIn ? "Edit in the Built-in Editor" : $"Edit in {p.Title}", () => { view.EditorChoice = p.Id; view.FocusEditor(); }, icon: Icons.Pencil), m => m.Tag = EditorItem));
+            }
+            if (view.EditorChoice is not null)
+            {
+                var follow = Ui.Item("Use the Wiki's Editor Setting", () => { view.EditorChoice = null; view.FocusEditor(); });
+                follow.Tag = EditorItem;
+                ToolTip.SetTip(follow, $"Settings → Editors → Wiki pages: {App.Services.Editors.ChosenFor(Avamux.Plugins.EditorPlaces.Wiki)}");
+                items.Add(follow);
+            }
+            items.Add(new Separator { Tag = EditorItem });
+            for (var i = 0; i < items.Count; i++) menu.Items.Insert(i, items[i]);
+        };
         if (tab.Path is { } file)
         {
             menu.Items.Add(new Separator());
