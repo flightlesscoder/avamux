@@ -105,9 +105,9 @@ internal static class WebKitGtk
 
     /// <summary>
     /// Calls <paramref name="onKey"/> (on the GLib thread) for every key pressed or released in the view, with GDK's key
-    /// value, its name and the modifier state. The page still gets every key.
+    /// value, its name and the modifier state. The page gets the key unless <paramref name="onKey"/> returns true.
     /// </summary>
-    public static Task WatchKeysAsync(IntPtr view, Action<uint, string, uint, bool> onKey) => OnGlib(() =>
+    public static Task WatchKeysAsync(IntPtr view, Func<uint, string, uint, bool, bool> onKey) => OnGlib(() =>
     {
         if (KeyWatchers.ContainsKey(view)) return;
         var handle = GCHandle.Alloc(onKey);
@@ -136,7 +136,8 @@ internal static class WebKitGtk
             if (gdk_event_get_keyval(gdkEvent, out var keyval) == 0) return 0;
             gdk_event_get_state(gdkEvent, out var state);
             var name = Marshal.PtrToStringUTF8(gdk_keyval_name(keyval)) ?? "";
-            (GCHandle.FromIntPtr(data).Target as Action<uint, string, uint, bool>)?.Invoke(keyval, name, state, down);
+            // Connected before WebKit's own handler (key-press-event runs it last): true stops the key there.
+            if ((GCHandle.FromIntPtr(data).Target as Func<uint, string, uint, bool, bool>)?.Invoke(keyval, name, state, down) == true) return 1;
         }
         catch { }
         return 0;

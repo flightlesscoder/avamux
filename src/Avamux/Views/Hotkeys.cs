@@ -36,6 +36,9 @@ public static class Hotkeys
                     ? E("Boss key: swap the window for the boss screen and back (Settings → Window)", boss)
                     : E("Boss key: switched off; set one under Settings → Window", "—"),
                 E("Leave the boss screen", "Esc"),
+                settings.Ui.WindowCycleKeys
+                    ? E("Next / previous avamux window, as in other apps (Settings → Window → Window keys)", mac ? ["⌘`", "⇧⌘`"] : ["Super+`", "Super+Shift+`"])
+                    : E("Next / previous avamux window: Window keys are off (Settings → Window); which-key o ] and o [", "—"),
                 palette.Length > 0
                     ? E(whichKey ? "Which-key: run actions by keys one after another, shown as you go (Settings → Window)" : "Command palette: go to a page, run an action, open a wiki page (Settings → Window)", palette)
                     : E("Command palette: switched off; set a key under Settings → Window", "—"),

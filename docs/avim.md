@@ -51,11 +51,12 @@ Every key goes to nvim except:
 
 F6, Shift+F6, Ctrl+Tab, Ctrl+Shift+Tab, Shift+F10, the Menu key and Tab, which move between regions, open menus or
 leave editors elsewhere in avamux, all go to nvim on this page. Leave the page with the palette, the mouse, or a key in
-`hostKeys`.
+`hostKeys`. Super+` and Super+Shift+` (⌘` and ⇧⌘` on macOS) still move between avamux's windows; set
+`ui.windowCycleKeys` to false to have them reach nvim (see [The window](window.md#moving-between-avamuxs-windows)).
 
 On macOS, Cmd goes to nvim as `<D-…>`, apart from what the menu bar takes first: Cmd+O and Cmd+Shift+O
-(avamux's File menu), Cmd+Q, Cmd+H and Cmd+M. Unless your config maps them, Cmd+C and Cmd+X copy and cut a selection to
-the system clipboard, Cmd+V pastes it (in every mode, through nvim's own paste) and Cmd+A selects everything. Option
+(avamux's File menu), Cmd+Q, Cmd+H, Cmd+M and, while `ui.windowCycleKeys` is on, Cmd+` (the Window menu). Unless
+your config maps them, Cmd+C and Cmd+X copy and cut a selection to the system clipboard, Cmd+V pastes it (in every mode, through nvim's own paste) and Cmd+A selects everything. Option
 types what the Mac gives it (Option+a is å, Option+e then e is é); turn on **Option is Alt (Meta)** in the settings
 to have Option+j arrive as `<M-j>` instead, for mappings such as LazyVim's `<A-j>`. Option with the arrows, Return
 and the function keys is always `<M-…>`.

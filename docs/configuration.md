@@ -127,6 +127,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `ui.navStyle` | `standard` | |
 | `ui.taskbarAlert` | true | |
 | `ui.bossKey` | `Ctrl+Shift+B` | |
+| `ui.windowCycleKeys` | true | [Moving between windows](window.md#moving-between-avamuxs-windows) |
 | `ui.commandPaletteKey` | `Shift Shift` | |
 | `ui.commandPaletteMode` | `palette` | [Which-key](command-palette.md) |
 | `ui.commandPaletteOtherKey` | empty | |

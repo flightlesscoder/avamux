@@ -10,6 +10,7 @@ for copy, paste, cut, select all and save, and in browser panes.
 |---|---|
 | Ctrl+Shift+B | The boss screen, and back (`ui.bossKey`; see [The window](window.md#the-boss-screen)) |
 | Esc | Leave the boss screen |
+| Super+`, Super+Shift+` | The next or previous avamux window, from anywhere in avamux (⌘` and ⇧⌘` on macOS; `ui.windowCycleKeys`; see [The window](window.md#moving-between-avamuxs-windows)) |
 | Shift Shift (pressed twice) | The command palette, or which-key (`ui.commandPaletteKey`, `ui.commandPaletteMode`; see [The command palette and which-key](command-palette.md)) |
 | ↑ ↓, Enter, Esc | Command palette: choose, run, close |
 | Space, Backspace, Esc | Which-key: search instead (the palette), back up a level, close |
@@ -17,6 +18,7 @@ for copy, paste, cut, select all and save, and in browser panes.
 | 1–9 | Which-key, when it asks for a choice: take that one (or type to narrow, Enter takes the first) |
 | Del, F2, Enter, Shift+F10 | Which-key, opened over a list or a tab: act on its selected entry (the panel's bottom row says what each does) |
 | ⌘O, ⇧⌘O | macOS: open a file, a folder in avamux (the File menu; elsewhere which-key `o o`, `o d`, and the Open entry; see [Opening files](opening-files.md)) |
+| ⌘M | macOS: minimize the window (the Window menu, which also lists avamux's windows) |
 
 ## Without the mouse
 

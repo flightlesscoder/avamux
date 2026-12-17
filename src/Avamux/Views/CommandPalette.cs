@@ -221,6 +221,8 @@ public static class CommandPalette
     /// <summary>A key anywhere in the app on macOS (on the main thread). True swallows it: the shortcut that opens the palette.</summary>
     private static bool OnMacKey(MacKeyMonitor.KeyEvent e)
     {
+        // The one monitor serves the window keys (⌘`) too.
+        if (AppWindows.FromMac(e)) return true;
         var (main, other) = Keys;
         var now = Environment.TickCount64;
         foreach (var (key, whichKey) in new[] { (main, WhichKeyMode), (other, !WhichKeyMode) })

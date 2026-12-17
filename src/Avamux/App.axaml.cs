@@ -74,14 +74,15 @@ public partial class App : Application
             Timeline.Note("services started");
             Views.CommandPalette.Install();
             Views.AppKeys.Install();
+            // Super+` / ⌘` through avamux's windows, and on macOS the menu bar (File, Window) on every window.
+            Views.AppWindows.Install();
             Views.TextBoxClear.Install();
             var window = new MainWindow();
             Timeline.Note("window created");
             if (OperatingSystem.IsMacOS())
             {
-                // The Mac's recent list and menu bar: Open File…, Open Folder…, Open Recent.
+                // The Mac's recent list (the menu bar comes with every window, see MacMenuBar).
                 Services.Recent.SystemList = new Views.MacRecentDocuments();
-                Views.MacFileMenu.Install(window);
             }
             window.Opened += (_, _) =>
             {

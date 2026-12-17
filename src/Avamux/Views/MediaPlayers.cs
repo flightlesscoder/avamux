@@ -211,6 +211,7 @@ public static class MediaPlayers
         File.WriteAllText(page, $"<!doctype html><html><body style=\"margin:0;background:#000\"><video src=\"{src}\" controls autoplay style=\"width:100vw;height:100vh;object-fit:contain\"></video></body></html>");
         var web = new NativeWebView { Source = new Uri(page) };
         web.EnvironmentRequested += (_, e) => WebViews.Configure(e);
+        WebViews.FocusOnClick(web); // and the app's keys (the palette, Super+`) work over the video too
         var window = new AppWindow { Title = name, Width = 900, Height = 560, Content = web };
         window.Closed += (_, _) => { try { File.Delete(page); } catch (IOException) { } };
         window.Show();

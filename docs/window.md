@@ -39,6 +39,24 @@ actions by keys typed one after another (`w` then `v` splits the wiki to the rig
 next key does. See [The command palette and which-key](command-palette.md), which also covers changing the keys in
 `~/avamux.keys.json`.
 
+## Moving between avamux's windows
+
+Super+` (⌘` on macOS) brings avamux's next window forward, wherever the keyboard is: in a terminal, avim, a browser
+pane or the wiki preview too. Super+Shift+` (⇧⌘`) goes back. Windows go in the order they were opened, and minimized
+ones are passed over. The palette and which-key do the same with Next avamux Window (`o ]`), Previous avamux Window
+(`o [`) and Switch to an avamux Window… (`o l`), which lists them all, minimized ones included.
+
+On macOS the menu bar's **Window** menu has Minimize (⌘M), Zoom, the two Cycle Through Windows entries and the windows
+themselves, the one in front ticked.
+
+Set `ui.windowCycleKeys` to false to leave the keys to what has the keyboard, so that a terminal program or Neovim
+gets them as before.
+
+On Linux the desktop may use the same keys: Plasma's "Walk Through Windows of Current Application" and GNOME's
+"Switch windows of an application" are Super+` there. When the desktop takes the key first, its own switcher shows and
+avamux never sees the key. avamux catches the key whenever it does arrive, which can happen when the desktop's switcher
+doesn't. To have only avamux's, take the key off the desktop's shortcut (System Settings → Keyboard → Shortcuts).
+
 ## The boss screen
 
 Ctrl+Shift+B (`ui.bossKey`, empty to switch it off) swaps the window for something that looks like work, in the
@@ -66,6 +84,7 @@ that scrolls forever.
 | `ui.whichKeyRepeatCloseMs` | 1200 | How long the which-key panel stays open after a next/previous action without another key. 0: until another key. |
 | `ui.whichKeyShake` | true | The which-key panel shakes when a key does nothing. |
 | `ui.bossKey` | `Ctrl+Shift+B` | Shows and hides the boss screen. Empty turns it off. |
+| `ui.windowCycleKeys` | true | Super+` and Super+Shift+` (⌘` and ⇧⌘` on macOS) bring avamux's next and previous window forward, wherever the keyboard is. False leaves the keys to what has the keyboard. See [Moving between avamux's windows](#moving-between-avamuxs-windows). |
 | `ui.bossScreen` | `spreadsheet` | `spreadsheet` or `build`. |
 | `ui.bossHidesWindows` | true | Minimize avamux's other windows behind the boss screen. |
 
