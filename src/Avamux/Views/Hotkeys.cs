@@ -163,6 +163,7 @@ public static class Hotkeys
                 E("New chat", "Ctrl+N"),
                 E("Model box: use the model name typed", "Enter"),
                 E("Editing a message or reply: send or save it", "Ctrl+Enter"),
+                E("Message box in avim (Settings → Editors → AI Chat): send", "Ctrl+Enter"),
                 E("Editing a message or reply: cancel", "Esc"),
                 E("Close an enlarged picture", "Esc"),
             ]),

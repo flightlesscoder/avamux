@@ -91,6 +91,8 @@ public static class EditorActions
     public const string Menu = "menu";
     /// <summary>Run what is selected, or all of it (Neovim: Ctrl+Enter, :AvamuxRun): a query, a message to send.</summary>
     public const string Run = "run";
+    /// <summary>Send the message written (Neovim: Ctrl+Enter, :AvamuxSend): a chat's message box.</summary>
+    public const string Send = "send";
 }
 
 /// <summary>

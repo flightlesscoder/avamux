@@ -406,4 +406,37 @@ public sealed class AvimPlacesTests
             try { Directory.Delete(root, true); } catch { }
         }
     }
+
+    [AvaloniaFact]
+    public void A_chat_message_is_written_in_avim_and_ctrl_enter_sends_it()
+    {
+        if (Nvim is null) return;
+        using var h = new ChatHarness(x => UseAvim(x.Services, EditorPlaces.Chat));
+        h.Page.OnShown();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        EditorSurface? Surface() => typeof(ChatPage).GetField("_inputEditor", flags)!.GetValue(h.Page) as EditorSurface;
+        Pump(() => Surface()?.Editor is AvimEditor { IsOpen: true }, what: "avim never opened the message box");
+        var e = (AvimEditor)Surface()!.Editor;
+        Assert.False(h.Input.IsVisible);
+        Assert.Equal("markdown", e.Session.Api!.ExecLuaAsync("return vim.bo.filetype").Result);
+        // It starts in insert mode: type, and Enter is a new line.
+        Pump(() => e.Session.Api!.ExecLuaAsync("return vim.fn.mode()").Result as string == "i", what: "not in insert mode");
+        e.Session.Input("hello<CR>avim");
+        Pump(() => h.Input.Text == "hello\navim", what: "the box never got the text: " + h.Input.Text);
+        e.Session.Input("<C-CR>");
+        var chats = h.Services.Ai.Chats;
+        h.WaitFor(() => chats.List().Count == 1 && !chats.IsBusy(chats.List()[0].Id) && h.Texts().Any(t => t.Contains("Echo: hello")));
+        // Sending empties it, in nvim too, which is still the message box.
+        Pump(() => Buffer(e) == "", what: "nvim kept the message: " + Buffer(e));
+        Assert.Same(e, Surface()!.Editor);
+
+        // :q (no :w needed) gives the text box back, with what was written.
+        e.Session.Input("not sent<Esc>");
+        Pump(() => h.Input.Text == "not sent");
+        Pump(() => !(bool)e.Session.Api!.ExecLuaAsync("return vim.bo.modified").Result!, what: "the draft was never marked kept");
+        e.Session.Input(":q<CR>");
+        Pump(() => Surface() is null && h.Input.IsVisible, what: "the box never came back");
+        Assert.Equal("not sent", h.Input.Text);
+    }
 }
+

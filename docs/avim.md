@@ -179,8 +179,9 @@ avim is also an **editor** that avamux's places can use: choose it under **Setti
 one place, such as `editor.files`). Each such editor is an nvim of its own, with your config, inside the place: the
 editor window of `avamux edit`, the wiki's tabs ([Editing in avim](wiki.md#editing-in-avim)), the commit window's
 message ([Repositories](repositories.md#changes)), the merge tool's result ([Merge tool](merge-tool.md)), the Data
-page's queries ([Writing queries in avim](data.md#writing-queries-in-avim)) and, with Ctrl+E, any other multi-line box
-([Other multi-line boxes](editors.md#other-multi-line-boxes)); the rest as they are switched over. How it fits together is in [Editors](editors.md); what is avim's own:
+page's queries ([Writing queries in avim](data.md#writing-queries-in-avim)), AI Chat's message box ([Writing in
+avim](ai-chat.md#writing-in-avim)) and, with Ctrl+E, any other multi-line box ([Other multi-line
+boxes](editors.md#other-multi-line-boxes)); the rest as they are switched over. How it fits together is in [Editors](editors.md); what is avim's own:
 
 - **Quitting is how you finish.** `:w` saves through avamux, `:wq` (`ZZ`, `:x`) saves and closes, `:q` closes,
   `:q!` (`ZQ`) closes without saving, and `:cq` cancels (`avamux edit --wait` then fails, as git expects).

@@ -174,6 +174,10 @@ local function map_actions(buf, id, actions)
     map({ "n", "x" }, "<localleader>m", function() M.action(id, "menu") end, "avamux: the menu (plugins' items)")
     vim.api.nvim_buf_create_user_command(buf, "AvamuxMenu", function() M.action(id, "menu") end, { range = true, desc = "avamux's menu here" })
   end
+  if has.send then
+    map({ "n", "x", "i" }, "<C-CR>", function() M.action(id, "send") end, "avamux: send")
+    vim.api.nvim_buf_create_user_command(buf, "AvamuxSend", function() M.action(id, "send") end, { desc = "Send the message" })
+  end
   if has.run then
     map({ "n", "x", "i" }, "<C-CR>", function() M.action(id, "run") end, "avamux: run")
     vim.api.nvim_buf_create_user_command(buf, "AvamuxRun", function(o) M.action(id, "run", nil, cmd_range(o)) end, { range = true, desc = "Run it in avamux" })

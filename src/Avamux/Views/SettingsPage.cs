@@ -158,7 +158,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["editor.commit"] = ("Commit messages", "The commit dialog (Repositories, the wiki's commits). default follows the Default editor setting."),
         ["editor.merge"] = ("Merge result", "Editing the merge tool's result. default follows the Default editor setting."),
         ["editor.data"] = ("Data queries", "The Data plugin's query editor. default follows the Default editor setting."),
-        ["editor.chat"] = ("AI Chat", "AI Chat's message box and message edits. default follows the Default editor setting."),
+        ["editor.chat"] = ("AI Chat", "AI Chat's message box (Ctrl+Enter sends from avim). default follows the Default editor setting."),
         ["editor.interactive"] = ("C# Interactive", "C# Interactive's prompt and XAML tab. default follows the Default editor setting."),
         ["editor.theme"] = ("Theme editor", "The theme editor's source. default follows the Default editor setting."),
         ["editor.fields"] = ("Other boxes", "Other multi-line boxes: event notes and scripts, lists, prompts. default follows the Default editor setting."),

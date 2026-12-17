@@ -274,6 +274,15 @@ pictures in its folder as any chat's are, and an agent that is told to may still
 | Ctrl+N | New chat |
 | Ctrl+Enter / Esc | While editing a message or reply: send or save it / cancel |
 
+### Writing in avim
+
+With avim chosen for **AI Chat** (Settings → Editors, `editor.chat`), the message box is Neovim, as Markdown, starting
+in insert mode: Enter is a new line and **Ctrl+Enter** (or `:AvamuxSend`) sends, which empties it for the next
+message. The draft is kept as you write, as in the box, so `:q` needs no `:w`; it gives the message box back with the
+text until the page is next opened. Pictures and files are attached with the paperclip (Ctrl+V is Neovim's). Editing an
+earlier message or reply stays in its own box, which Ctrl+E can open in avim ([Other multi-line
+boxes](editors.md#other-multi-line-boxes)).
+
 ## Speaking replies
 
 The speaker button on a reply reads it aloud, sentence by sentence, and `speech.autoSpeak` reads every reply as it is

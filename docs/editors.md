@@ -11,7 +11,7 @@ Places in avamux that edit text can each use their own editor: avamux's built-in
 | `editor.commit` | `default` | Commit messages. |
 | `editor.merge` | `default` | The merge tool's result. |
 | `editor.data` | `default` | The Data plugin's queries. |
-| `editor.chat` | `default` | AI Chat's message box and message edits. |
+| `editor.chat` | `default` | AI Chat's message box. |
 | `editor.interactive` | `default` | C# Interactive. |
 | `editor.theme` | `default` | The theme editor. |
 | `editor.fields` | `default` | Other multi-line boxes: notes, scripts, lists, prompts. |
@@ -22,8 +22,9 @@ built-in one.
 
 So far `avamux edit`, the wiki ([Editing in avim](wiki.md#editing-in-avim)), the commit window
 ([Repositories](repositories.md#changes)), the merge tool's result ([Merge tool](merge-tool.md)), the Data plugin's
-queries ([Writing queries in avim](data.md#writing-queries-in-avim)) and other boxes ([below](#other-multi-line-boxes))
-use this setting; the other places follow as they are switched over to it.
+queries ([Writing queries in avim](data.md#writing-queries-in-avim)), AI Chat's message box ([Writing in
+avim](ai-chat.md#writing-in-avim)) and other boxes ([below](#other-multi-line-boxes)) use this setting; C# Interactive,
+the theme editor and plugins' own editors follow as they are switched over to it.
 
 ## Other multi-line boxes
 
