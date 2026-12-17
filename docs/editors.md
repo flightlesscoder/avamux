@@ -21,8 +21,22 @@ Places in avamux that edit text can each use their own editor: avamux's built-in
 built-in one.
 
 So far `avamux edit`, the wiki ([Editing in avim](wiki.md#editing-in-avim)), the commit window
-([Repositories](repositories.md#changes)) and the merge tool's result ([Merge tool](merge-tool.md)) use this setting;
-the other places follow as they are switched over to it.
+([Repositories](repositories.md#changes)), the merge tool's result ([Merge tool](merge-tool.md)) and other boxes
+([below](#other-multi-line-boxes)) use this setting; the other places follow as they are switched over to it.
+
+## Other multi-line boxes
+
+With **Other boxes** (`editor.fields`) set to avim, every multi-line box that has no editor of its own (an event's notes
+and scripts, a terminal profile's arguments and environment, a custom page's script, Watching's and Workloads' folder
+lists, prompts) gets a small button at its top right, and **Ctrl+E** in the box does the same: the box's text opens in
+avim in a window over it. `:w` puts the text in the box and carries on, `:wq` (or **Done**) puts it in and closes,
+`:q!` closes leaving the box as the last `:w` left it, and `:cq` (or **Cancel**) puts back what the box had before.
+Event scripts open as shell (`sh`), event notes as Markdown and a custom page's script as JavaScript, so their syntax
+colours and language servers work; other boxes are plain text. A profile for small boxes (a lean one, `--clean`) can be
+chosen for the `fields` place under Settings → avim → Places.
+
+For plugins: a box with the class `noavim` is left alone, and a class `ft-<type>` (`ft-sh`, `ft-markdown`) names its
+file type.
 
 ## When an editor stops
 

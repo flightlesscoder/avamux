@@ -266,4 +266,72 @@ public sealed class AvimPlacesTests
             try { Directory.Delete(root, true); } catch { }
         }
     }
+
+    [AvaloniaFact]
+    public async Task Any_multi_line_box_opens_in_avim_with_ctrl_e_and_takes_the_text_back()
+    {
+        if (Nvim is null) return;
+        var root = Path.Combine(Path.GetTempPath(), "avamux-avim-box-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(root, "home"));
+        var services = new Avamux.Core.AppServices(new Avamux.Core.AppPaths(Path.Combine(root, "data"), Path.Combine(root, "home"), root));
+        typeof(App).GetProperty(nameof(App.Services))!.SetValue(null, services);
+        TextBoxEditing.Install();
+        var box = new Avalonia.Controls.TextBox { AcceptsReturn = true, Text = "echo one", Height = 80, Classes = { "mono", "ft-sh" } };
+        var plain = new Avalonia.Controls.TextBox { AcceptsReturn = true, Text = "left alone", Classes = { "noavim" } };
+        var window = new Avalonia.Controls.Window { Width = 600, Height = 400, Content = new Avalonia.Controls.StackPanel { Children = { Ui.Field("Run when it ends", box), plain } } };
+        window.Show();
+        Avalonia.Controls.Window? popup = null;
+        EditorSurface SurfaceOf(Avalonia.Controls.Window w) => (EditorSurface)w.GetType().GetProperty("Surface")!.GetValue(w)!;
+        AvimEditor OpenIt()
+        {
+            Pump(() => true);
+            popup = null;
+            box.Focus();
+            popup = TextBoxEditing.Open(box)!;
+            Assert.Equal("Run when it ends", TextBoxEditing.LabelOf(box));
+            var surface = SurfaceOf(popup);
+            Pump(() => surface.Editor is AvimEditor { IsOpen: true }, what: "avim never opened the box");
+            return (AvimEditor)surface.Editor;
+        }
+        try
+        {
+            // Built-in for other boxes: nothing offered, and Ctrl+E is left to the box.
+            Assert.False(TextBoxEditing.Offered());
+            UseAvim(services, EditorPlaces.Fields);
+            Assert.True(TextBoxEditing.Offered());
+            Pump(() => true);
+
+            // Ctrl+E opens it; the file type comes from the box's ft- class; :w puts the text in and carries on.
+            box.Focus();
+            box.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.E, KeyModifiers = Avalonia.Input.KeyModifiers.Control });
+            var e = OpenIt();
+            Assert.Equal("sh", e.Session.Api!.ExecLuaAsync("return vim.bo.filetype").Result);
+            e.Session.Input("A; echo two<Esc>:w<CR>");
+            Pump(() => box.Text == "echo one; echo two", what: ":w never reached the box: " + box.Text);
+            // :cq leaves the box as it was before the window opened.
+            e.Session.Input("otypo<Esc>:cq<CR>");
+            Pump(() => popup is { IsVisible: false }, what: "the window stayed after :cq");
+            Assert.Equal("echo one", box.Text);
+
+            // :wq puts it in and closes.
+            e = OpenIt();
+            e.Session.Input("oecho three<Esc>:wq<CR>");
+            Pump(() => popup is { IsVisible: false }, what: "the window stayed after :wq");
+            Assert.Equal("echo one\necho three", box.Text);
+
+            // :q! after a :w keeps what :w put in.
+            e = OpenIt();
+            e.Session.Input(":%d<CR>iecho one<CR>echo four<Esc>:w<CR>oecho five<Esc>:q!<CR>");
+            Pump(() => popup is { IsVisible: false }, what: "the window stayed after :q!");
+            Assert.Equal("echo one\necho four", box.Text);
+            Assert.Contains("noavim", plain.Classes);
+        }
+        finally
+        {
+            popup?.Close();
+            window.Close();
+            try { await services.DisposeAsync(); } catch { }
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
 }

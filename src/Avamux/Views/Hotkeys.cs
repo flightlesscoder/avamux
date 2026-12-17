@@ -56,6 +56,7 @@ public static class Hotkeys
                 E("Next / previous region of the window (navigation bar, sidebar, tabs, list, editor, preview, terminal)", "F6", "Shift+F6"),
                 E("The right-click menu of what has the keyboard", "Shift+F10", "Menu key"),
                 E("Leave an editor where Tab indents", "Ctrl+Tab", "Ctrl+Shift+Tab"),
+                E("A multi-line box: edit it in avim (Settings → Editors → Other boxes)", "Ctrl+E"),
                 E("Navigation bar: move without opening, then open", "↑ ↓", "Home", "End", "Enter"),
                 E("Lists: open (what a double-click does), switch (stage, on/off), rename, delete", "Enter", "Space", "F2", "Del"),
                 E("Lists: jump to the first entry starting with what is typed", "Letters"),

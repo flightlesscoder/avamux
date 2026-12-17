@@ -134,7 +134,7 @@ public sealed class CustomPagesCard : UserControl
         var links = new CheckBox { Content = "Open links that ask for a new window in the default browser", IsChecked = page.LinksInBrowser };
         var script = new TextBox
         {
-            Text = page.Script, AcceptsReturn = true, Height = 96, Classes = { "mono" }, TextWrapping = TextWrapping.NoWrap,
+            Text = page.Script, AcceptsReturn = true, Height = 96, Classes = { "mono", "ft-javascript" }, TextWrapping = TextWrapping.NoWrap,
             PlaceholderText = "// e.g. show the unread count from the page title\nsetInterval(() => avamux.setBadge((document.title.match(/\\((\\d+)\\)/) || [])[1]), 3000);",
         };
         var web = Ui.Column(12,

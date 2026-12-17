@@ -79,6 +79,7 @@ public partial class App : Application
             // Super+` / ⌘` through avamux's windows, and on macOS the menu bar (File, Window) on every window.
             Views.AppWindows.Install();
             Views.TextBoxClear.Install();
+            Views.TextBoxEditing.Install();
             var window = new MainWindow();
             Timeline.Note("window created");
             if (OperatingSystem.IsMacOS())

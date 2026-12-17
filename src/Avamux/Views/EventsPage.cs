@@ -920,8 +920,8 @@ public sealed class EventsPage : UserControl, IPage
         var count = new TextBox { Text = r.Count?.ToString() ?? "", Width = 90, PlaceholderText = "∞" };
         var endsRow = Ui.Row(8, Ui.Apply(Ui.Text("Until"), t => t.VerticalAlignment = VerticalAlignment.Center), until,
             Ui.Apply(Ui.Text("or after"), t => t.VerticalAlignment = VerticalAlignment.Center), count, Ui.Apply(Ui.Text("times"), t => t.VerticalAlignment = VerticalAlignment.Center));
-        var onStart = new TextBox { Text = e?.OnStartScript ?? "", AcceptsReturn = true, Classes = { "mono" }, MinHeight = 50, TextWrapping = TextWrapping.Wrap };
-        var onEnd = new TextBox { Text = e?.OnEndScript ?? "", AcceptsReturn = true, Classes = { "mono" }, MinHeight = 50, TextWrapping = TextWrapping.Wrap };
+        var onStart = new TextBox { Text = e?.OnStartScript ?? "", AcceptsReturn = true, Classes = { "mono", "ft-sh" }, MinHeight = 50, TextWrapping = TextWrapping.Wrap };
+        var onEnd = new TextBox { Text = e?.OnEndScript ?? "", AcceptsReturn = true, Classes = { "mono", "ft-sh" }, MinHeight = 50, TextWrapping = TextWrapping.Wrap };
         var onEndField = Ui.Field("Run when it ends", onEnd, "Needs an end time.");
         var location = new TextBox { Text = e?.Location ?? "", PlaceholderText = "Optional: an address, a link, a room…" };
 
@@ -944,7 +944,7 @@ public sealed class EventsPage : UserControl, IPage
             onStart, onStartHelp);
 
         // Description: markdown, with a preview whose on/off state belongs to the dialog, not to the event.
-        var notes = new TextBox { Text = e?.Notes ?? "", AcceptsReturn = true, AcceptsTab = false, MinHeight = 70, MaxHeight = 220, TextWrapping = TextWrapping.Wrap, PlaceholderText = "Markdown: **bold**, lists, [links](https://…)" };
+        var notes = new TextBox { Text = e?.Notes ?? "", AcceptsReturn = true, Classes = { "ft-markdown" }, AcceptsTab = false, MinHeight = 70, MaxHeight = 220, TextWrapping = TextWrapping.Wrap, PlaceholderText = "Markdown: **bold**, lists, [links](https://…)" };
         var previewHost = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = Ui.R(5), Padding = new Thickness(10, 8), Background = Ui.Tk("bg") };
         var preview = new ToggleSwitch { IsChecked = App.Services.Ui.Data.EventDescriptionPreview, OnContent = "Preview", OffContent = "Preview", MinWidth = 0, Margin = new Thickness(0, -6, 0, -6), FontSize = 12 };
         void RenderNotes()

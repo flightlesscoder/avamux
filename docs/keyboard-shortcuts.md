@@ -29,6 +29,7 @@ These work across the app. A tooltip shows when the keyboard (rather than the po
 | F6, Shift+F6 | Move the keyboard to the next or previous region of the window: the navigation bar, a sidebar, tabs, a list, an editor, a preview, a terminal. The region gets a brief outline. Works from inside terminals and web pages too (not from [avim](#avim), where they go to Neovim). |
 | Shift+F10, Menu key | Open the right-click menu of what has the keyboard |
 | Ctrl+Tab, Ctrl+Shift+Tab | Leave an editor where Tab indents (the wiki editor, C# Interactive, Data) for the next or previous control |
+| Ctrl+E | In a multi-line box: edit it in avim, when Settings → Editors → Other boxes is avim ([Editors](editors.md#other-multi-line-boxes)) |
 | Esc | Close a window that shows something (wiki history, disk map, theme editor), as well as dialogs |
 
 **Navigation bar** (F6 to it, or `f n` in which-key): ↑ ↓ Home End move without opening each page; Enter or Space opens
