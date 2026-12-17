@@ -50,7 +50,11 @@ The startup suite starts the real app several times over a sandbox and measures 
 - to start over a 20,000-file wiki;
 - to quit, also with busy terminals, checking nothing is left running.
 
-On Linux it runs in a virtual KWin session (`kwin_wayland --virtual`), so no window appears.
+On Linux it runs in a virtual KWin session, so no window appears. `scripts/virtual-kwin.sh COMMAND` runs any command
+that way (`scripts/virtual-kwin.sh src/Avamux/bin/Debug/net10.0/avamux` for the app itself). Start nested KWin sessions
+through it rather than with `dbus-run-session -- kwin_wayland --virtual` directly: on a private bus a second Flatpak
+document portal starts, and when that bus goes away it unmounts the desktop's `/run/user/<uid>/doc`, which breaks
+Flatpak apps until the portal is restarted. The script stops that portal from starting.
 
 ### The app's own timeline
 
