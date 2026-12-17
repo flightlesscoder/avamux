@@ -64,6 +64,8 @@ public partial class App : Application
             Services.Config.Changed += () => Dispatcher.UIThread.Post(() => Views.ThemeManager.Apply(this));
             ReportLastCrash(desktop);
             Services.Plugins.Ui = new Views.AppPluginUi();
+            // avamux's own editor, for every place that edits text (Settings → Editors; plugins add others, such as avim).
+            Services.Editors.BuiltIn = new Views.BuiltInEditorProvider();
             // They ship switched off; Settings → Plugins (or `avamux plugin enable <id>`) switches them on.
             Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.AiActions.AiActionsPlugin(), startsOff: true);
             Services.Plugins.AddBuiltIn(() => new Avamux.Plugins.Startup.StartupPlugin(), startsOff: true);
@@ -77,6 +79,7 @@ public partial class App : Application
             // Super+` / ⌘` through avamux's windows, and on macOS the menu bar (File, Window) on every window.
             Views.AppWindows.Install();
             Views.TextBoxClear.Install();
+            Views.TextBoxEditing.Install();
             var window = new MainWindow();
             Timeline.Note("window created");
             if (OperatingSystem.IsMacOS())

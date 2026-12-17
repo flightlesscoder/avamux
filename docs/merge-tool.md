@@ -45,6 +45,11 @@ The two ways:
 - **Editor** opens the result in `repositories.editor` (vim, neovim…) in a terminal tab and links the two: each save
   there updates the Result pane, and each decision made in the tool is written to the file.
 
+With avim chosen for the merge result (Settings → Editors → **Merge result**, `editor.merge`), **Edit Result** and
+**Editor** both edit the result in Neovim, in the Result pane's place, with open conflicts between `<<<<<<<` and
+`>>>>>>>` markers. `:w` takes the text in and carries on, `:wq` (or `:q`, **Done Editing**) takes it in and goes back to
+the aligned view, and `:q!` or `:cq` goes back without it. The nvim is started only while editing.
+
 | | |
 |---|---|
 | ![Editing the result in the tool](screenshots/merge/06-editing-the-result.png) | ![The same in another theme](screenshots/merge/06-editing-the-result-synthwave-kat.png) |

@@ -221,7 +221,7 @@ public sealed partial class ChatPage : UserControl, IPage
         _stop.IsVisible = false;
         var attach = Ui.IconButton(Icons.Paperclip, "Attach pictures or files", () => _ = PickFilesAsync());
         _input.AddHandler(KeyDownEvent, OnInputKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _input.TextChanged += (_, _) => { if (_chatId is { } id && !_loadingHeader) Chats.SetDraft(id, _input.Text); ShowSlash(); };
+        _input.TextChanged += (_, _) => { if (_chatId is { } id && !_loadingHeader) Chats.SetDraft(id, _input.Text); ShowSlash(); PushToInputEditor(); };
         var composer = new Border
         {
             Padding = new Thickness(18, 8, 18, 12), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0),
@@ -234,6 +234,7 @@ public sealed partial class ChatPage : UserControl, IPage
                     _chips.Dock(Dock.Top),
                     Ui.Apply(Ui.Row(4, attach, _stop, _send), r => { r.VerticalAlignment = VerticalAlignment.Bottom; r.Margin = new Thickness(8, 0, 0, 0); }).Dock(Dock.Right),
                     _input,
+                    _inputHost,
                 },
             },
         };
@@ -319,9 +320,9 @@ public sealed partial class ChatPage : UserControl, IPage
         if (first is not null) Open(first.Id); else ShowEmpty();
     }
 
-    public void OnShown() { RefreshList(); _input.Focus(); }
+    public void OnShown() { RefreshList(); _inputPaused = false; UseInputEditor(); FocusInput(); }
 
-    public bool FocusDefault() => _input.Focus();
+    public bool FocusDefault() => FocusInput();
 
 
     // ---- the list ----
@@ -435,7 +436,7 @@ public sealed partial class ChatPage : UserControl, IPage
         NewChat();
         await ConfigureAsync(provider: HelpProvider.ProviderId);
         if (question is { Length: > 0 }) { _input.Text = question; _input.CaretIndex = question.Length; }
-        _input.Focus();
+        FocusInput();
     }
 
     public void NewChat()
@@ -446,7 +447,7 @@ public sealed partial class ChatPage : UserControl, IPage
         ShowEmpty();
         _chats.SelectedItem = null;
         _input.Text = "";
-        _input.Focus();
+        FocusInput();
     }
 
     /// <summary>Opens a new chat as asked (AI Actions' "Open in AI Chat" and Do Research…).</summary>
@@ -455,7 +456,7 @@ public sealed partial class ChatPage : UserControl, IPage
         var chat = Chats.Create(request);
         RefreshList();
         Open(chat.Id);
-        _input.Focus();
+        FocusInput();
         if (request.Draft is { } draft) { _input.Text = draft; _input.CaretIndex = draft.Length; }
         return chat.Id;
     }
@@ -1069,7 +1070,7 @@ public sealed partial class ChatPage : UserControl, IPage
         _input.Text = "/" + name + " ";
         _input.CaretIndex = _input.Text.Length;
         _slash.IsVisible = false;
-        _input.Focus();
+        FocusInput();
     }
 
     /// <summary>Paste: copied files and pictures become attachments; text goes into the box.</summary>

@@ -49,7 +49,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
     internal static DataPage? Last { get; private set; }
 
     internal Task AddConnection() => EditAsync(null);
-    internal Task RunQuery() => RunAsync();
+    internal Task RunQuery() => RunShownAsync();
     internal void StopQuery() => Stop();
     internal Task SaveToWiki() => SaveAsync();
     internal Task ReloadSchema() => LoadSchemaAsync();
@@ -62,7 +62,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
         _title = look.Text("No connection", 15, bold: true, wrap: false);
         _status = look.Text("", 12, "dim", wrap: false);
         _schemaStatus = look.Text("", 11.5, "dim");
-        _run = look.Icon(PathIcons.Play, "Run the selection, or everything (Ctrl+Enter)", () => _ = RunAsync(), "Run");
+        _run = look.Icon(PathIcons.Play, "Run the selection, or everything (Ctrl+Enter)", () => _ = RunShownAsync(), "Run");
         _stop = look.Icon(PathIcons.Stop, "Stop", Stop, "Stop");
         _stop.IsEnabled = false;
         _limit.Value = plugin.State.MaxRows;
@@ -93,6 +93,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
             Setters = { new Avalonia.Styling.Setter(TabItem.FontSizeProperty, 13.0), new Avalonia.Styling.Setter(TabItem.MinHeightProperty, 30.0), new Avalonia.Styling.Setter(TabItem.PaddingProperty, new Thickness(10, 2)) },
         });
         _results.Items.Add(new TabItem { Header = "Messages", Content = new ScrollViewer { Content = _messages } });
+        UseChosenEditor();
         Dispatcher.UIThread.Post(() => _ = _plugin.AskAboutCommandsAsync());
     }
 
@@ -131,7 +132,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
 
         var right = new Grid { RowDefinitions = new RowDefinitions("Auto,2*,6,3*"), Margin = new Thickness(6, 6, 14, 10) };
         right.Children.Add(toolbar);
-        var editorBox = new Border { BorderBrush = _look.Brush("lineSoft"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Child = _editor };
+        var editorBox = EditorArea();
         Grid.SetRow(editorBox, 1); right.Children.Add(editorBox);
         var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Rows, Background = Brushes.Transparent };
         Grid.SetRow(splitter, 2); right.Children.Add(splitter);
@@ -145,7 +146,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
         return columns;
     }
 
-    public void OnShown() => BuildSaved();
+    public void OnShown() { BuildSaved(); UseChosenEditor(); }
     public void OnHidden() => SaveDraft();
 
     private void OnStoreChanged() => Dispatcher.UIThread.Post(BuildConnections);
@@ -324,6 +325,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
             var nodes = await Task.Run(() => session.SchemaAsync());
             if (_current?.Id != c.Id) return;
             foreach (var n in nodes) _schema.Items.Add(Node(n));
+            SetWords(nodes);
             _schemaStatus.Text = nodes.Count == 0 ? "Nothing here yet." : $"{nodes.Count:N0} {(c.Kind == Kinds.Redis ? "keys" : c.Kind == Kinds.Mongo ? "collections" : "tables and views")}. Double-click one for its first rows.";
         }
         catch (Exception ex) { _schemaStatus.Text = "Could not read it: " + ex.GetBaseException().Message; }
@@ -350,7 +352,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
             if (_schema.SelectedItem is TreeViewItem { Tag: SchemaNode n } && TopLevel.GetTopLevel(this)?.Clipboard is { } clip) await clip.SetTextAsync(n.Qualified);
         };
         var insert = new MenuItem { Header = "Insert Name in the Editor" };
-        insert.Click += (_, _) => { if (_schema.SelectedItem is TreeViewItem { Tag: SchemaNode n }) _editor.Document.Insert(_editor.CaretOffset, n.Name); };
+        insert.Click += async (_, _) => { if (_schema.SelectedItem is TreeViewItem { Tag: SchemaNode n }) _editor.Document.Insert(await InsertOffsetAsync(), n.Name); };
         menu.Items.Add(peek); menu.Items.Add(copy); menu.Items.Add(insert);
         menu.Opening += (_, _) => peek.IsEnabled = _schema.SelectedItem is TreeViewItem { Tag: SchemaNode { Kind: not "column" } };
         return menu;
@@ -391,6 +393,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
             : c.Kind == Kinds.Mongo ? "db.collection.find({})\n" : c.Kind == Kinds.Redis ? "PING\n" : "";
         _editor.TextArea.TextView.Redraw();
         _loadingDraft = false;
+        ReloadOther();
     }
 
     private bool _loadingDraft;
@@ -412,6 +415,8 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
             var file = DraftFile(c, _csharp);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file, _editor.Text);
+            // Kept: the other editor need not ask to save it before :q.
+            if (_other is { } other && other.Text == _editor.Text) other.MarkSaved();
         }
         catch (Exception ex) { _look.Context.Log("Could not keep the draft: " + ex.Message); }
     }
@@ -491,11 +496,11 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
         _results.SelectedIndex = i > 0 ? 0 : _results.Items.IndexOf(messages);
     }
 
-    private async Task RunAsync()
+    private async Task RunAsync(string? given = null)
     {
         if (_current is not { } c) { _status.Text = "Add or pick a connection first."; return; }
         if (_running is not null) return;
-        var text = _editor.SelectionLength > 0 ? _editor.SelectedText : _editor.Text;
+        var text = given ?? (_editor.SelectionLength > 0 ? _editor.SelectedText : _editor.Text);
         if (string.IsNullOrWhiteSpace(text)) return;
         SaveDraft();
         _messages.Children.Clear();
@@ -557,6 +562,7 @@ internal sealed partial class DataPage : UserControl, IPageVisibility, IDisposab
 
     public void Dispose()
     {
+        Detach();
         SaveDraft();
         Store.Changed -= OnStoreChanged;
         _running?.Cancel();

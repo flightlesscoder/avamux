@@ -91,4 +91,5 @@ avamux recent open 3                   # by number, path or name; the way it was
 avamux recent open fix.patch --as editor
 avamux recent pin ~/notes/plan.md      # unpin, remove take the same
 avamux recent clear                    # pinned entries stay; --pinned takes them too, --system the system's list
+avamux recent add ~/notes/plan.md --as avim   # as opened by another program (avim does this for what nvim reads)
 ```

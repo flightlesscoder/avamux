@@ -16,6 +16,7 @@ using Avamux.Core.Theming;
 using Avamux.Core.Wiki;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
+using Avamux.Plugins;
 
 namespace Avamux.Views;
 
@@ -141,6 +142,8 @@ public sealed class WikiView : UserControl
     /// <summary>The picture of the editor zoomed in on, while it is open.</summary>
     private PictureViewer? _viewer;
     private readonly MarkdownToolbar _format;
+    /// <summary>Where the editor sits: the built-in one, or the one Settings → Editors chooses for the wiki (avim) in its stead.</summary>
+    private readonly EditorSlot _slot;
     private readonly Action _renderSoon;
     private readonly Button[] _modeButtons;
     private readonly WikiGitMenu _git;
@@ -183,6 +186,10 @@ public sealed class WikiView : UserControl
     public event Action<string?>? Opened;
     /// <summary>Raised when the title (the file, or its unsaved mark) changes.</summary>
     public event Action? TitleChanged;
+    /// <summary>Raised when the editor shown changes (avim chosen, or it stopped).</summary>
+    public event Action? EditorChanged;
+    /// <summary>Raised when the editor inside asked to close the tab (Neovim's :q, :wq …).</summary>
+    public event Action? CloseAsked;
     /// <summary>Raised when the user works in this tab (clicks or types in it): it becomes the active one.</summary>
     public event Action? Used;
 
@@ -222,8 +229,16 @@ public sealed class WikiView : UserControl
         EditorEnds.Attach(_editor);
         EditorCursor.Attach(_editor);
         _format = new MarkdownToolbar(_editor);
+        _slot = new EditorSlot(_editor, Avamux.Plugins.EditorPlaces.Wiki, DescribeForEditor);
+        _slot.SaveRequested += _ => Save();
+        _slot.CloseRequested += OnEditorClosed;
+        _slot.EditorChanged += () => { UpdateUndoButtons(); UpdateTitle(); EditorChanged?.Invoke(); };
+        _slot.ActionHandler = OnEditorAction;
+        _slot.ViewMoved += (top, _) => { if (!_loading && DateTime.UtcNow > _editorQuietUntil) QueueSyncPreview(top); };
+        // The bar's buttons work on the other editor's selection too.
+        _format.Around = WithOtherSelectionAsync;
         // A panel over the editor, so a picture zoomed in on covers the editor's pane as the preview's covers its own.
-        _editorLayers = new Panel { Children = { new DockPanel { Children = { _format.Dock(Dock.Top), _editor } } } };
+        _editorLayers = new Panel { Children = { new DockPanel { Children = { _format.Dock(Dock.Top), _slot } } } };
         _editorHost = new Border { Child = _editorLayers, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 1, 0) };
         _pictures.Clicked += ZoomPicture;
         _previewHost = new Border { Child = _preview };
@@ -468,7 +483,7 @@ public sealed class WikiView : UserControl
     /// <summary>Gives the editor the keyboard (or the preview's window, when only the preview shows).</summary>
     public void FocusEditor()
     {
-        if (_editable && EffectiveMode != 2) _editor.TextArea.Focus();
+        if (_editable && EffectiveMode != 2) _slot.FocusEditor();
         else Focus(); // the page's keys (tabs, sidebar) still reach it
     }
 
@@ -477,7 +492,7 @@ public sealed class WikiView : UserControl
     /// <summary>The editor, or the preview when only the preview shows.</summary>
     public bool FocusDefault()
     {
-        if (_editorHost.IsVisible && _editable) return _editor.TextArea.Focus();
+        if (_editorHost.IsVisible && _editable) return _slot.FocusEditor();
         if (_previewHost.IsVisible) { WebViews.FocusNative(_preview); return true; }
         return Focus();
     }
@@ -495,6 +510,7 @@ public sealed class WikiView : UserControl
         _autoSave.Stop();
         _doc?.Release();
         _doc = null;
+        _slot.Dispose();
     }
 
     /// <summary>Lets go of the file's document without saving (its edits live on in the tab it moved to).</summary>
@@ -559,8 +575,10 @@ public sealed class WikiView : UserControl
     private void UpdateUndoButtons()
     {
         var undo = _editor.Document.UndoStack;
-        _undoButton.IsEnabled = _editable && undo.CanUndo;
-        _redoButton.IsEnabled = _editable && undo.CanRedo;
+        // Another editor (avim) has its own undo: u and Ctrl+R there.
+        var own = _slot?.Other is null;
+        _undoButton.IsEnabled = own && _editable && undo.CanUndo;
+        _redoButton.IsEnabled = own && _editable && undo.CanRedo;
     }
 
     /// <summary>
@@ -745,12 +763,21 @@ public sealed class WikiView : UserControl
     }
 
     /// <summary>The formatting bar's buttons, for commands: the selection or the word at the caret.</summary>
-    public void Format(Avamux.Core.Text.MarkdownStyle style) { _format.Apply(style); FocusEditor(); }
+    public void Format(Avamux.Core.Text.MarkdownStyle style) { _ = WithOtherSelectionAsync(() => _format.Apply(style)); FocusEditor(); }
     /// <summary>The Insert button: a picture or file copied into the wiki and linked.</summary>
     public Task InsertFile() => InsertFileAsync();
     /// <summary>Follows the link at the caret; false when there is none.</summary>
     public bool FollowLinkAtCaret(bool newTab)
     {
+        if (_slot.Extras is { } other)
+        {
+            _ = Task.Run(async () =>
+            {
+                if (await other.SelectionAsync() is { } at)
+                    Dispatcher.UIThread.Post(() => { if (LinkAtOffset(at.Start) is { } l) FollowLink(l, newTab); });
+            });
+            return true;
+        }
         if (LinkAtOffset(_editor.CaretOffset) is not { } link) return false;
         FollowLink(link, newTab);
         return true;
@@ -871,6 +898,115 @@ public sealed class WikiView : UserControl
         catch (Exception ex) { Log.Warn("wiki", "Could not add plugin items to the preview's menu: " + ex.Message); }
     }
 
+    // ---- another editor in the built-in one's place (Settings → Editors → Wiki pages: avim) ----
+
+    /// <summary>This tab's own choice of editor (a provider id), over Settings → Editors; null follows the setting.</summary>
+    internal string? EditorChoice { get => _slot.Choice; set => _slot.Choice = value; }
+    /// <summary>The editor this tab shows: "built-in", or another's id (avim).</summary>
+    internal string EditorShown => _slot.ProviderId;
+    /// <summary>For tests and commands: the editor shown in the built-in one's place, if any.</summary>
+    internal IEmbeddedEditor? OtherEditor => _slot.Other;
+
+    private EditorRequest DescribeForEditor()
+    {
+        var markdown = _path is not null && WikiService.IsMarkdown(_path);
+        string? file = null;
+        try { if (_path is not null && _editable) file = Wiki.Resolve(_path); } catch { }
+        return new EditorRequest
+        {
+            Place = Avamux.Plugins.EditorPlaces.Wiki, FilePath = file, Title = _path ?? "",
+            FileType = markdown ? "markdown" : _path is null ? "" : System.IO.Path.GetExtension(_path).TrimStart('.'),
+            ReadOnly = !_editable, Modified = Dirty, Line = _editor.Document.GetLineByOffset(Math.Min(_editor.CaretOffset, _editor.Document.TextLength)).LineNumber,
+            Actions = markdown
+                ? [Avamux.Plugins.EditorActions.Follow, Avamux.Plugins.EditorActions.Format, Avamux.Plugins.EditorActions.Menu]
+                : [Avamux.Plugins.EditorActions.Menu],
+        };
+    }
+
+    /// <summary>Neovim was quit: :wq and :q close the tab; :q! and :cq first put the page back as last saved.</summary>
+    private void OnEditorClosed(EditorClose how)
+    {
+        if (how is EditorClose.Discarded or EditorClose.Cancelled && _doc is { Dirty: true } doc)
+        {
+            _loading = true;
+            try { doc.TakeFromDisk(doc.Saved); } finally { _loading = false; }
+        }
+        else if (Dirty) Save();
+        CloseAsked?.Invoke();
+    }
+
+    /// <summary>The keys avim maps in a page's buffer: follow a link, format, the menu.</summary>
+    private bool OnEditorAction(EditorAction action)
+    {
+        switch (action.Name)
+        {
+            case Avamux.Plugins.EditorActions.Follow:
+                if (LinkAtOffset(action.Start) is not { } link) return false;
+                // After the answer: following loads another page into the same nvim.
+                Dispatcher.UIThread.Post(() => FollowLink(link));
+                return true;
+            case Avamux.Plugins.EditorActions.Format:
+                if (!Enum.TryParse<Avamux.Core.Text.MarkdownStyle>(action.Argument, true, out var style) || !_editable) return false;
+                Dispatcher.UIThread.Post(() => FormatRange(style, action.Start, action.Length));
+                return true;
+            case Avamux.Plugins.EditorActions.Menu:
+                Dispatcher.UIThread.Post(() => ShowOtherMenu(action));
+                return true;
+        }
+        return false;
+    }
+
+    private void FormatRange(Avamux.Core.Text.MarkdownStyle style, int start, int length)
+    {
+        if (_slot.Extras is not { } other) return;
+        var doc = _editor.Document;
+        var edit = Avamux.Core.Text.MarkdownFormat.Apply(doc.Text, Math.Min(start, doc.TextLength), Math.Min(length, doc.TextLength - Math.Min(start, doc.TextLength)), style);
+        if (edit is null) return;
+        doc.Replace(edit.Start, edit.Length, edit.Text);
+        other.Select(edit.SelectionStart, edit.SelectionLength);
+    }
+
+    /// <summary>
+    /// Runs something that works on the built-in editor's selection (the formatting bar) with the other editor's
+    /// selection, then gives the other editor the selection it left. The text reaches it through the document.
+    /// </summary>
+    private async Task WithOtherSelectionAsync(Action act)
+    {
+        if (_slot.Extras is not { } other) { act(); return; }
+        if (await other.SelectionAsync() is not { } sel) return;
+        var length = _editor.Document.TextLength;
+        var start = Math.Min(sel.Start, length);
+        _editor.Select(start, Math.Min(sel.Length, length - start));
+        act();
+        other.Select(_editor.SelectionStart, _editor.SelectionLength);
+        _slot.FocusEditor();
+    }
+
+    /// <summary>Plugins' items for the page (AI Actions …) in a menu over the other editor, for its selection.</summary>
+    private void ShowOtherMenu(EditorAction at)
+    {
+        if (_path is null || _slot.Other?.Control is not Control control) return;
+        var text = _editor.Document.Text;
+        var start = Math.Min(at.Start, text.Length);
+        var selected = text.Substring(start, Math.Min(at.Length, text.Length - start));
+        _menuSelection = (start, selected.Length);
+        var menu = new ContextMenu { Placement = PlacementMode.Pointer };
+        PluginMenus.Attach(menu, () => new Avamux.Plugins.MenuContext
+        {
+            Menu = Avamux.Plugins.Menus.WikiEditor, WikiPath = _path, SelectedText = selected, Editor = _editable ? EditorAccess : null,
+        });
+        menu.Closed += (_, _) => _slot.FocusEditor();
+        menu.Open(control);
+        if (menu.Items.Count == 0)
+        {
+            menu.Close();
+            Ui.Toast(this, "Nothing in the menu", "No plugin adds items for wiki pages (AI Actions does, when it is on).");
+        }
+    }
+
+    /// <summary>The other editor's selection when its menu opened: what plugins' edits replace.</summary>
+    private (int Start, int Length)? _menuSelection;
+
     private EditorBridge? _editorAccess;
     /// <summary>The open page as plugins see it (<see cref="Avamux.Plugins.IWikiEditor"/>).</summary>
     internal Avamux.Plugins.IWikiEditor EditorAccess => _editorAccess ??= new EditorBridge(this);
@@ -880,8 +1016,12 @@ public sealed class WikiView : UserControl
         private TextEditor Editor => page._editor;
         public string Path => page._path ?? "";
         public string Text => Editor.Text;
-        public string SelectedText => Editor.SelectedText;
+        public string SelectedText => page._slot.Other is { } o ? Selection() is { } sel ? Editor.Document.GetText(sel.Start, sel.Length) : o.SelectedText : Editor.SelectedText;
         public bool IsReadOnly => !page._editable || Editor.IsReadOnly;
+
+        /// <summary>With another editor (avim): the selection its menu was opened with, inside the text as it is now.</summary>
+        private (int Start, int Length)? Selection() =>
+            page._menuSelection is { } m && m.Start + m.Length <= Editor.Document.TextLength ? m : null;
 
         private void Check()
         {
@@ -891,6 +1031,13 @@ public sealed class WikiView : UserControl
         public void ReplaceSelection(string text)
         {
             Check();
+            if (page._slot.Other is { } other)
+            {
+                if (Selection() is { } sel) { Editor.Document.Replace(sel.Start, sel.Length, text); page._menuSelection = (sel.Start, text.Length); }
+                else other.ReplaceSelection(text);
+                page._slot.FocusEditor();
+                return;
+            }
             Editor.TextArea.Selection.ReplaceSelectionWithText(text);
             Editor.Focus();
         }
@@ -912,10 +1059,12 @@ public sealed class WikiView : UserControl
         {
             Check();
             var doc = Editor.Document;
-            var end = Editor.SelectionLength > 0 ? Editor.SelectionStart + Editor.SelectionLength : Editor.CaretOffset;
+            var end = page._slot.Other is not null && Selection() is { } sel ? sel.Start + sel.Length
+                : Editor.SelectionLength > 0 ? Editor.SelectionStart + Editor.SelectionLength : Editor.CaretOffset;
             var line = doc.GetLineByOffset(Math.Min(end, doc.TextLength));
             var insert = "\n" + text.TrimEnd('\n') + (line.NextLine is null ? "\n" : "");
             doc.Insert(line.EndOffset, insert);
+            if (page._slot.Extras is { } other) { other.Select(line.EndOffset + 1, text.TrimEnd('\n').Length); return; }
             Editor.Select(line.EndOffset + 1, text.TrimEnd('\n').Length);
             Editor.ScrollToLine(line.LineNumber + 1);
         }
@@ -930,6 +1079,8 @@ public sealed class WikiView : UserControl
     /// <summary>Until then, editor scrolls are the editor following the preview, and are not sent back to it.</summary>
     private DateTime _editorQuietUntil;
     private bool _syncQueued, _syncSending, _syncAgain;
+    /// <summary>The first line the other editor (avim) shows, as it last said.</summary>
+    private double _otherTop = 1;
 
     /// <summary>The line at the top of the editor, counted from 1, with how far into it the top is as a fraction.</summary>
     internal double EditorTopLine()
@@ -953,6 +1104,12 @@ public sealed class WikiView : UserControl
     /// <summary>Puts the given line (fractional, from 1) at the top of the editor.</summary>
     internal void ScrollEditorToLine(double line)
     {
+        if (_slot.Extras is { } other)
+        {
+            _editorQuietUntil = DateTime.UtcNow.AddMilliseconds(200);
+            other.ScrollTo((int)Math.Round(line));
+            return;
+        }
         var view = _editor.TextArea.TextView;
         var doc = _editor.Document;
         if (doc is null || doc.LineCount == 0) return;
@@ -964,8 +1121,9 @@ public sealed class WikiView : UserControl
     }
 
     /// <summary>Scrolls the preview to where the editor is, once layout has settled, one call at a time.</summary>
-    private void QueueSyncPreview()
+    private void QueueSyncPreview(int? otherTop = null)
     {
+        if (otherTop is { } t) _otherTop = t;
         if (_syncQueued || !SyncActive) return;
         if (_syncSending) { _syncAgain = true; return; }
         _syncQueued = true;
@@ -976,7 +1134,8 @@ public sealed class WikiView : UserControl
             _syncSending = true;
             try
             {
-                var line = EditorTopLine().ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                var top = _slot.Other is not null ? _otherTop : EditorTopLine();
+                var line = top.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
                 await _preview.InvokeScript($"(function(){{ syncEnabled = true; syncTo({line}, {_editor.Document.LineCount}); return 'ok'; }})()");
             }
             catch { /* the preview is reloading */ }
@@ -1091,7 +1250,7 @@ public sealed class WikiView : UserControl
         viewer.Closed += () =>
         {
             if (_viewer == viewer) _viewer = null;
-            if (_editorHost.IsVisible) _editor.TextArea.Focus();
+            if (_editorHost.IsVisible) _slot.FocusEditor();
         };
         _viewer = viewer;
         _editorLayers.Children.Add(viewer);

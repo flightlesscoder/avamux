@@ -84,6 +84,21 @@ public interface IPluginContext
     /// </summary>
     void AddQuitCheck(Func<Task<PluginQuitCheck?>> check);
     /// <summary>
+    /// Adds a kind of editor that places which edit text can use (Settings → Editors), as avim adds Neovim (see
+    /// <see cref="IEditorProvider"/>).
+    /// </summary>
+    void AddEditorProvider(IEditorProvider provider);
+    /// <summary>
+    /// An editor for <paramref name="request"/>: the one Settings → Editors chooses for its place, avamux's own when
+    /// that one is not there. Call from the UI thread; dispose it when done.
+    /// </summary>
+    IEmbeddedEditor CreateEditor(EditorRequest request);
+    /// <summary>
+    /// The id of the editor Settings → Editors chooses for <paramref name="place"/> (<c>built-in</c> for avamux's own),
+    /// without making one: for a place that keeps its own editor unless another one is chosen.
+    /// </summary>
+    string ChosenEditor(string place) => "built-in";
+    /// <summary>
     /// Adds tools for models (see <see cref="AiToolPack"/>). They are offered only while the MCP plugin is installed and
     /// on, as its switches allow; without it they are kept and cost nothing.
     /// </summary>

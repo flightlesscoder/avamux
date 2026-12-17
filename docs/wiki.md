@@ -59,6 +59,29 @@ prints where that is.
   top right (or Ctrl+Shift+E) folds it away, and the sidebar button at the start of the top-left tabs brings it back.
   Its width and whether it is folded are remembered.
 
+## Editing in avim
+
+With the [avim](avim.md) plugin, pages can be edited in Neovim, with your config, in the editor's place: **Settings →
+Editors → Wiki pages** (`editor.wiki`) for every tab, or one tab at a time from its tab's right-click menu (**Edit in
+avim** / **Edit in the Built-in Editor**) or **Switch the Tab's Editor** (which-key `w V`). Each tab has an nvim of its
+own, which follows the tab from page to page.
+
+- The page is its file in nvim (file type, language servers and your plugins see it as such), but avamux writes it:
+  `:w` saves it as Ctrl+S does, and autosave keeps working. What you type reaches the preview, other tabs of the page
+  and plugins as you type, and what they change (a checkbox ticked in the preview, AI Actions) reaches nvim.
+- With the preview beside it, the preview follows nvim's scrolling, and nvim follows the preview's.
+- `gf` or Enter on a `[[link]]` or `[text](link)` follows it in the tab, with Back and Forward as usual; elsewhere
+  they do what they always do.
+- `<localleader>` (usually `\`) followed by `b`, `i`, `u`, `s`, `h`, `c` or `k` makes the selection (or the word under
+  the cursor) bold, italic, underlined, struck through, highlighted, code or a link; `1` to `3` headings, `-` a bulleted
+  list, `n` numbered, `x` a checkbox, `q` a quote and `C` a code block (`:AvamuxFormat bold` and so on). The formatting
+  bar's buttons work on nvim's selection too. Undo is nvim's own (`u`); the Undo and Redo buttons are off.
+- `<localleader>m` (`:AvamuxMenu`) shows the menu plugins add to the editor (AI Actions …) for the selection.
+- `:q` and `:wq` close the tab; `:q!` and `:cq` close it after putting the page back as it was last saved.
+- If nvim stops, the tab carries on in the built-in editor with the text, and **Start It Again** starts it again.
+- The explorer's right-click menu has **Open in avim**, **Open Folder in avim** and **Open the Wiki in avim**: those
+  open on the avim page.
+
 ## Tabs and splits
 
 - **Tabs**: each tab shows one file, with its own toolbar and back / forward history. The sidebar, Search, the tags

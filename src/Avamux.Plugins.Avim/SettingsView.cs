@@ -14,6 +14,8 @@ internal sealed class SettingsView : StackPanel
     private readonly AvimHost _host;
     private readonly Look _look;
     private readonly TextBlock _found;
+    private readonly StackPanel _profiles = new() { Spacing = 12 };
+    private readonly StackPanel _places = new() { Spacing = 6 };
 
     public SettingsView(AvimHost host, Look look)
     {
@@ -68,9 +70,93 @@ internal sealed class SettingsView : StackPanel
         Children.Add(Switch("hologram.nvim: use avim's copy", "For plugins that draw with hologram.nvim, such as pets.nvim: avim's copy works without a terminal " +
             "(nvim 0.12 or later). It is used in place of an installed hologram.nvim.", s.HologramShim, v => Edit(x => x.HologramShim = v)));
 
+        var colours = new ComboBox
+        {
+            MinWidth = 260,
+            ItemsSource = new[] { "Your config's", "avamux's theme", "avamux's theme with --clean" },
+            SelectedIndex = s.Colors.Trim().ToLowerInvariant() switch { "avamux" => 1, "clean" => 2, _ => 0 },
+        };
+        colours.SelectionChanged += (_, _) => Edit(x => x.Colors = colours.SelectedIndex switch { 1 => "avamux", 2 => "clean", _ => "own" });
+        Children.Add(look.Field("Colours", colours,
+            "avamux's theme colours nvim to match the rest of avamux (code, Markdown as in the wiki, diffs and commit messages), and follows it as it " +
+            "changes. With --clean: only nvims started --clean (a lean profile), so your own config keeps its colour scheme. A config can also call " +
+            "require(\"avamux\").theme()."));
+
+        Children.Add(Switch("Files opened go on Recent", "Files nvim reads (:e, your file explorer, a picker) go on avamux's recent list, " +
+            "and open in avim again from there.", s.NoteRecent, v => Edit(x => x.NoteRecent = v)));
+
+        Children.Add(_look.Text("Editors and profiles", 15, bold: true));
+        Children.Add(_look.Text("avim can edit text in avamux's places (Settings → Editors chooses which places use it): each such editor is an nvim of its own. " +
+                                "Profiles are other ways to start nvim for them, such as a lean one for small boxes.", 12.5, "dim"));
+        Children.Add(Switch("Keep a spare nvim ready", "One nvim is started ahead for each profile in use, so the next editor opens at once (it costs an idle nvim). " +
+            "Spares nobody used for 10 minutes are stopped.", s.Spare, v => Edit(x => x.Spare = v)));
+        Children.Add(_profiles);
+        Children.Add(_look.Row(8, _look.Button("Add Profile", AddProfile, tip: "Another way to start nvim, for some places")));
+        Children.Add(_places);
+        BuildProfiles();
+
         host.SettingsSaved += Probe;
         DetachedFromVisualTree += (_, _) => host.SettingsSaved -= Probe;
         Probe();
+    }
+
+    /// <summary>Which places start which profile ("page" is the avim page).</summary>
+    private static readonly string[] PlaceKeys = ["page", .. EditorPlaces.All];
+
+    private void BuildProfiles()
+    {
+        var s = _host.Settings;
+        _profiles.Children.Clear();
+        for (var i = 0; i < s.Profiles.Count; i++)
+        {
+            var index = i;
+            var p = s.Profiles[i];
+            void EditP(Action<AvimProfile> change) => Edit(x => { if (index < x.Profiles.Count) change(x.Profiles[index]); });
+            var body = _look.Column(10,
+                _look.Field("Name", Text(p.Name, "lean", v => { EditP(x => x.Name = v.Trim()); BuildPlaces(); }), "What the Places list calls it."),
+                _look.Field("Neovim program", Text(p.Path, "as the default profile", v => EditP(x => x.Path = v.Trim()))),
+                _look.Field("Arguments", Lines(p.Args, v => EditP(x => x.Args = v)), "One per line."),
+                Switch("Start clean (--clean)", "No config and no plugins: quick to start, for small boxes.", p.Clean, v => EditP(x => x.Clean = v)),
+                _look.Field("Config (NVIM_APPNAME)", Text(p.ConfigName, "nvim", v => EditP(x => x.ConfigName = v.Trim())), "A folder name under ~/.config."),
+                _look.Field("Environment", Lines(p.Env.Select(e => $"{e.Key}={e.Value}"), v => EditP(x => x.Env = Env(v))), "NAME=value, one per line."),
+                _look.Field("Start folder", Text(p.StartFolder, "~", v => EditP(x => x.StartFolder = v.Trim()))),
+                _look.Row(8, _look.Button("Remove Profile", () => { Edit(x => { if (index < x.Profiles.Count) x.Profiles.RemoveAt(index); }); BuildProfiles(); }, tip: "Places that start it go back to the default profile")));
+            _profiles.Children.Add(_look.Box(body));
+        }
+        BuildPlaces();
+    }
+
+    private void AddProfile()
+    {
+        var names = _host.Settings.Profiles.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var name = names.Contains("lean") ? Enumerable.Range(2, 100).Select(n => $"profile {n}").First(n => !names.Contains(n)) : "lean";
+        Edit(x => x.Profiles.Add(new AvimProfile { Name = name, Clean = name == "lean" }));
+        BuildProfiles();
+    }
+
+    private void BuildPlaces()
+    {
+        var s = _host.Settings;
+        _places.Children.Clear();
+        _places.Children.Add(_look.Text("Places", 13, bold: true));
+        _places.Children.Add(_look.Text("Which profile each place starts. The avim page is \"page\"; the others are used where Settings → Editors chooses avim.", 11.5, "dim"));
+        var names = new List<string> { AvimSettings.DefaultProfile };
+        names.AddRange(s.Profiles.Select(p => p.Name).Where(n => n.Trim().Length > 0));
+        foreach (var place in PlaceKeys)
+        {
+            var combo = new ComboBox { MinWidth = 180, ItemsSource = names };
+            combo.SelectedItem = s.Places.TryGetValue(place, out var chosen) && names.Contains(chosen, StringComparer.OrdinalIgnoreCase)
+                ? names.First(n => n.Equals(chosen, StringComparison.OrdinalIgnoreCase)) : AvimSettings.DefaultProfile;
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (combo.SelectedItem is not string pick) return;
+                Edit(x => { if (pick == AvimSettings.DefaultProfile) x.Places.Remove(place); else x.Places[place] = pick; });
+            };
+            var label = _look.Text(place == "page" ? "the avim page" : EditorPlaces.Describe(place), 12.5);
+            label.Width = 300;
+            label.VerticalAlignment = VerticalAlignment.Center;
+            _places.Children.Add(_look.Row(10, label, combo));
+        }
     }
 
     private void Edit(Action<AvimSettings> change)

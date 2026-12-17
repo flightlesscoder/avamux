@@ -48,6 +48,25 @@ public interface IAppHost
     /// or "choose"), as the system's Open with does. Returns at once; asking which way happens in the window.
     /// </summary>
     void OpenFiles(IReadOnlyList<string> paths, string? action) => throw new NotSupportedException("Opening files needs the running app.");
+
+    /// <summary>
+    /// Opens a file in an editor window (the editor Settings → Editors chooses for files). Completes when the window
+    /// has opened, or with <paramref name="wait"/>, once it has closed, saying how.
+    /// </summary>
+    Task<EditOutcome> EditFileAsync(string path, int line, bool wait) => throw new NotSupportedException("Editing files needs the running app.");
+}
+
+/// <summary>How an editor window (`avamux edit`) ended.</summary>
+public enum EditOutcome
+{
+    /// <summary>Still open (not waited for).</summary>
+    Open,
+    /// <summary>Closed with everything saved (or nothing changed).</summary>
+    Done,
+    /// <summary>Closed with changes not saved.</summary>
+    Unsaved,
+    /// <summary>Cancelled from inside (Neovim's :cq).</summary>
+    Cancelled,
 }
 
 public class NullAppHost : IAppHost

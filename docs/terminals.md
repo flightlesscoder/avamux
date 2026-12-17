@@ -139,6 +139,7 @@ Terminals follow the theme unless `terminal.background` / `terminal.foreground` 
 | `terminal.profiles` | `[]` | Ways to start a tab (above). None: your shell. |
 | `terminal.defaultProfile` | empty | The profile Ctrl+Shift+T and + start. Empty: the first. |
 | `terminal.detectProfiles` | true | Also offer the shells and containers found here. |
+| `terminal.editorEnvironment` | false | `EDITOR`, `VISUAL`, `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` run `avamux edit --wait`, so `git commit`, `git rebase -i` and `crontab -e` edit in an avamux window ([Editors](editors.md#avamux-edit)). A profile's own `EDITOR` wins. |
 
 The CRT and cursor settings are above. All of them are under Settings, and in [Configuration](configuration.md).
 

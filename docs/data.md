@@ -38,6 +38,16 @@ What you write is kept for each connection between runs of avamux. **Save** (und
 `Data/<connection>/<name>.sql` (`.csx` for C#, `.mongo`, `.redis`), so saved queries have the wiki's history, search and
 tags; the list opens them again.
 
+### Writing queries in avim
+
+With avim chosen for **Data queries** (Settings → Editors, `editor.data`), the editor is Neovim, with your config: SQL
+as `sql`, MongoDB commands as `javascript`, C# snippets as `cs`. In it, Ctrl+Enter (or `:AvamuxRun`, which also takes a
+range: `:'<,'>AvamuxRun`) runs the selection, else, for SQL, the statement the cursor is in (between the semicolons that
+end statements, quotes and comments left alone), else everything; **Run** does the same. The schema's table and column
+names are its omni completion (Ctrl+X Ctrl+O in insert mode, or a completion plugin's omni source). What you write is
+kept as you go, so `:q` needs no `:w` first; it gives the page's own editor back, with the text, and **Start It Again**
+returns to avim. Drafts, saved queries, First Rows and the schema's **Insert Name** work as before.
+
 ## Results
 
 Each result is a table: click a column's name to sort by it (again to reverse), select rows with Shift and Ctrl, and

@@ -65,10 +65,12 @@ public sealed class MergeView : UserControl
     private readonly Button _save, _up, _down, _acceptOurs, _acceptTheirs, _reset, _expand, _filePrev, _fileNext, _editFile, _editToggle;
     private readonly TextEditor _editor = new()
     {
-        ShowLineNumbers = true, FontFamily = Ui.Mono, FontSize = 12.5, IsVisible = false,
+        ShowLineNumbers = true, FontFamily = Ui.Mono, FontSize = 12.5,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
     };
     private readonly SyntaxColorizer _colorizer = new();
+    /// <summary>Edit Result's editor: the built-in one, or the one Settings → Editors → Merge result chooses (avim), while editing.</summary>
+    private readonly EditorSlot _slot;
     private readonly DispatcherTimer _watchTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private FileSystemWatcher? _watcher;
     private string? _watchedFile;
@@ -114,7 +116,7 @@ public sealed class MergeView : UserControl
         _acceptTheirs = AcceptButton(true);
         _reset = Ui.TextButton("Reset", () => { if (_doc is { } d) { d.ResetAll(); _current = -1; RebuildAll(true); PushToFile(); } }, "Start this file over: every conflict open again, every other change applied, every hand edit undone");
         _editFile = Ui.IconButton(Icons.Pencil, "", () => Ui.Try(this, EditInEditor, "Could not start the editor"), "Editor");
-        ToolTip.SetTip(_editFile, $"Edit the result in {App.Services.Config.Settings.Repositories.Editor} (repositories.editor) in a terminal tab.\nConflicts still open are between <<<<<<< and >>>>>>> markers. Each save there updates the Result pane here; what you did not touch keeps its decision.");
+        ToolTip.SetTip(_editFile, $"Edit the result in {App.Services.Config.Settings.Repositories.Editor} (repositories.editor) in a terminal tab, or in avim right here when Settings → Editors → Merge result is avim.\nConflicts still open are between <<<<<<< and >>>>>>> markers. Each save there updates the Result pane here; what you did not touch keeps its decision.");
         _editToggle = Ui.TextButton("Edit Result", () => { if (_editing) EndEdit(); else BeginEdit(); });
         _watchTimer.Tick += (_, _) => { _watchTimer.Stop(); ReadFromFile(); };
         _save = Ui.TextButton("Mark Resolved", () => _ = SaveAsync(), "Write the result to the file and stage it");
@@ -144,7 +146,17 @@ public sealed class MergeView : UserControl
         _editor.TextChanged += (_, _) => _colorizer.Invalidate();
         // Tunnelled from the whole tool: the editor's own text area would otherwise take Escape for itself, and the
         // key should work while a toolbar button still has the focus.
-        AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Escape && _editing) { e.Handled = true; EndEdit(); } }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // Not in avim, where Esc is nvim's: :wq (or :q) is done there, :q! and :cq drop the edit.
+        AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Escape && _editing && _slot!.Other is null) { e.Handled = true; EndEdit(); } }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        _slot = new EditorSlot(_editor, Avamux.Plugins.EditorPlaces.Merge, () => new Avamux.Plugins.EditorRequest
+        {
+            Place = Avamux.Plugins.EditorPlaces.Merge, Title = _path, FileType = Path.GetExtension(_path).TrimStart('.'),
+            Line = _editor.TextArea.Caret.Line,
+        })
+        { Active = false, IsVisible = false };
+        // :w takes the text in and goes on editing; quitting ends the edit, keeping it or not.
+        _slot.SaveRequested += _ => { if (_editing && _doc is { } d) { d.ApplyEdited(_editor.Text ?? "", _state.OursLabel, _state.TheirsLabel); UpdateStatus(); } };
+        _slot.CloseRequested += how => Dispatcher.UIThread.Post(() => EndEdit(keep: how is not (Avamux.Plugins.EditorClose.Discarded or Avamux.Plugins.EditorClose.Cancelled)));
 
         _toolBar = new Border { Padding = new Thickness(12, 4), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Child = _tools };
         _paneGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,4,*,4,*"), RowDefinitions = new RowDefinitions("Auto,*") };
@@ -158,7 +170,7 @@ public sealed class MergeView : UserControl
                 Child = Ui.Row(7, swatch, p.Label),
             }.At(0, i * 2));
             _paneGrid.Children.Add(p.Scroll.At(1, i * 2));
-            if (p.Pane == Pane.Result) _paneGrid.Children.Add(_editor.At(1, i * 2));
+            if (p.Pane == Pane.Result) _paneGrid.Children.Add(_slot.At(1, i * 2));
             if (i < 2)
                 _paneGrid.Children.Add(Ui.Apply(new GridSplitter { Background = Ui.Line, ResizeDirection = GridResizeDirection.Columns }, s => Grid.SetRowSpan(s, 2)).At(0, i * 2 + 1));
         }
@@ -702,13 +714,16 @@ public sealed class MergeView : UserControl
         var top = _panes[1].Scroll.Offset.Y;
         _editing = true;
         _editor.Text = doc.EditableText(_state.OursLabel, _state.TheirsLabel);
-        _editor.IsVisible = true; _panes[1].Scroll.IsVisible = false;
+        _slot.IsVisible = true; _panes[1].Scroll.IsVisible = false;
         _editToggle.Content = "Done Editing";
         _editToggle.Classes.Set("accent", true);
-        _panes[1].Label.Text = "RESULT · editing (Esc when done)";
         foreach (var b in new[] { _up, _down, _acceptOurs, _acceptTheirs, _reset, _editFile }) b.IsEnabled = false;
         var line = EditLineAt((int)(top / RowHeight));
         RebuildAll(true);
+        _editor.TextArea.Caret.Line = Math.Min(line + 1, _editor.Document.LineCount);
+        _slot.Active = true;
+        _panes[1].Label.Text = _slot.Other is null ? "RESULT · editing (Esc when done)" : $"RESULT · editing in {_slot.ProviderId} (:wq when done, :q! to drop it)";
+        if (_slot.Other is not null) { Dispatcher.UIThread.Post(() => _slot.FocusEditor(), DispatcherPriority.Input); return; }
         // The editor opens where the Result pane was, once it has laid its text out.
         DispatcherTimer.RunOnce(() =>
         {
@@ -757,14 +772,15 @@ public sealed class MergeView : UserControl
     }
 
     /// <summary>Takes what was typed back into the merge: chunks that were not touched keep their decisions.</summary>
-    private void EndEdit()
+    private void EndEdit(bool keep = true)
     {
         if (!_editing) return;
         _editing = false;
         var height = _editor.TextArea.TextView.DefaultLineHeight;
-        var line = height > 0 ? (int)(_editor.VerticalOffset / height) : 0;
-        _doc?.ApplyEdited(_editor.Text ?? "", _state.OursLabel, _state.TheirsLabel);
-        _editor.IsVisible = false; _panes[1].Scroll.IsVisible = true;
+        var line = _slot.Other is null && height > 0 ? (int)(_editor.VerticalOffset / height) : Math.Max(0, _editor.TextArea.Caret.Line - 1);
+        if (keep) _doc?.ApplyEdited(_editor.Text ?? "", _state.OursLabel, _state.TheirsLabel);
+        _slot.Active = false;
+        _slot.IsVisible = false; _panes[1].Scroll.IsVisible = true;
         _editToggle.Content = "Edit Result";
         _editToggle.Classes.Set("accent", false);
         _panes[1].Label.Text = "RESULT";
@@ -786,6 +802,12 @@ public sealed class MergeView : UserControl
     private void EditInEditor()
     {
         if (_doc is not { } doc || _repo is not { } repo || FullPath is not { } full) return;
+        // avim edits the result in place of the Result pane, with no file in between.
+        if (App.Services.Editors.For(Avamux.Plugins.EditorPlaces.Merge) is { } chosen && chosen.Id != Core.Editing.EditorService.BuiltInId)
+        {
+            if (!_editing) BeginEdit();
+            return;
+        }
         if (_editing) EndEdit();
         File.WriteAllText(full, doc.EditableText(_state.OursLabel, _state.TheirsLabel), new System.Text.UTF8Encoding(false));
         StopWatching();

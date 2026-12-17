@@ -189,6 +189,14 @@ internal static partial class BuiltInCommands
         W("mode.edit", "Edit Mode", "e", p => p.SetMode(0), Icons.Pencil, words: ["editor"]),
         W("mode.both", "Edit and Preview Side by Side", "b", p => p.SetMode(1), Icons.SplitRight, words: ["split", "mode"]),
         W("mode.preview", "Preview Mode", "p", p => p.SetMode(2), Icons.Eye),
+        W("editor.switch", "Switch the Tab's Editor (avim, Built-in)", "V", p =>
+        {
+            if (p.ActiveView is not { IsReadOnlyFile: false } view) { Ui.Toast(p, "Open a page to edit first"); return; }
+            var others = App.Services.Editors.Providers().Where(e => e.Id != Core.Editing.EditorService.BuiltInId).ToList();
+            if (others.Count == 0) { Ui.Toast(p, "Only the built-in editor is here", "Install and switch on avim (Settings → Plugins) for Neovim."); return; }
+            view.EditorChoice = view.EditorShown == Core.Editing.EditorService.BuiltInId ? others[0].Id : Core.Editing.EditorService.BuiltInId;
+            view.FocusEditor();
+        }, Icons.Pencil, words: ["avim", "neovim", "nvim", "vim", "editor"]),
         W("explorer", "Show or Hide the Explorer", "E", p =>
         {
             if (p.SidebarShown && !p.IsShowingExplorer) { p.ShowPane("explorer"); return; }

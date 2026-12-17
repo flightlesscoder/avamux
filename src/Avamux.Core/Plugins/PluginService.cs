@@ -652,6 +652,10 @@ public sealed class PluginService
         Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.Actions.Select(a => (e, a))).ToList();
 
     /// <summary>The ways to open files that switched-on plugins add (Settings → Open with avamux).</summary>
+    /// <summary>The editors switched-on plugins add (Settings → Editors).</summary>
+    public List<IEditorProvider> EditorProviders() =>
+        Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.EditorProviders).ToList();
+
     public List<(PluginEntry Plugin, PluginFileHandler Handler)> FileHandlers() =>
         Entries.Where(e => e.Context is not null).SelectMany(e => e.Context!.FileHandlers.Select(h => (e, h))).ToList();
 
@@ -739,6 +743,7 @@ internal sealed class PluginContext : IPluginContext
     public List<PluginCommand> Commands { get; } = [];
     public List<PluginAction> Actions { get; } = [];
     public List<PluginFileHandler> FileHandlers { get; } = [];
+    public List<IEditorProvider> EditorProviders { get; } = [];
     public List<AiToolPack> Packs { get; } = [];
     public IAiToolHost? Host { get; private set; }
 
@@ -747,6 +752,7 @@ internal sealed class PluginContext : IPluginContext
         if (Pages.Count > 0) yield return (Pages.Count == 1 ? "a page: " : "pages: ") + string.Join(", ", Pages.Select(p => p.Name));
         if (Commands.Count > 0) yield return "commands: " + string.Join(", ", Commands.Select(c => c.Name.Split(' ')[0]).Distinct().Select(g => "avamux " + g));
         if (Actions.Count > 0) yield return "palette actions";
+        if (EditorProviders.Count > 0) yield return "editors: " + string.Join(", ", EditorProviders.Select(p => p.Title));
         if (FileHandlers.Count > 0) yield return "ways to open files: " + string.Join(", ", FileHandlers.Select(h => h.Title));
         if (MenuContributors.Count > 0) yield return "menu items";
         if (WatchProviders.Count > 0) yield return "watch kinds: " + string.Join(", ", WatchProviders.Select(w => w.Kind));
@@ -764,7 +770,7 @@ internal sealed class PluginContext : IPluginContext
     {
         foreach (var w in WatchProviders) _app.Watches.RemoveProvider(w);
         foreach (var c in Commands) _app.Commands.RemovePlugin(c.Name);
-        Commands.Clear(); Pages.Clear(); Actions.Clear(); FileHandlers.Clear();
+        Commands.Clear(); Pages.Clear(); Actions.Clear(); FileHandlers.Clear(); EditorProviders.Clear();
         MenuContributors.Clear(); AiProviders.Clear(); WorkloadSources.Clear(); LeaseProviders.Clear(); WatchProviders.Clear(); SettingsViews.Clear(); SettingsSections.Clear(); QuitChecks.Clear();
         if (AiSetups.Count > 0) { _app.Ai.Unprovide("plugin:" + _entry.Id); AiSetups.Clear(); }
         var tools = Packs.Count > 0 || Host is not null;
@@ -812,6 +818,20 @@ internal sealed class PluginContext : IPluginContext
         ArgumentNullException.ThrowIfNull(check);
         QuitChecks.Add(check);
     }
+
+    public void AddEditorProvider(IEditorProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        var id = provider.Id.Trim().ToLowerInvariant();
+        if (id.Length == 0 || id.Any(c => !(char.IsAsciiLetterOrDigit(c) || c == '-'))) throw new ArgumentException($"An editor id is lower case letters, digits and dashes, not '{provider.Id}'.");
+        if (id == Editing.EditorService.BuiltInId || _owner.EditorProviders().Any(p => p.Id == id)) throw new InvalidOperationException($"There is already an editor '{id}'.");
+        EditorProviders.Add(provider);
+        _owner.ContributionsChanged();
+    }
+
+    public IEmbeddedEditor CreateEditor(EditorRequest request) => _app.Editors.Create(request);
+
+    public string ChosenEditor(string place) => _app.Editors.For(place)?.Id ?? Editing.EditorService.BuiltInId;
 
     public void AddToolPack(AiToolPack pack)
     {

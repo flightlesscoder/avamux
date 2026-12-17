@@ -23,6 +23,15 @@ public sealed class AvimPlugin : IAvamuxPlugin
 
     internal AvimHost? Host => _host;
 
+    /// <summary>The kinds of file avim opens through Open with avamux, and what it does with them.</summary>
+    internal static readonly (string Kind, string Help)[] FileKinds =
+    [
+        ("folders", "The avim page, changed to the folder, with the folder open (your file explorer shows it)."),
+        ("markdown", "Edit it on the avim page."), ("text", "Edit it on the avim page."), ("csharp", "Edit it on the avim page."),
+        ("sql", "Edit it on the avim page."), ("html", "Edit it on the avim page."), ("styles", "Edit it on the avim page."),
+        ("calendar", "Edit it as text on the avim page."), ("patches", "Edit it on the avim page."),
+    ];
+
     public void Activate(IPluginContext context)
     {
         var host = _host = new AvimHost(context);
@@ -38,7 +47,12 @@ public sealed class AvimPlugin : IAvamuxPlugin
             CreateView = () => new SettingsView(host, look),
         });
         context.AddQuitCheck(host.QuitCheckAsync);
-        foreach (var c in Commands(host)) context.AddCommand(c);
+        context.AddEditorProvider(new AvimEditorProvider(host));
+        // Open with avamux: text-like files are edited in avim, folders become its folder.
+        foreach (var (kind, help) in FileKinds)
+            context.AddFileHandler(new PluginFileHandler { Id = "avim", Kind = kind, Title = "avim", Help = help, Open = path => host.OpenAsync(path) });
+        foreach (var c in Commands(host).Concat(EditorCommands(host))) context.AddCommand(c);
+        context.AddMenuItems(new WikiMenu(context, host));
         context.AddAction(new PluginAction
         {
             Id = "restart", Title = "Restart avim", Icon = "refresh", Page = "avim", Words = ["neovim", "nvim"],
@@ -61,6 +75,8 @@ public sealed class AvimPlugin : IAvamuxPlugin
         var host = _host;
         _host = null;
         if (host is null) return;
+        host.Pool.Dispose();
+        foreach (var e in host.Editors.ToList()) e.Dispose();
         // :qa! first, then avamux ends the plugin's programs anyway.
         try { host.StopAsync().Wait(TimeSpan.FromSeconds(3)); }
         catch (AggregateException) { }
@@ -77,8 +93,18 @@ public sealed class AvimPlugin : IAvamuxPlugin
 
     internal static IEnumerable<PluginCommand> Commands(AvimHost host)
     {
-        NeovimSession Running() => host.Session is { State: SessionState.Running } s
-            ? s : throw new InvalidOperationException("avim's Neovim is not running (`avamux avim open` or the avim page starts it).");
+        NeovimSession Running(PluginArgs a)
+        {
+            if (a.Str("editor") is { Length: > 0 } which)
+            {
+                var e = int.TryParse(which, out var id) ? host.Editor(id) : null;
+                if (e is null) throw new KeyNotFoundException($"No avim editor {which} (`avamux avim editors` lists them).");
+                return e.Session.State == SessionState.Running ? e.Session : throw new InvalidOperationException($"Editor {which}'s Neovim is not running.");
+            }
+            return host.Session is { State: SessionState.Running } s
+                ? s : throw new InvalidOperationException("avim's Neovim is not running (`avamux avim open` or the avim page starts it).");
+        }
+        var editorParam = PluginCommandParam.Option("editor", "An editor's id (`avamux avim editors`) instead of the avim page's nvim.");
 
         yield return new PluginCommand
         {
@@ -133,17 +159,17 @@ public sealed class AvimPlugin : IAvamuxPlugin
         {
             Name = "avim input",
             Help = "Sends keys to avim's Neovim, in nvim's notation (\"ihello<Esc>\", \"<C-w>v\").",
-            Params = [PluginCommandParam.RestOf("keys", "The keys.", true)],
-            Run = a => host.OnUiValue<JsonNode?>(() => { Running().Input(a.Require("keys")); return null; }),
+            Params = [PluginCommandParam.RestOf("keys", "The keys.", true), editorParam],
+            Run = a => host.OnUiValue<JsonNode?>(() => { Running(a).Input(a.Require("keys")); return null; }),
         };
         yield return new PluginCommand
         {
             Name = "avim exec",
             Help = "Runs Lua in avim's Neovim and prints what it returns (\"return vim.fn.getcwd()\").",
-            Params = [PluginCommandParam.RestOf("lua", "The Lua code.", true)],
+            Params = [PluginCommandParam.RestOf("lua", "The Lua code.", true), editorParam],
             Run = async a =>
             {
-                var result = await host.OnUi<object?>(() => Running().Api!.ExecLuaAsync(a.Require("lua")));
+                var result = await host.OnUi<object?>(() => Running(a).Api!.ExecLuaAsync(a.Require("lua")));
                 return ToJson(result);
             },
         };
@@ -151,10 +177,10 @@ public sealed class AvimPlugin : IAvamuxPlugin
         {
             Name = "avim screen",
             Help = "avim's screen as text, with the cursor, mode and size (for checks without pixels).",
-            Params = [PluginCommandParam.Switch("json", "As JSON: rows, cursor, mode.")],
+            Params = [PluginCommandParam.Switch("json", "As JSON: rows, cursor, mode."), editorParam],
             Run = a => host.OnUiValue<JsonNode?>(() =>
             {
-                var m = Running().Model;
+                var m = Running(a).Model;
                 if (!a.Flag("json")) return m.Dump();
                 var rows = new JsonArray();
                 for (var r = 0; r < m.Grid.Height; r++) rows.Add(m.Grid.RowString(r).TrimEnd());
@@ -169,10 +195,10 @@ public sealed class AvimPlugin : IAvamuxPlugin
         {
             Name = "avim stats",
             Help = "Key-to-screen figures in milliseconds: input to the flush applied, to the frame drawn, and drawing a frame; and the pictures nvim sent.",
-            Params = [PluginCommandParam.Switch("reset", "Start counting afresh.")],
+            Params = [PluginCommandParam.Switch("reset", "Start counting afresh."), editorParam],
             Run = a => host.OnUiValue<JsonNode?>(() =>
             {
-                var s = Running();
+                var s = Running(a);
                 if (a.Flag("reset")) { s.Latency.Reset(); return "Reset."; }
                 var (applied, drawn, render) = s.Latency.Snapshot();
                 static JsonObject J(LatencyStats.Summary x) => new() { ["count"] = x.Count, ["median"] = Math.Round(x.Median, 2), ["p95"] = Math.Round(x.P95, 2), ["max"] = Math.Round(x.Max, 2) };
@@ -183,6 +209,41 @@ public sealed class AvimPlugin : IAvamuxPlugin
                     ["decodedMB"] = Math.Round(img.DecodedBytes / 1048576.0, 1), ["lastDecodeMs"] = Math.Round(img.LastDecodeMs, 1), ["lastError"] = img.LastError,
                 };
                 return new JsonObject { ["inputToApplied"] = J(applied), ["inputToDrawn"] = J(drawn), ["frameRender"] = J(render), ["flushes"] = s.Model.Flushes, ["images"] = images };
+            }),
+        };
+    }
+
+    internal static IEnumerable<PluginCommand> EditorCommands(AvimHost host)
+    {
+        yield return new PluginCommand
+        {
+            Name = "avim editors",
+            Help = "The avim editors open in avamux's places (each an nvim of its own), and the spares started ahead.",
+            Run = _ => host.OnUiValue<JsonNode?>(() =>
+            {
+                var editors = new JsonArray(host.Editors.Select(e => (JsonNode)new JsonObject
+                {
+                    ["id"] = e.Id, ["place"] = e.Place, ["title"] = e.Title, ["profile"] = host.Pool.ProfileName(e.Place),
+                    ["state"] = e.Session.State.ToString().ToLowerInvariant(), ["pid"] = e.Session.Pid, ["open"] = e.IsOpen, ["modified"] = e.IsModified,
+                }).ToArray());
+                var spares = new JsonArray(host.Pool.Spares.Select(x => (JsonNode)new JsonObject
+                {
+                    ["profile"] = x.Profile, ["pid"] = x.Pid, ["state"] = x.State.ToString().ToLowerInvariant(),
+                }).ToArray());
+                return new JsonObject { ["editors"] = editors, ["spares"] = spares, ["spare"] = host.Settings.Spare };
+            }),
+        };
+        yield return new PluginCommand
+        {
+            Name = "avim text",
+            Help = "The text an avim editor holds (as avamux has it), or with --set, replaces it (as a place would).",
+            Params = [PluginCommandParam.Arg("editor", "The editor's id (`avamux avim editors`).", true), PluginCommandParam.Option("set", "New text for it.")],
+            Run = a => host.OnUiValue<JsonNode?>(() =>
+            {
+                var which = a.Require("editor");
+                var e = (int.TryParse(which, out var id) ? host.Editor(id) : null) ?? throw new KeyNotFoundException($"No avim editor {which}.");
+                if (a.Str("set") is { } text) { e.Text = text.Replace("\\n", "\n"); return "Set."; }
+                return e.Text;
             }),
         };
     }
@@ -199,3 +260,28 @@ public sealed class AvimPlugin : IAvamuxPlugin
         _ => v.ToString(),
     };
 }
+
+/// <summary>"Open in avim" on the wiki's explorer: a page, a folder, or the whole wiki on the avim page.</summary>
+internal sealed class WikiMenu(IPluginContext context, AvimHost host) : IMenuContributor
+{
+    public IEnumerable<PluginMenuItem> Items(MenuContext menu)
+    {
+        if (menu.Menu != Menus.WikiTree || menu.WikiPath is not { } path) yield break;
+        var root = context.WikiDirectory;
+        var full = path.Length == 0 ? root : Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+        if (!menu.IsFolder)
+        {
+            yield return PluginMenuItem.Command("Open in avim", () => Open(full), AvimPlugin.EditorIcon);
+            yield break;
+        }
+        if (path.Length > 0) yield return PluginMenuItem.Command("Open Folder in avim", () => Open(full), AvimPlugin.EditorIcon);
+        yield return PluginMenuItem.Command("Open the Wiki in avim", () => Open(root), AvimPlugin.EditorIcon);
+    }
+
+    private async Task Open(string full)
+    {
+        try { await host.OpenAsync(full); }
+        catch (Exception ex) { context.Toast("Could not open it in avim", ex.Message); }
+    }
+}
+
