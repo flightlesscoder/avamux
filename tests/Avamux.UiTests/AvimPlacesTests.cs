@@ -19,11 +19,11 @@ public sealed class AvimPlacesTests
     private static readonly NvimInstall? Nvim = NvimLocator.Find(null).Found;
 
     /// <summary>The avim plugin on, with a clean nvim, and <paramref name="place"/> using it.</summary>
-    internal static void UseAvim(Avamux.Core.AppServices services, string place)
+    internal static void UseAvim(Avamux.Core.AppServices services, string place, string extra = "")
     {
         var data = Path.Combine(services.Paths.DataDir, "plugin-data", "avim");
         Directory.CreateDirectory(data);
-        File.WriteAllText(Path.Combine(data, "settings.json"), """{ "clean": true, "args": ["-n", "-i", "NONE"], "noteRecent": false }""");
+        File.WriteAllText(Path.Combine(data, "settings.json"), """{ "clean": true, "args": ["-n", "-i", "NONE"], "noteRecent": false """ + extra + " }");
         services.Editors.BuiltIn = new BuiltInEditorProvider();
         services.Plugins.Ui = new AppPluginUi();
         services.Plugins.AddBuiltIn(() => new AvimPlugin());
@@ -437,6 +437,46 @@ public sealed class AvimPlacesTests
         e.Session.Input(":q<CR>");
         Pump(() => Surface() is null && h.Input.IsVisible, what: "the box never came back");
         Assert.Equal("not sent", h.Input.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Nvim_takes_the_themes_colours_and_follows_the_theme_as_it_changes()
+    {
+        if (Nvim is null) return;
+        var root = Path.Combine(Path.GetTempPath(), "avamux-avim-colours-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(root, "home"));
+        var services = new Avamux.Core.AppServices(new Avamux.Core.AppPaths(Path.Combine(root, "data"), Path.Combine(root, "home"), root));
+        typeof(App).GetProperty(nameof(App.Services))!.SetValue(null, services);
+        Ui.ApplyTheme(Avamux.Core.Theming.Themes.Simple);
+        UseAvim(services, EditorPlaces.Files, extra: ", \"colors\": \"clean\"");
+        var surface = new EditorSurface(new EditorRequest { Place = EditorPlaces.Files, Text = "# Heading\n", FileType = "markdown", Title = "t.md" });
+        var window = new Avalonia.Controls.Window { Width = 800, Height = 500, Content = surface };
+        window.Show();
+        try
+        {
+            Pump(() => surface.Editor is AvimEditor { IsOpen: true }, what: "avim never opened");
+            var e = (AvimEditor)surface.Editor;
+            long Bg(string group) => Avamux.Neovim.Rpc.MsgPack.ToLong(e.Session.Api!.ExecLuaAsync($"return vim.api.nvim_get_hl(0, {{ name = '{group}', link = false }}).bg or -1").Result);
+            string Background() => (string)e.Session.Api!.ExecLuaAsync("return vim.o.background").Result!;
+            long Hex(string token) => Convert.ToInt64(Ui.Theme[token].TrimStart('#')[^6..], 16);
+            // A --clean nvim with "clean": avamux's colours once it has started.
+            Pump(() => Bg("Normal") == Hex("bgEditor"), what: "nvim never took the theme's colours");
+            Assert.Equal("dark", Background());
+            Assert.Equal(Hex("addBg"), Bg("DiffAdd"));
+
+            // The theme changes: nvim follows, light now.
+            Ui.ApplyTheme(Avamux.Core.Theming.Themes.Classic90s);
+            Pump(() => Bg("Normal") == Hex("bgEditor"), what: "nvim never followed the theme");
+            Assert.Equal("light", Background());
+        }
+        finally
+        {
+            Ui.ApplyTheme(Avamux.Core.Theming.Themes.Simple);
+            window.Close();
+            surface.Dispose();
+            try { await services.DisposeAsync(); } catch { }
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 }
 

@@ -105,6 +105,7 @@ folder:
 | snacks.nvim: treat avim as kitty | `snacksAsKitty` | Sets `SNACKS_KITTY=1` for nvim, unless **Environment** sets it. On by default. |
 | hologram.nvim: use avim's copy | `hologramShim` | Loads avim's copy of hologram.nvim in place of yours: see [Pictures](#pictures). Off by default. |
 | Files opened go on Recent | `noteRecent` | Files nvim reads go on avamux's [recent list](#opening-files-in-avim). On by default. |
+| Colours | `colors` | `own` (your config's colour scheme, the default), `avamux` (avamux's theme) or `clean` (avamux's theme for nvims started `--clean`, such as a lean profile's; your config's for the rest). See [Colours](#colours). |
 
 Changes to the font, the mouse and the keys apply at once. The rest apply when nvim starts again: **Restart nvim**
 does that (unsaved changes are lost), as does `avamux avim restart`, which also reads the file again after you edit it
@@ -115,6 +116,17 @@ nvim gets `TERM=xterm-256color` and `COLORTERM=truecolor`, so `:checkhealth` and
 terminal type. On macOS, where an app started from the Dock or Finder has almost no `PATH`, avim asks your login shell
 for its `PATH` (as Neovide does) and puts it first, so nvim and what it runs (git, rg, node, language servers) are
 found as in your terminal. **Environment** in the settings comes after all of this.
+
+### Colours
+
+With **Colours** set to avamux's theme, nvim is coloured to match the rest of avamux once your config has run: the
+editor, its line numbers, status line, menus and floating windows in the theme's colours; code in the theme's
+accent colours; Markdown as the wiki shows it; diffs and commit messages as the Repositories page shows them; and the
+terminal's 16 colours. `'background'` is set to `dark` or `light` to suit. When the theme changes (Settings → Theme),
+every such nvim follows at once. Changing the setting colours nvims that use it now; one that no longer does keeps the
+colours until it starts again. A config can colour itself with the theme whatever the setting says:
+`require("avamux").theme()`. Plugins that react to a new colour scheme get a `ColorScheme` event with the pattern
+`avamux`.
 
 Your config can tell it runs in avim: `g:avim` is 1 from the start (`if vim.g.avim then … end`), and `g:avim_channel`
 is the RPC channel avim talks to nvim on.

@@ -228,6 +228,190 @@ function M.complete(findstart, base)
   return out
 end
 
+--- avamux's theme as nvim's colours. `c` maps avamux's theme tokens (bgEditor, text, accent, …) to "#rrggbb";
+--- without it, asks avamux for the theme in use. Returns whether it was applied. avamux calls it when Settings → avim →
+--- Colours says so, and again when the theme changes; a config can call it too: require("avamux").theme().
+function M.theme(c)
+  if c == nil then
+    local ok, res = pcall(M.request, "avamux_colors")
+    if not ok or type(res) ~= "table" then return false end
+    c = res
+  end
+  local function col(token, fallback) local v = c[token] return type(v) == "string" and v or c[fallback] end
+  local bg = col("bgEditor", "bg")
+  local n = tonumber((bg or "#000000"):sub(2, 7), 16) or 0
+  local r, g, b = math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
+  local light = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5
+  vim.o.termguicolors = true
+  vim.o.background = light and "light" or "dark"
+  vim.cmd("highlight clear")
+  if vim.fn.exists("syntax_on") == 1 then vim.cmd("syntax reset") end
+  -- There is no colors/avamux file to load again when 'background' is set.
+  vim.g.colors_name = nil
+  vim.g.avamux_colors = c
+  local function hi(group, spec) vim.api.nvim_set_hl(0, group, spec) end
+  local text, dim, faint, ghost = col("text"), col("dim"), col("faint"), col("ghost")
+  local accent, link, ok, warn, err = col("accent"), col("link"), col("ok"), col("warn"), col("error")
+  local purple, cyan, orange = col("purple"), col("cyan"), col("orange")
+  local panel, panelHi, cell, cellSel = col("panel"), col("panelHi"), col("cell"), col("cellSel")
+  local line, scroll, strong = col("line"), col("scroll"), col("textStrong")
+
+  -- The editor and its frame.
+  hi("Normal", { fg = text, bg = bg })
+  hi("NormalNC", { fg = text, bg = bg })
+  hi("NormalFloat", { fg = text, bg = panel })
+  hi("FloatBorder", { fg = line, bg = panel })
+  hi("FloatTitle", { fg = strong, bg = panel, bold = true })
+  hi("Cursor", { fg = bg, bg = accent })
+  hi("CursorLine", { bg = cell })
+  hi("CursorColumn", { bg = cell })
+  hi("ColorColumn", { bg = cell })
+  hi("CursorLineNr", { fg = col("textSoft"), bold = true })
+  hi("LineNr", { fg = ghost })
+  hi("SignColumn", { bg = bg })
+  hi("FoldColumn", { fg = ghost, bg = bg })
+  hi("Folded", { fg = dim, bg = cell })
+  hi("NonText", { fg = ghost })
+  hi("Whitespace", { fg = ghost })
+  hi("EndOfBuffer", { fg = ghost })
+  hi("SpecialKey", { fg = ghost })
+  hi("Conceal", { fg = dim })
+  hi("Visual", { bg = cellSel })
+  hi("VisualNOS", { bg = cellSel })
+  hi("Search", { fg = bg, bg = warn })
+  hi("CurSearch", { fg = col("onAccent"), bg = accent, bold = true })
+  hi("IncSearch", { fg = col("onAccent"), bg = accent })
+  hi("Substitute", { fg = bg, bg = orange })
+  hi("MatchParen", { bg = panelHi, bold = true })
+  hi("WinSeparator", { fg = line })
+  hi("VertSplit", { fg = line })
+  hi("StatusLine", { fg = text, bg = panel })
+  hi("StatusLineNC", { fg = dim, bg = col("bgSide") })
+  hi("TabLine", { fg = dim, bg = col("bgSide") })
+  hi("TabLineSel", { fg = strong, bg = bg, bold = true })
+  hi("TabLineFill", { bg = col("bgDeep") })
+  hi("WinBar", { fg = text, bg = bg, bold = true })
+  hi("WinBarNC", { fg = dim, bg = bg })
+  hi("Pmenu", { fg = text, bg = panel })
+  hi("PmenuSel", { fg = strong, bg = cellSel })
+  hi("PmenuSbar", { bg = panel })
+  hi("PmenuThumb", { bg = scroll })
+  hi("PmenuKind", { fg = purple, bg = panel })
+  hi("PmenuExtra", { fg = dim, bg = panel })
+  hi("WildMenu", { fg = strong, bg = cellSel })
+  hi("QuickFixLine", { bg = cellSel })
+  hi("Title", { fg = accent, bold = true })
+  hi("Directory", { fg = accent })
+  hi("ErrorMsg", { fg = err })
+  hi("WarningMsg", { fg = warn })
+  hi("MoreMsg", { fg = ok })
+  hi("ModeMsg", { fg = dim, bold = true })
+  hi("Question", { fg = ok })
+  hi("SpellBad", { undercurl = true, sp = err })
+  hi("SpellCap", { undercurl = true, sp = warn })
+  hi("SpellLocal", { undercurl = true, sp = cyan })
+  hi("SpellRare", { undercurl = true, sp = purple })
+
+  -- Code.
+  hi("Comment", { fg = faint, italic = true })
+  hi("Constant", { fg = orange })
+  hi("String", { fg = ok })
+  hi("Character", { fg = ok })
+  hi("Number", { fg = orange })
+  hi("Boolean", { fg = orange })
+  hi("Float", { fg = orange })
+  hi("Identifier", { fg = text })
+  hi("Function", { fg = accent })
+  hi("Statement", { fg = purple })
+  hi("Keyword", { fg = purple })
+  hi("Conditional", { fg = purple })
+  hi("Repeat", { fg = purple })
+  hi("Operator", { fg = col("textSoft") })
+  hi("Exception", { fg = purple })
+  hi("PreProc", { fg = cyan })
+  hi("Type", { fg = warn })
+  hi("StorageClass", { fg = purple })
+  hi("Structure", { fg = warn })
+  hi("Special", { fg = cyan })
+  hi("Delimiter", { fg = dim })
+  hi("Underlined", { fg = link, underline = true })
+  hi("Error", { fg = err })
+  hi("Todo", { fg = warn, bold = true })
+  hi("Added", { fg = ok })
+  hi("Removed", { fg = err })
+  hi("Changed", { fg = warn })
+  hi("DiagnosticError", { fg = err })
+  hi("DiagnosticWarn", { fg = warn })
+  hi("DiagnosticInfo", { fg = accent })
+  hi("DiagnosticHint", { fg = cyan })
+  hi("DiagnosticOk", { fg = ok })
+  hi("DiagnosticUnderlineError", { undercurl = true, sp = err })
+  hi("DiagnosticUnderlineWarn", { undercurl = true, sp = warn })
+  hi("DiagnosticUnderlineInfo", { undercurl = true, sp = accent })
+  hi("DiagnosticUnderlineHint", { undercurl = true, sp = cyan })
+
+  -- Markdown, as the wiki shows it.
+  hi("@markup.heading", { fg = accent, bold = true })
+  hi("@markup.strong", { fg = strong, bold = true })
+  hi("@markup.italic", { italic = true })
+  hi("@markup.strikethrough", { strikethrough = true })
+  hi("@markup.underline", { underline = true })
+  hi("@markup.link", { fg = link })
+  hi("@markup.link.label", { fg = link })
+  hi("@markup.link.url", { fg = link, underline = true })
+  hi("@markup.raw", { fg = col("textCode"), bg = cell })
+  hi("@markup.quote", { fg = dim, italic = true })
+  hi("@markup.list", { fg = accent })
+  hi("@markup.list.checked", { fg = ok })
+  hi("@markup.list.unchecked", { fg = dim })
+  for level = 1, 6 do hi("@markup.heading." .. level, { link = "@markup.heading" }) end
+  hi("markdownH1", { link = "@markup.heading" })
+  hi("markdownH2", { link = "@markup.heading" })
+  hi("markdownH3", { link = "@markup.heading" })
+  hi("markdownBold", { link = "@markup.strong" })
+  hi("markdownItalic", { link = "@markup.italic" })
+  hi("markdownCode", { link = "@markup.raw" })
+  hi("markdownLinkText", { link = "@markup.link" })
+  hi("markdownUrl", { link = "@markup.link.url" })
+
+  -- Diffs and commit messages, as the Repositories page shows them.
+  hi("DiffAdd", { bg = col("addBg") })
+  hi("DiffDelete", { fg = err, bg = col("delBg") })
+  hi("DiffChange", { bg = col("hunkBg") })
+  hi("DiffText", { bg = cellSel, bold = true })
+  hi("diffAdded", { fg = ok })
+  hi("diffRemoved", { fg = err })
+  hi("diffChanged", { fg = warn })
+  hi("diffLine", { fg = cyan })
+  hi("diffFile", { fg = strong, bold = true })
+  hi("@diff.plus", { fg = ok })
+  hi("@diff.minus", { fg = err })
+  hi("@diff.delta", { fg = warn })
+  hi("gitcommitSummary", { fg = strong, bold = true })
+  hi("gitcommitOverflow", { fg = err })
+  hi("gitcommitComment", { fg = faint, italic = true })
+  hi("gitcommitBranch", { fg = purple })
+  hi("gitcommitHeader", { fg = dim })
+  hi("gitcommitSelectedType", { fg = ok })
+  hi("gitcommitSelectedFile", { fg = ok })
+  hi("gitcommitDiscardedType", { fg = err })
+  hi("gitcommitDiscardedFile", { fg = err })
+  hi("gitcommitUntrackedFile", { fg = warn })
+
+  -- The terminal's colours.
+  vim.g.terminal_color_0 = col("bgDeep")
+  vim.g.terminal_color_1, vim.g.terminal_color_9 = err, col("errorHi")
+  vim.g.terminal_color_2, vim.g.terminal_color_10 = ok, col("okHi")
+  vim.g.terminal_color_3, vim.g.terminal_color_11 = warn, warn
+  vim.g.terminal_color_4, vim.g.terminal_color_12 = accent, link
+  vim.g.terminal_color_5, vim.g.terminal_color_13 = purple, purple
+  vim.g.terminal_color_6, vim.g.terminal_color_14 = cyan, cyan
+  vim.g.terminal_color_7, vim.g.terminal_color_15 = text, strong
+  vim.g.terminal_color_8 = ghost
+  pcall(vim.api.nvim_exec_autocmds, "ColorScheme", { pattern = "avamux", modeline = false })
+  return true
+end
+
 --- Puts line `top` at the top of the window showing `buf`.
 function M.scroll(buf, top)
   local win = vim.fn.bufwinid(buf)

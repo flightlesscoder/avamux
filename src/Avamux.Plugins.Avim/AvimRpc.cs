@@ -19,6 +19,17 @@ internal static class AvimRpc
                 if (argv.Length == 0) throw new ArgumentException("No command given.");
                 return ToLua(await context.RunAsync(argv).ConfigureAwait(false));
             }
+            case "avamux_colors":
+            {
+                // The theme is read on the UI thread; nvim waits for it.
+                var done = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                context.Post(() =>
+                {
+                    try { done.SetResult(AvimHost.ThemeColors(context)); }
+                    catch (Exception ex) { done.SetException(ex); }
+                });
+                return await done.Task.ConfigureAwait(false);
+            }
             case "avamux_complete":
             {
                 var line = args.Length > 0 ? args[0] as string ?? "" : "";

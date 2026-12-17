@@ -46,6 +46,19 @@ internal sealed class AvimSettings
     public bool HologramShim { get; set; }
     /// <summary>Files nvim reads go on avamux's recent list, to open in avim again (JSON "noteRecent").</summary>
     public bool NoteRecent { get; set; } = true;
+    /// <summary>
+    /// Neovim's colours (JSON "colors"): "own" (your config's), "avamux" (avamux's theme, following it as it changes) or
+    /// "clean" (avamux's theme in nvims started with --clean, your config's in the rest).
+    /// </summary>
+    public string Colors { get; set; } = "own";
+
+    /// <summary>Whether an nvim of <paramref name="profile"/> (null: the settings above) is coloured by avamux's theme.</summary>
+    public bool AvamuxColors(AvimProfile? profile) => Colors.Trim().ToLowerInvariant() switch
+    {
+        "avamux" => true,
+        "clean" => profile?.Clean ?? Clean,
+        _ => false,
+    };
 
     /// <summary>
     /// Other ways to start nvim, for avamux's places (<see cref="Places"/>): another nvim, config or arguments, such

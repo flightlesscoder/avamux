@@ -36,3 +36,14 @@ vim.api.nvim_create_autocmd("BufReadPost", {
     pcall(require("avamux").run, "recent", "add", vim.fn.fnamemodify(file, ":p"), "--as", "avim")
   end,
 })
+
+-- avamux's theme as the colours (Settings → avim → Colours), once the config has had its say.
+vim.api.nvim_create_autocmd("VimEnter", {
+  group = vim.api.nvim_create_augroup("avamux_theme", { clear = true }),
+  once = true,
+  callback = function()
+    local g = vim.g.avamux
+    if type(g) ~= "table" or g.scheme ~= "avamux" then return end
+    vim.schedule(function() pcall(require("avamux").theme) end)
+  end,
+})

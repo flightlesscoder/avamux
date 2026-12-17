@@ -26,6 +26,42 @@ internal sealed class AvimHost
         ParseHostKeys();
         Pool = new NvimPool(this);
         context.SettingsChanged += ApplyLookAll; // the terminal font may have changed
+        context.ThemeChanged += Recolour;
+    }
+
+    /// <summary>The nvims running now, with their profiles, for colouring them when the theme changes.</summary>
+    private readonly List<(NeovimSession Session, string Profile)> _live = [];
+
+    /// <summary>The theme tokens nvim is coloured with (Runtime/lua/avamux/init.lua's theme()).</summary>
+    internal static readonly string[] ColorTokens =
+    [
+        "bg", "bgDeep", "bgEditor", "bgSide", "panel", "panelHi", "cell", "cellSel", "line", "lineSoft", "lineStrong", "scroll",
+        "text", "textStrong", "textSoft", "textMute", "textCode", "dim", "faint", "ghost", "accent", "link", "linkHi", "onAccent",
+        "ok", "okHi", "warn", "error", "errorHi", "purple", "cyan", "orange", "addBg", "delBg", "hunkBg",
+    ];
+
+    /// <summary>The theme's colours by token, as #rrggbb. On the UI thread.</summary>
+    internal static Dictionary<string, object?> ThemeColors(IPluginContext context)
+    {
+        var colors = new Dictionary<string, object?>();
+        foreach (var token in ColorTokens)
+        {
+            var hex = context.ThemeColor(token).Trim().TrimStart('#');
+            if (hex.Length == 8) hex = hex[2..]; // #aarrggbb
+            if (hex.Length == 6) colors[token] = "#" + hex.ToLowerInvariant();
+        }
+        return colors;
+    }
+
+    /// <summary>The theme changed (or the setting did): nvims coloured by it are coloured again.</summary>
+    private void Recolour()
+    {
+        if (_live.Count == 0) return;
+        var colors = ThemeColors(_context);
+        foreach (var (session, profile) in _live.ToList())
+            if (session.State == SessionState.Running && Settings.AvamuxColors(Settings.Profile(profile)))
+                // Before VimEnter, nvim asks for the colours itself (Runtime/plugin/avamux.lua).
+                session.Api?.Channel.Notify("nvim_exec_lua", "if vim.v.vim_did_enter == 1 then require('avamux').theme(...) end", new object?[] { colors });
     }
 
     /// <summary>Where editors get their nvim (and the spares).</summary>
@@ -73,7 +109,10 @@ internal sealed class AvimHost
     /// </summary>
     public NeovimSession NewSession(string profile, string place)
     {
-        var session = new NeovimSession(Settings.StartOptions(_context.Processes.Start, shimLua: StartLua(place), profile: Settings.Profile(profile)), _context.Post);
+        var session = new NeovimSession(Settings.StartOptions(_context.Processes.Start, shimLua: StartLua(place, profile), profile: Settings.Profile(profile)), _context.Post);
+        var live = (session, profile);
+        _live.Add(live);
+        session.Ended += _ => _context.Post(() => _live.Remove(live));
         session.Log += m => _context.Log(m);
         session.RequestHandler = (m, a) => AvimRpc.HandleAsync(_context, m, a);
         session.Notified += (m, a) => AvimRpc.OnNotified(_context, m, a);
@@ -81,13 +120,14 @@ internal sealed class AvimHost
     }
 
     /// <summary>Lua for nvim's --cmd: the hologram shim (when on) and avamux's module.</summary>
-    private string StartLua(string place)
+    private string StartLua(string place, string profile)
     {
         var parts = new List<string>();
         try
         {
             parts.Add(Shims.Bootstrap(_runtime ??= Shims.ExtractRuntime(_context.DataDirectory), _context.Version, place));
             if (!Settings.NoteRecent) parts.Add("local t = vim.g.avamux t.recent = false vim.g.avamux = t");
+            if (Settings.AvamuxColors(Settings.Profile(profile))) parts.Add("local t = vim.g.avamux t.scheme = 'avamux' vim.g.avamux = t");
         }
         catch (Exception ex) { _context.Log("avim: avamux's Lua module could not be written: " + ex.Message); }
         if (Settings.HologramShim)
@@ -107,6 +147,7 @@ internal sealed class AvimHost
         ParseHostKeys();
         ApplyLookAll();
         Pool.Clear(); // spares were started with the old settings
+        Recolour();
         SettingsSaved?.Invoke();
     }
 

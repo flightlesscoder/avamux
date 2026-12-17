@@ -70,6 +70,18 @@ internal sealed class SettingsView : StackPanel
         Children.Add(Switch("hologram.nvim: use avim's copy", "For plugins that draw with hologram.nvim, such as pets.nvim: avim's copy works without a terminal " +
             "(nvim 0.12 or later). It is used in place of an installed hologram.nvim.", s.HologramShim, v => Edit(x => x.HologramShim = v)));
 
+        var colours = new ComboBox
+        {
+            MinWidth = 260,
+            ItemsSource = new[] { "Your config's", "avamux's theme", "avamux's theme with --clean" },
+            SelectedIndex = s.Colors.Trim().ToLowerInvariant() switch { "avamux" => 1, "clean" => 2, _ => 0 },
+        };
+        colours.SelectionChanged += (_, _) => Edit(x => x.Colors = colours.SelectedIndex switch { 1 => "avamux", 2 => "clean", _ => "own" });
+        Children.Add(look.Field("Colours", colours,
+            "avamux's theme colours nvim to match the rest of avamux (code, Markdown as in the wiki, diffs and commit messages), and follows it as it " +
+            "changes. With --clean: only nvims started --clean (a lean profile), so your own config keeps its colour scheme. A config can also call " +
+            "require(\"avamux\").theme()."));
+
         Children.Add(Switch("Files opened go on Recent", "Files nvim reads (:e, your file explorer, a picker) go on avamux's recent list, " +
             "and open in avim again from there.", s.NoteRecent, v => Edit(x => x.NoteRecent = v)));
 
