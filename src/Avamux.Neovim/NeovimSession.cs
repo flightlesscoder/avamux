@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avamux.Neovim.Grid;
+using Avamux.Neovim.Images;
 using Avamux.Neovim.Redraw;
 using Avamux.Neovim.Rpc;
 
@@ -32,10 +33,62 @@ public sealed class NeovimSession : IAsyncDisposable
     {
         Options = options;
         _dispatch = dispatch ?? (a => a());
+        Facts = new TerminalFacts(this);
+        // AVIM_TRACE_UI_SEND=<file>: appends what nvim sends to "the terminal" (<<) and avim's answers (>>), for debugging.
+        var trace = Environment.GetEnvironmentVariable("AVIM_TRACE_UI_SEND") is { Length: > 0 } t ? t : null;
+        Terminal = new KittyTerminal(Model.Images, Facts, reply =>
+        {
+            if (trace is not null) Trace(trace, ">> ", System.Text.Encoding.ASCII.GetBytes(reply));
+            Api?.Channel.Notify("nvim_ui_term_event", "termresponse", TermResponse(reply));
+        });
+        if (options.TerminalImages)
+            Model.TerminalOutput = data =>
+            {
+                if (trace is not null) Trace(trace, "<< ", data);
+                Terminal.Feed(data);
+            };
+    }
+
+    private static void Trace(string file, string dir, byte[] data)
+    {
+        var text = new System.Text.StringBuilder(dir);
+        foreach (var b in data.Length > 600 ? data[..600] : data)
+            text.Append(b switch { 0x1B => "\\e", 0x07 => "\\a", < 0x20 or >= 0x7F => $"\\x{b:x2}", _ => ((char)b).ToString() });
+        if (data.Length > 600) text.Append($"… ({data.Length} bytes)");
+        try { File.AppendAllText(file, text.Append('\n').ToString()); } catch (IOException) { }
+    }
+
+    /// <summary>What avim answers about itself as a terminal; the view keeps the cell size current.</summary>
+    public TerminalFacts Facts { get; }
+    /// <summary>The terminal avim pretends to be for ui_send output (only fed when <see cref="NvimStartOptions.TerminalImages"/>).</summary>
+    public KittyTerminal Terminal { get; }
+
+    /// <summary>
+    /// A terminal's reply as nvim's own terminal UI passes it on: OSC, DCS and APC replies lose their terminator
+    /// (ST or BEL; libtermkey strips it), so <c>TermResponse</c> handlers see the same text in avim as in a terminal.
+    /// </summary>
+    internal static string TermResponse(string reply)
+    {
+        if (reply.Length < 2 || reply[0] != '\x1b' || reply[1] is not (']' or 'P' or '_')) return reply;
+        if (reply.EndsWith("\x1b\\", StringComparison.Ordinal)) return reply[..^2];
+        if (reply.EndsWith('\a')) return reply[..^1];
+        return reply;
+    }
+
+    public sealed class TerminalFacts(NeovimSession session) : ITerminalFacts
+    {
+        public string Name => string.IsNullOrWhiteSpace(session.Options.TerminalName) ? "avim" : session.Options.TerminalName.Trim();
+        public string Version { get; set; } = typeof(NeovimSession).Assembly.GetName().Version?.ToString(3) ?? "0";
+        public (int W, int H) CellPixels { get; set; } = (10, 20);
+        public (int Cols, int Rows) GridCells => (session.Model.Grid.Width, session.Model.Grid.Height);
+        public int Foreground => session.Model.DefaultFg;
+        public int Background => session.Model.DefaultBg;
     }
 
     public NvimStartOptions Options { get; }
     public NeovimModel Model { get; } = new();
+    /// <summary>Whether this nvim has the ext_images UI events (and avim asked for them).</summary>
+    public bool ExtImages { get; private set; }
     public SessionState State { get; private set; } = SessionState.NotStarted;
     public SessionEnd? End { get; private set; }
     public NvimInstall? Install => _process?.Install;
@@ -83,7 +136,10 @@ public sealed class NeovimSession : IAsyncDisposable
         rpc.Start();
         try
         {
-            ChannelId = await Api.ChannelIdAsync().WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            var (channel, uiOptions) = await Api.ApiInfoAsync().WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            ChannelId = channel;
+            // nvim's proposed image events (neovim PR #41287): asked for whenever this nvim has them.
+            ExtImages = uiOptions.Contains("ext_images");
             await Api.SetVarAsync("avim_channel", ChannelId).ConfigureAwait(false);
             // Before attaching, so the first option_set can be told from nvim's own default.
             try
@@ -93,7 +149,10 @@ public sealed class NeovimSession : IAsyncDisposable
                     _dispatch(() => Model.GuiFontDefault = d);
             }
             catch (NvimException) { }
-            await Api.UiAttachAsync(Math.Max(cols, 2), Math.Max(rows, 2)).ConfigureAwait(false);
+            var extra = new Dictionary<string, object?>();
+            if (ExtImages) extra["ext_images"] = true;
+            if (Options.TerminalImages) extra["stdout_tty"] = true;
+            await Api.UiAttachAsync(Math.Max(cols, 2), Math.Max(rows, 2), extra).ConfigureAwait(false);
             State = SessionState.Running;
         }
         catch (Exception e) when (e is NvimException or TimeoutException)
@@ -164,6 +223,14 @@ public sealed class NeovimSession : IAsyncDisposable
     public void MarkInput()
     {
         Interlocked.CompareExchange(ref _inputStamp, Stopwatch.GetTimestamp(), 0);
+    }
+
+    /// <summary>Pastes text into nvim, in whatever mode it is in (nvim_paste).</summary>
+    public void Paste(string text)
+    {
+        if (State != SessionState.Running || Api is null || text.Length == 0) return;
+        MarkInput();
+        Api.Paste(text);
     }
 
     /// <summary>Sends keys (nvim notation).</summary>

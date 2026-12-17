@@ -50,9 +50,23 @@ internal sealed class SettingsView : StackPanel
         if (OperatingSystem.IsMacOS())
             Children.Add(Switch("Option is Alt (Meta)", "Option + a key goes to nvim as <M-…>, for mappings such as LazyVim's <A-j>. Off: Option types what the Mac gives it (å, and é after Option+e).",
                 s.MacOptionIsMeta, v => Edit(x => x.MacOptionIsMeta = v)));
+        if (!OperatingSystem.IsMacOS())
+            Children.Add(Switch("Ctrl+Shift+V pastes", "Ctrl+Shift+V and Shift+Insert paste the clipboard into nvim, as in a terminal: in any mode, the : command line included. Off: the keys go to nvim, for your own mappings.",
+                s.PasteKeys, v => Edit(x => x.PasteKeys = v)));
         Children.Add(look.Field("Keys avamux keeps", Text(string.Join(", ", s.HostKeys), "Ctrl+PageUp, Ctrl+PageDown",
             v => Edit(x => x.HostKeys = v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList())),
             "Not sent to nvim, separated by commas. The palette key and the boss key always stay with avamux. Every other key — F6, Ctrl+Tab, Shift+F10 — goes to nvim."));
+
+        Children.Add(Switch("Pictures from terminal plugins",
+            "avim tells nvim it is a terminal, answers its terminal questions and shows pictures sent with the kitty graphics protocol " +
+            "(vim.ui.img, snacks.nvim's images, hologram.nvim). Pictures sent with nvim's newer ext_images events show either way.",
+            s.Images, v => Edit(x => x.Images = v)));
+        Children.Add(look.Field("Terminal name", Text(s.TerminalName, "avim", v => Edit(x => x.TerminalName = v.Trim())),
+            "What avim answers when a plugin asks which terminal this is. kitty makes plugins that only know terminals by name treat avim as kitty."));
+        Children.Add(Switch("snacks.nvim: treat avim as kitty", "Sets SNACKS_KITTY=1 for nvim (unless Environment sets it), so snacks.nvim shows its images here.",
+            s.SnacksAsKitty, v => Edit(x => x.SnacksAsKitty = v)));
+        Children.Add(Switch("hologram.nvim: use avim's copy", "For plugins that draw with hologram.nvim, such as pets.nvim: avim's copy works without a terminal " +
+            "(nvim 0.12 or later). It is used in place of an installed hologram.nvim.", s.HologramShim, v => Edit(x => x.HologramShim = v)));
 
         host.SettingsSaved += Probe;
         DetachedFromVisualTree += (_, _) => host.SettingsSaved -= Probe;

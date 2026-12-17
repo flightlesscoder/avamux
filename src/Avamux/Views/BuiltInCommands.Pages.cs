@@ -347,21 +347,6 @@ internal static partial class BuiltInCommands
 
     // ---- windows (under o) ----
 
-    /// <summary>avamux's own windows that can be stepped through (not the palette or the which-key panel).</summary>
-    private static List<Window> StepWindows() =>
-        ((Avalonia.Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Windows ?? [])
-            .Where(w => w.IsVisible && w is not CommandPaletteWindow and not WhichKeyWindow && w.ShowInTaskbar).ToList();
-
-    private static void StepWindow(CommandContext c, int by)
-    {
-        var list = StepWindows();
-        if (list.Count < 2) return;
-        var i = Math.Max(0, list.IndexOf(c.Window));
-        var next = list[((i + by) % list.Count + list.Count) % list.Count];
-        if (next.WindowState == WindowState.Minimized) next.WindowState = WindowState.Normal;
-        next.Activate();
-    }
-
     private static IEnumerable<AppCommand> Windows() =>
     [
         AppCommand.Of("window.minimize", "Minimize the Window", "Window", Icons.WindowMinimize, "o m", c => c.Window.WindowState = WindowState.Minimized),
@@ -378,12 +363,20 @@ internal static partial class BuiltInCommands
         new()
         {
             Id = "window.next", Title = "Next avamux Window", Topic = "Window", Icon = Icons.ChevronRight, Keys = "o ]",
-            Run = c => { StepWindow(c, 1); return Task.CompletedTask; },
+            Run = c => { AppWindows.Step(c.Window, 1); return Task.CompletedTask; },
         },
         new()
         {
             Id = "window.previous", Title = "Previous avamux Window", Topic = "Window", Icon = Icons.ChevronLeft, Keys = "o [",
-            Run = c => { StepWindow(c, -1); return Task.CompletedTask; },
+            Run = c => { AppWindows.Step(c.Window, -1); return Task.CompletedTask; },
+        },
+        new()
+        {
+            Id = "window.switch", Title = "Switch to an avamux Window…", Topic = "Window", Icon = Icons.OpenInNew, Keys = "o l", PickTitle = "Which window?",
+            Words = ["windows", "list", "go to", "focus", "front"],
+            Pick = c => AppWindows.List().Select(w => new PickItem(AppWindows.Name(w), w,
+                ReferenceEquals(w, c.Window) ? "this window" : w.WindowState == WindowState.Minimized ? "minimized" : null)).ToList(),
+            Run = c => { if (c.Picked?.Value is Window w) AppWindows.Show(w); return Task.CompletedTask; },
         },
     ];
 }

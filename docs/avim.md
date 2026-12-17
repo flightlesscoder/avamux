@@ -43,15 +43,20 @@ Every key goes to nvim except:
 
 - the [palette key](command-palette.md) (Shift twice by default) and the [boss key](window.md), always;
 - the keys listed in **Keys avamux keeps** (`hostKeys`): `Ctrl+PageUp` and `Ctrl+PageDown` at first, so you can still
-  switch pages with them.
+  switch pages with them;
+- on Linux and Windows, `Ctrl+Shift+V` and `Shift+Insert`, which paste the clipboard as in a terminal: in every mode,
+  the `:` command line included, through nvim's own paste (so nvim needs no clipboard tool for it). Turn off
+  **Ctrl+Shift+V pastes** (`pasteKeys`) to have them go to nvim, for mappings of your own. Inside nvim, `Ctrl+R` then
+  `+` pastes the clipboard register on the command line too, when nvim has a clipboard tool.
 
 F6, Shift+F6, Ctrl+Tab, Ctrl+Shift+Tab, Shift+F10, the Menu key and Tab, which move between regions, open menus or
 leave editors elsewhere in avamux, all go to nvim on this page. Leave the page with the palette, the mouse, or a key in
-`hostKeys`.
+`hostKeys`. Super+` and Super+Shift+` (⌘` and ⇧⌘` on macOS) still move between avamux's windows; set
+`ui.windowCycleKeys` to false to have them reach nvim (see [The window](window.md#moving-between-avamuxs-windows)).
 
 On macOS, Cmd goes to nvim as `<D-…>`, apart from what the menu bar takes first: Cmd+O and Cmd+Shift+O
-(avamux's File menu), Cmd+Q, Cmd+H and Cmd+M. Unless your config maps them, Cmd+C and Cmd+X copy and cut a selection to
-the system clipboard, Cmd+V pastes it (in every mode, through nvim's own paste) and Cmd+A selects everything. Option
+(avamux's File menu), Cmd+Q, Cmd+H, Cmd+M and, while `ui.windowCycleKeys` is on, Cmd+` (the Window menu). Unless
+your config maps them, Cmd+C and Cmd+X copy and cut a selection to the system clipboard, Cmd+V pastes it (in every mode, through nvim's own paste) and Cmd+A selects everything. Option
 types what the Mac gives it (Option+a is å, Option+e then e is é); turn on **Option is Alt (Meta)** in the settings
 to have Option+j arrive as `<M-j>` instead, for mappings such as LazyVim's `<A-j>`. Option with the arrows, Return
 and the function keys is always `<M-…>`.
@@ -93,7 +98,12 @@ folder:
 | Font, Font size | `font`, `fontSize` | avim's own font (a list of families, the first one found is used). Empty and 0: the terminal's. |
 | Use 'guifont' | `useGuifont` | Whether nvim's `'guifont'` changes the font. |
 | Option is Alt (Meta) | `macOptionIsMeta` | macOS: Option + a key goes to nvim as `<M-…>` instead of typing a character. Shown on macOS only. |
+| Ctrl+Shift+V pastes | `pasteKeys` | Linux and Windows: Ctrl+Shift+V and Shift+Insert paste the clipboard into nvim (see [Keys](#keys)). On by default. |
 | Keys avamux keeps | `hostKeys` | Keys that do not go to nvim (`["Ctrl+PageUp", "Ctrl+PageDown"]`). |
+| Pictures from terminal plugins | `images` | avim acts as a terminal for what nvim and plugins send it: see [Pictures](#pictures). On by default. |
+| Terminal name | `terminalName` | What avim answers when asked which terminal it is (XTVERSION). Default `avim`. |
+| snacks.nvim: treat avim as kitty | `snacksAsKitty` | Sets `SNACKS_KITTY=1` for nvim, unless **Environment** sets it. On by default. |
+| hologram.nvim: use avim's copy | `hologramShim` | Loads avim's copy of hologram.nvim in place of yours: see [Pictures](#pictures). Off by default. |
 
 Changes to the font, the mouse and the keys apply at once. The rest apply when nvim starts again: **Restart nvim**
 does that (unsaved changes are lost), as does `avamux avim restart`, which also reads the file again after you edit it
@@ -107,6 +117,51 @@ found as in your terminal. **Environment** in the settings comes after all of th
 
 Your config can tell it runs in avim: `g:avim` is 1 from the start (`if vim.g.avim then … end`), and `g:avim_channel`
 is the RPC channel avim talks to nvim on.
+
+## Pictures
+
+avim shows pictures that nvim and its plugins send, in two ways.
+
+**As a terminal.** Plugins that draw pictures in a terminal use the kitty graphics protocol, and since nvim 0.12 they
+can send it to the UI with `nvim_ui_send()`. avim tells nvim it is a terminal (it attaches with `stdout_tty`), answers
+the questions nvim and plugins ask a terminal (the background colour, the cursor position, the terminal's name, the
+cell size in pixels), and shows what the kitty graphics protocol sends: pictures placed at the cursor and Unicode
+placeholders, PNG or raw pixels, sent directly, in chunks or as a file. This is what nvim 0.13's `vim.ui.img` uses,
+and `:checkhealth vim.health` then says "Graphics protocol: supported". Switch **Pictures from terminal plugins** off
+and nvim treats avim as a GUI again (no terminal output, no pictures from terminal plugins).
+
+**As GUI events.** nvim's pull request [#41287](https://github.com/neovim/neovim/pull/41287) proposes `ext_images`:
+`vim.ui.img` sends a GUI the picture and where it goes (`img_data`, `img_set`, `img_del`) instead of kitty codes. avim
+supports it, and asks for it when nvim offers it, so an nvim built from that branch draws its pictures through it.
+Released nvims do not have it yet.
+
+Plugins:
+
+- **`vim.ui.img`** (nvim 0.13 and later): works either way.
+- **[snacks.nvim](https://github.com/folke/snacks.nvim)'s images** (pictures in markdown and other files, image
+  files, previews in the picker): snacks recognises terminals by name, so **snacks.nvim: treat avim as kitty** sets
+  `SNACKS_KITTY=1` for nvim. snacks asks the terminal for its cell size only through the terminal device, so it
+  assumes 9×18 pixels in avim; pictures are sized for that.
+- **[hologram.nvim](https://github.com/edluffy/hologram.nvim)**, and what draws with it, such as
+  [pets.nvim](https://github.com/giusgad/pets.nvim): hologram writes to the terminal device directly, which a GUI
+  does not have, and fails. Switch on **hologram.nvim: use avim's copy**: avim then loads its own copy of hologram
+  (see `src/Avamux.Plugins.Avim/Shims/`) before your config, in place of yours. It sends its pictures with
+  `nvim_ui_send`, or with `vim.ui.img` when avim takes them as `ext_images` events. That needs nvim 0.12 or later.
+
+### What it looks like
+
+Taken in avim with the plugins as their authors ship them (snacks.nvim, pets.nvim and hologram.nvim, through avim's
+copy of hologram); the pictures were made for the purpose.
+
+| | |
+|---|---|
+| ![vim.ui.img pictures over :checkhealth, which says "Graphics protocol: supported"](screenshots/avim/01-vim-ui-img-and-checkhealth.png)<br>nvim 0.13: three `vim.ui.img` pictures, and `:checkhealth` finds the graphics protocol. | ![snacks.nvim drawing a markdown file's pictures below their links](screenshots/avim/02-snacks-markdown-pictures.png)<br>nvim 0.13: snacks.nvim draws a markdown file's pictures inline, with Unicode placeholders. |
+| ![snacks.nvim's file picker previewing a picture](screenshots/avim/03-snacks-picker-preview.png)<br>nvim 0.13: snacks.nvim's picker previews a picture. Its dimmed backdrop hides the pictures behind it (see below). | ![Five pets.nvim pets walking along the bottom of the window](screenshots/avim/04-pets-nvim.png)<br>nvim 0.13: pets.nvim, unchanged, with **hologram.nvim: use avim's copy** on. |
+| ![vim.ui.img pictures placed in a buffer, in the editor and on the screen](screenshots/avim/05-ext-images-placements.png)<br>nvim built from PR #41287: `vim.ui.img` pictures sent as `ext_images` events, in a buffer (it scrolls with the text), in the editor and on the screen. | ![snacks.nvim's markdown pictures and pets.nvim's pets on one screen](screenshots/avim/06-both-routes-at-once.png)<br>nvim built from PR #41287: both ways at once. snacks.nvim sends kitty codes, pets.nvim's pets come as `ext_images` events. |
+
+`avamux avim stats` has an `images` part: how many pictures avim holds, how many are placed, their size, and the
+last error. `AVIM_TRACE_UI_SEND=<file>` in avamux's environment writes what nvim sends as a terminal, and avim's
+answers, to that file.
 
 ## Quitting
 
@@ -140,8 +195,10 @@ with real key presses, a key reached the screen in about 9 ms (95th percentile 1
 - nvim's externalised UI (`ext_cmdline`, `ext_popupmenu`, `ext_messages`, `ext_multigrid`): nvim draws its command
   line, completion menu, messages and windows itself, in the grid.
 - Ligatures: each character is drawn in its cell, so `->` stays two characters.
-- Pictures: nvim 0.13's `vim.ui.img` (and image plugins) draw with the kitty graphics protocol, which only a terminal
-  has. `:checkhealth` says "Graphics protocol: not supported by this terminal" in avim, and pictures are not shown.
+- Pictures behind a blended float (`winblend`, such as snacks.nvim's picker backdrop) are not shown, as in a
+  terminal: blending changes the colour of their placeholder cells, and that colour names the picture.
+- Pictures: no sixel or iTerm2 image protocol, no kitty animation frames, and no shared-memory transfers. Pictures
+  placed with kitty codes stay where they were drawn until they are moved or deleted, as in a terminal.
 - avim is not restored after avamux restarts, and the session is not saved for you (`:mksession` and session plugins
   still work).
 

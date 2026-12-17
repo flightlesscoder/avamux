@@ -86,8 +86,14 @@ public static class WebViews
             if (web.TryGetPlatformHandle() is not IGtkWebViewPlatformHandle { WebKitWebView: var v } || v == IntPtr.Zero) return;
             view = v;
             _ = Browser.WebKitGtk.WatchPressesAsync(v, () => Avalonia.Threading.Dispatcher.UIThread.Post(() => { CloseMenus(); FocusNative(web); }));
-            // Keys typed into the page never reach the window, so the command palette's key is watched here too.
-            _ = Browser.WebKitGtk.WatchKeysAsync(v, (keyval, name, state, down) => CommandPalette.FromWebView(web, keyval, name, state, down));
+            // Keys typed into the page never reach the window, so the command palette's key is watched here too, and
+            // the window keys (Super+`) are taken before the page sees them.
+            _ = Browser.WebKitGtk.WatchKeysAsync(v, (keyval, name, state, down) =>
+            {
+                if (AppWindows.FromWebView(web, name, state, down)) return true;
+                CommandPalette.FromWebView(web, keyval, name, state, down);
+                return false;
+            });
         };
         web.AdapterDestroyed += (_, _) =>
         {

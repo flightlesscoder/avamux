@@ -10,7 +10,7 @@
 #
 # The startup suite starts the real app as a process (several times per scenario): time to first frame, to a first
 # terminal command, to the first wiki page and an edit rendered, plugins, the CLI, and shutting down. On Linux it runs
-# inside a virtual KWin session (kwin_wayland --virtual), so no window appears on your screen; AVAMUX_STARTUP_RUNS
+# inside a virtual KWin session (scripts/virtual-kwin.sh), so no window appears on your screen; AVAMUX_STARTUP_RUNS
 # sets how many starts each scenario measures (default 3).
 #
 # The report (a markdown table: time, memory allocated and held, process size, budget) goes to
@@ -56,22 +56,9 @@ fi
 if [[ -z "$only" || "$only" == "startup" ]]; then
   startup=(dotnet test tests/Avamux.Tests --no-build --filter "Category=Startup" --logger "console;verbosity=normal")
   if [[ "$desktop" == 0 && "$(uname -s)" == "Linux" ]] && command -v kwin_wayland > /dev/null; then
-    # A compositor of its own, drawing to memory, with its own Xwayland: the app's windows open there.
-    session="$(mktemp "${TMPDIR:-/tmp}/avamux-startup-session.XXXXXX")"
-    result="$session.status"
-    {
-      echo '#!/usr/bin/env bash'
-      echo "cd $(printf '%q' "$PWD")"
-      printf '%q ' "${startup[@]}"; echo
-      echo "echo \$? > $(printf '%q' "$result")"
-    } > "$session"
-    chmod +x "$session"
-    echo "Startup tests in a virtual display (kwin_wayland --virtual)…"
-    kwin_wayland --virtual --xwayland --socket "avamux-startup-$$" --width 1600 --height 1000 --no-lockscreen \
-      --exit-with-session "$session" 2> >(grep -v -E "^kwin|xkbcomp|^> |XKEYBOARD|Errors from xkbcomp|^$" >&2) || true
-    code="$(cat "$result" 2>/dev/null || echo 1)"
-    rm -f "$session" "$result"
-    [[ "$code" == 0 ]] || status=$code
+    # A compositor of its own, drawing to memory, with its own Xwayland and D-Bus: the app's windows open there.
+    echo "Startup tests in a virtual display (scripts/virtual-kwin.sh)…"
+    scripts/virtual-kwin.sh --socket "avamux-startup-$$" --size 1600x1000 -- "${startup[@]}" || status=$?
   else
     "${startup[@]}" || status=$?
   fi

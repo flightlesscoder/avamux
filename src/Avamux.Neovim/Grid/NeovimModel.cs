@@ -1,3 +1,4 @@
+using Avamux.Neovim.Images;
 using Avamux.Neovim.Redraw;
 
 namespace Avamux.Neovim.Grid;
@@ -18,6 +19,8 @@ public enum ModelChanges
     Size = 256,
     Bell = 512,
     Folder = 1024,
+    /// <summary>Images or their placements changed (applied at a flush), or an image finished decoding.</summary>
+    Images = 2048,
 }
 
 /// <summary>
@@ -30,6 +33,10 @@ public sealed class NeovimModel
     private readonly Dictionary<string, int> _groups = new();
 
     public GridModel Grid { get; } = new();
+    /// <summary>The images nvim placed (ext_images events; the kitty route feeds the same scene).</summary>
+    public ImageScene Images { get; } = new();
+    /// <summary>Bytes nvim wrote for "the terminal" (ui_send), handed on as they arrive; set by the session.</summary>
+    public Action<byte[]>? TerminalOutput { get; set; }
     public int CursorRow { get; private set; }
     public int CursorCol { get; private set; }
     public int DefaultFg { get; private set; } = 0xFFFFFF;
@@ -141,11 +148,45 @@ public sealed class NeovimModel
                     case SignalKind.MouseOn: MouseEnabled = true; return ModelChanges.Mouse;
                     case SignalKind.MouseOff: MouseEnabled = false; return ModelChanges.Mouse;
                     case SignalKind.Bell or SignalKind.VisualBell: return ModelChanges.Bell;
-                    case SignalKind.Flush: Flushes++; return ModelChanges.None;
+                    case SignalKind.Flush:
+                        Flushes++;
+                        if (!Images.Commit()) return ModelChanges.None;
+                        MarkPlaceholderRows();
+                        return ModelChanges.Images;
                 }
+                return ModelChanges.None;
+            case ImgData d:
+                Images.PutImage(new ImageKey(ImageRoute.Ext, d.Id), new StoredImage(d.Data));
+                return ModelChanges.None;
+            case ImgSet p:
+            {
+                var key = new ImageKey(ImageRoute.Ext, p.Id);
+                if (p.Virtual) Images.PlaceVirtual(new VirtualPlacement(key, 0, Math.Max(1, p.Width ?? 1), Math.Max(1, p.Height ?? 1)));
+                else Images.PlaceDirect(new DirectPlacement(key, 0, p.Row, p.Col, p.Width, p.Height, p.ZIndex));
+                return ModelChanges.None;
+            }
+            case ImgDel d:
+                Images.RemoveImage(new ImageKey(ImageRoute.Ext, d.Id));
+                return ModelChanges.None;
+            case UiSend u:
+                TerminalOutput?.Invoke(u.Data);
                 return ModelChanges.None;
             default:
                 return ModelChanges.None;
+        }
+    }
+
+    /// <summary>Marks the rows holding placeholder cells for repainting (their images changed).</summary>
+    public void MarkPlaceholderRows()
+    {
+        for (var r = 0; r < Grid.Height; r++)
+        {
+            for (var c = 0; c < Grid.Width; c++)
+            {
+                if (!Placeholders.Is(Grid.Text(r, c))) continue;
+                Grid.MarkDirty(r);
+                break;
+            }
         }
     }
 

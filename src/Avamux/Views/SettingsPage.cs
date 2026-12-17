@@ -133,6 +133,9 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["repositories.logCount"] = ("Commits shown", "How many recent commits the history lists."),
         ["ui.startPage"] = ("Start page", "Page shown when avamux starts."),
         ["ui.taskbarAlert"] = ("Taskbar alerts", "Flash or badge the taskbar icon when something needs attention while avamux is in the background."),
+        ["ui.windowCycleKeys"] = ("Window keys", OperatingSystem.IsMacOS()
+            ? "⌘` brings forward avamux's next window and ⇧⌘` the previous one, wherever the keyboard is (the Window menu shows them). Off: the keys go to what has the keyboard, such as a terminal or avim."
+            : "Super+` (the Windows key on Windows) brings forward avamux's next window and Super+Shift+` the previous one, wherever the keyboard is. Off: the keys go to what has the keyboard, such as a terminal or avim."),
         ["ui.bossKey"] = ("Boss key", "Swaps the window for the boss screen and back (Esc also brings avamux back). Written like Ctrl+Shift+B or F12; empty turns it off."),
         ["ui.commandPaletteKey"] = ("Command palette key", "Opens the command palette from anywhere, terminals included: Shift Shift (press Shift twice quickly), Ctrl Ctrl, Alt Alt, Cmd Cmd, or a shortcut such as Ctrl+Shift+P (Cmd+Shift+P on a Mac). Empty turns it off."),
         ["ui.commandPaletteMode"] = ("Command palette key opens", "palette: type to find a page or an action. whichKey: a menu of keys at the bottom of the window, one level at a time (w, then v, splits the wiki right); Space in it searches instead."),

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.TextInput;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -32,6 +33,8 @@ public sealed class NeovimView : Control
     private RowPainter? _painter;
     private SKPicture?[] _rows = [];
     private SKPicture? _cursor;
+    private SKPicture? _overlay;
+    private long _overlayVersion = -1;
     private bool _cursorOn = true;
     private int _blinkPhase; // 0 wait, 1 on, 2 off
     private (int Cols, int Rows) _sentSize;
@@ -141,6 +144,30 @@ public sealed class NeovimView : Control
     }
     private bool _mouseEnabled = true;
 
+    /// <summary>
+    /// Ctrl+Shift+V and Shift+Insert paste the clipboard into nvim (in any mode, the command line included), as in a
+    /// terminal. Not on macOS, where Cmd+V is mapped in nvim (<see cref="MacKeys"/>).
+    /// </summary>
+    public bool PasteKeys { get; set; } = true;
+
+    /// <summary>Whether the key is one of the paste keys (<see cref="PasteKeys"/>).</summary>
+    public static bool IsPasteKey(Key key, KeyModifiers mods, bool macOS) =>
+        !macOS && ((key == Key.V && mods == (KeyModifiers.Control | KeyModifiers.Shift)) || (key == Key.Insert && mods == KeyModifiers.Shift));
+
+    private async Task PasteClipboardAsync()
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            var text = await clipboard.TryGetTextAsync();
+            if (!string.IsNullOrEmpty(text)) _session?.Paste(text);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine("avim: paste failed: " + ex.Message);
+        }
+    }
+
     /// <summary>Keys that stay with the host: return true and the key is neither sent nor marked handled.</summary>
     public Func<KeyEventArgs, bool>? HostKeyFilter { get; set; }
 
@@ -170,10 +197,17 @@ public sealed class NeovimView : Control
     /// <summary>Shows a session that is (or will be) started elsewhere.</summary>
     public void Attach(NeovimSession session)
     {
-        if (_session is not null) _session.Redrawn -= OnRedrawn;
+        if (_session is not null)
+        {
+            _session.Redrawn -= OnRedrawn;
+            _session.Model.Images.ImageReady -= OnImageReady;
+        }
         _session = session;
         session.Redrawn += OnRedrawn;
+        session.Model.Images.ImageReady += OnImageReady;
         _rows = [];
+        _overlay = null;
+        _overlayVersion = -1;
         _cursor = null;
         _sentSize = default;
         _activeGuiFont = "";
@@ -209,6 +243,11 @@ public sealed class NeovimView : Control
         for (var r = 0; r < grid.Height; r++)
             if (grid.IsDirty(r) || _rows[r] is null) _rows[r] = _painter.Paint(model, r, width);
         grid.ClearDirty();
+        if (model.Images.Version != _overlayVersion || (changes & (ModelChanges.Size | ModelChanges.Font)) != 0)
+        {
+            _overlayVersion = model.Images.Version;
+            _overlay = model.Images.Direct.Count == 0 ? null : _painter.PaintOverlay(model, width, grid.Height * _fonts.CellHeight);
+        }
         _cursor = _painter.PaintCursor(model, IsFocused);
         if ((changes & (ModelChanges.Cursor | ModelChanges.Mode | ModelChanges.Cells)) != 0) RestartBlink();
         if ((changes & ModelChanges.Cursor) != 0) CursorMoved();
@@ -216,6 +255,15 @@ public sealed class NeovimView : Control
         _drawStamp = _session!.TakeAppliedInputStamp();
         InvalidateVisual();
     }
+
+    /// <summary>An image finished decoding (on the thread pool): repaint what shows it.</summary>
+    private void OnImageReady(Images.ImageKey key) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_session?.Model is not { } m) return;
+        m.Images.MarkDecoded();
+        m.MarkPlaceholderRows();
+        OnRedrawn(ModelChanges.Images);
+    }, DispatcherPriority.Render);
 
     private void ApplyGuiFont(NeovimModel model)
     {
@@ -243,8 +291,10 @@ public sealed class NeovimView : Control
         var spec = CurrentSpec(_session?.Model);
         var lineSpace = _session?.Model.LineSpace ?? 0;
         _fonts = new FontSet(spec, Scale, lineSpace);
+        if (_session is not null) _session.Facts.CellPixels = (_fonts.CellWidth, _fonts.CellHeight);
         _painter = new RowPainter(_fonts);
         _rows = new SKPicture?[_rows.Length];
+        _overlayVersion = -1;
         _session?.Model.Grid.MarkAllDirty();
         if (_session?.State == SessionState.Running)
         {
@@ -270,10 +320,10 @@ public sealed class NeovimView : Control
         _drawStamp = 0;
         var preedit = _preeditPicture;
         context.Custom(new GridDrawOp(new Rect(Bounds.Size), (SKPicture?[])_rows.Clone(), _fonts.CellWidth, _fonts.CellHeight, _fonts.Scale,
-            RowPainter.Color(bg), preedit ?? (showCursor ? _cursor : null), model.CursorRow, model.CursorCol, stamp, _session.Latency));
+            RowPainter.Color(bg), _overlay, preedit ?? (showCursor ? _cursor : null), model.CursorRow, model.CursorCol, stamp, _session.Latency));
     }
 
-    private sealed class GridDrawOp(Rect bounds, SKPicture?[] rows, int cellW, int cellH, double scale, SKColor bg, SKPicture? cursor, int cursorRow, int cursorCol, long stamp, LatencyStats stats) : ICustomDrawOperation
+    private sealed class GridDrawOp(Rect bounds, SKPicture?[] rows, int cellW, int cellH, double scale, SKColor bg, SKPicture? overlay, SKPicture? cursor, int cursorRow, int cursorCol, long stamp, LatencyStats stats) : ICustomDrawOperation
     {
         private int _drawn;
         public Rect Bounds => bounds;
@@ -294,6 +344,7 @@ public sealed class NeovimView : Control
                 canvas.DrawRect(0, 0, (float)Math.Ceiling(bounds.Width * scale), (float)Math.Ceiling(bounds.Height * scale), paint);
             for (var r = 0; r < rows.Length; r++)
                 if (rows[r] is { } pic) canvas.DrawPicture(pic, 0, r * cellH);
+            if (overlay is not null) canvas.DrawPicture(overlay);
             if (cursor is not null) canvas.DrawPicture(cursor, cursorCol * cellW, cursorRow * cellH);
             canvas.Restore();
             stats.AddRender(Stopwatch.GetElapsedTime(started));
@@ -412,6 +463,13 @@ public sealed class NeovimView : Control
         _swallowText = false;
         if (_session?.State != SessionState.Running) { base.OnKeyDown(e); return; }
         if (HostKeyFilter?.Invoke(e) == true) { base.OnKeyDown(e); return; }
+        if (PasteKeys && IsPasteKey(e.Key, e.KeyModifiers, OperatingSystem.IsMacOS()))
+        {
+            e.Handled = true;
+            _ = PasteClipboardAsync();
+            RestartBlink();
+            return;
+        }
         var r = KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol, OperatingSystem.IsLinux(),
             OperatingSystem.IsMacOS() ? (MacOptionIsMeta ? KeyTranslator.MacOption.Meta : KeyTranslator.MacOption.Types) : null);
         if (r.Keys is null) { base.OnKeyDown(e); return; }
@@ -521,6 +579,7 @@ public sealed class NeovimView : Control
         if (_fonts is null) return bmp;
         for (var r = 0; r < _rows.Length; r++)
             if (_rows[r] is { } pic) canvas.DrawPicture(pic, 0, r * _fonts.CellHeight);
+        if (_overlay is not null) canvas.DrawPicture(_overlay);
         if (_cursor is not null && _session is { } s) canvas.DrawPicture(_cursor, s.Model.CursorCol * _fonts.CellWidth, s.Model.CursorRow * _fonts.CellHeight);
         return bmp;
     }

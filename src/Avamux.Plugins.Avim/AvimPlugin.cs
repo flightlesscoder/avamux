@@ -168,7 +168,7 @@ public sealed class AvimPlugin : IAvamuxPlugin
         yield return new PluginCommand
         {
             Name = "avim stats",
-            Help = "Key-to-screen figures in milliseconds: input to the flush applied, to the frame drawn, and drawing a frame.",
+            Help = "Key-to-screen figures in milliseconds: input to the flush applied, to the frame drawn, and drawing a frame; and the pictures nvim sent.",
             Params = [PluginCommandParam.Switch("reset", "Start counting afresh.")],
             Run = a => host.OnUiValue<JsonNode?>(() =>
             {
@@ -176,7 +176,13 @@ public sealed class AvimPlugin : IAvamuxPlugin
                 if (a.Flag("reset")) { s.Latency.Reset(); return "Reset."; }
                 var (applied, drawn, render) = s.Latency.Snapshot();
                 static JsonObject J(LatencyStats.Summary x) => new() { ["count"] = x.Count, ["median"] = Math.Round(x.Median, 2), ["p95"] = Math.Round(x.P95, 2), ["max"] = Math.Round(x.Max, 2) };
-                return new JsonObject { ["inputToApplied"] = J(applied), ["inputToDrawn"] = J(drawn), ["frameRender"] = J(render), ["flushes"] = s.Model.Flushes };
+                var img = s.Model.Images;
+                var images = new JsonObject
+                {
+                    ["extImages"] = s.ExtImages, ["count"] = img.ImageCount, ["direct"] = img.Direct.Count, ["encodedKB"] = img.EncodedBytes / 1024,
+                    ["decodedMB"] = Math.Round(img.DecodedBytes / 1048576.0, 1), ["lastDecodeMs"] = Math.Round(img.LastDecodeMs, 1), ["lastError"] = img.LastError,
+                };
+                return new JsonObject { ["inputToApplied"] = J(applied), ["inputToDrawn"] = J(drawn), ["frameRender"] = J(render), ["flushes"] = s.Model.Flushes, ["images"] = images };
             }),
         };
     }
