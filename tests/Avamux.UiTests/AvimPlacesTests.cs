@@ -1,3 +1,4 @@
+extern alias data;
 extern alias avim;
 
 using Avalonia.Headless.XUnit;
@@ -331,6 +332,77 @@ public sealed class AvimPlacesTests
             popup?.Close();
             window.Close();
             try { await services.DisposeAsync(); } catch { }
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task A_query_is_written_in_avim_run_from_it_and_completes_the_schema_names()
+    {
+        if (Nvim is null) return;
+        var root = Path.Combine(Path.GetTempPath(), "avamux-avim-data-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(Path.Combine(root, "home"));
+        var services = new Avamux.Core.AppServices(new Avamux.Core.AppPaths(Path.Combine(root, "data"), Path.Combine(root, "home"), root));
+        typeof(App).GetProperty(nameof(App.Services))!.SetValue(null, services);
+        var db = Path.Combine(root, "fruit.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + db))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "create table fruits (name text, colour text); insert into fruits values ('apple', 'red'), ('banana', 'yellow');";
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        services.Plugins.AddBuiltIn(() => new data::Avamux.Plugins.Data.DataPlugin());
+        UseAvim(services, EditorPlaces.Data);
+        var entry = services.Plugins.Get("data");
+        var context = entry.GetType().GetProperty("Context", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!.GetValue(entry)!;
+        var page = (Avalonia.Controls.Control)((List<PluginPage>)context.GetType().GetProperty("Pages")!.GetValue(context)!).Single().CreateView!();
+        var plugin = (data::Avamux.Plugins.Data.DataPlugin)page.GetType().GetField("_plugin", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(page)!;
+        plugin.Store.Put(new data::Avamux.Plugins.Data.DataConnection { Name = "Fruit", Kind = "sqlite", ConnectionString = "Data Source=" + db });
+        var window = new Avalonia.Controls.Window { Width = 1200, Height = 800, Content = page };
+        window.Show();
+        try
+        {
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var type = page.GetType();
+            AvimEditor? Other() => type.GetField("_other", flags)!.GetValue(page) as AvimEditor;
+            var editor = (AvaloniaEdit.TextEditor)type.GetField("_editor", flags)!.GetValue(page)!;
+            Pump(() => Other() is { IsOpen: true }, what: "avim never opened the query");
+            var e = Other()!;
+            Assert.Equal("sql", e.Session.Api!.ExecLuaAsync("return vim.bo.filetype").Result);
+
+            // The schema's names complete (omni completion).
+            Pump(() => (e.Session.Api!.ExecLuaAsync("return #(vim.b.avamux_words or {})").Result is { } n) && Avamux.Neovim.Rpc.MsgPack.ToLong(n) >= 3, what: "the schema's names never reached nvim");
+            var found = (object?[])e.Session.Api!.ExecLuaAsync("return vim.tbl_map(function(w) return w.word end, require('avamux').complete(0, 'fr'))").Result!;
+            Assert.Equal(["fruits"], found.Select(x => (string)x!));
+            found = (object?[])e.Session.Api!.ExecLuaAsync("return vim.tbl_map(function(w) return w.word end, require('avamux').complete(0, 'COL'))").Result!;
+            Assert.Equal(["colour"], found.Select(x => (string)x!));
+
+            // Two statements; Ctrl+Enter on the second runs only that one.
+            e.Session.Input(":%d<CR>iselect name from fruits where colour = 'red';<CR>select count(*) as n from fruits;<Esc>");
+            Pump(() => editor.Text.Contains("count(*)"), what: "the page's editor never got the text: " + editor.Text);
+            e.Session.Input("<C-CR>");
+            var results = (Avalonia.Controls.TabControl)type.GetField("_results", flags)!.GetValue(page)!;
+            Pump(() => results.Items.OfType<Avalonia.Controls.TabItem>().Any(t => t.Header as string == "Result"), what: "nothing ran");
+            var grid = results.Items.OfType<Avalonia.Controls.TabItem>().First(t => t.Header as string == "Result").Content!;
+            var table = ((data::Avamux.Plugins.Data.ResultGrid)grid).Table;
+            Assert.Equal("n", table.Columns[0].ColumnName);
+            Assert.Equal(2L, Convert.ToInt64(table.Rows[0][0]));
+
+            // :q (no :w needed: the draft is kept as it changes) puts the page's own editor back, with the text, and says so.
+            Pump(() => !(bool)e.Session.Api!.ExecLuaAsync("return vim.bo.modified").Result!, what: "the draft was never kept");
+            e.Session.Input(":q<CR>");
+            Pump(() => Other() is null, what: "the page kept avim after :q");
+            Assert.Contains("count(*)", editor.Text);
+            Assert.True(((Avalonia.Controls.Border)type.GetField("_strip", flags)!.GetValue(page)!).IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            (page as IDisposable)?.Dispose();
+            try { await services.DisposeAsync(); } catch { }
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { Directory.Delete(root, true); } catch { }
         }
     }

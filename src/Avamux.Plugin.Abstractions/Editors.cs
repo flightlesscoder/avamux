@@ -115,7 +115,15 @@ public interface IEditorExtras
     Task<(int Start, int Length)?> SelectionAsync();
     /// <summary>Selects text by offsets (length 0: puts the cursor there).</summary>
     void Select(int start, int length);
+    /// <summary>
+    /// Words the editor offers to complete, each with what it is ("table", "column"): a database's names for a query.
+    /// In avim they are the buffer's omni completion (Ctrl+X Ctrl+O). Replaces the words given before.
+    /// </summary>
+    void Complete(IReadOnlyList<EditorWord> words) { }
 }
+
+/// <summary>A word an editor can complete (<see cref="IEditorExtras.Complete"/>), and what it is.</summary>
+public sealed record EditorWord(string Word, string Kind = "");
 
 /// <summary>How an editor was closed from inside (Neovim's quit commands), for the place to act on.</summary>
 public enum EditorClose

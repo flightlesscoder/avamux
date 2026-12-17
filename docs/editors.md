@@ -21,8 +21,9 @@ Places in avamux that edit text can each use their own editor: avamux's built-in
 built-in one.
 
 So far `avamux edit`, the wiki ([Editing in avim](wiki.md#editing-in-avim)), the commit window
-([Repositories](repositories.md#changes)), the merge tool's result ([Merge tool](merge-tool.md)) and other boxes
-([below](#other-multi-line-boxes)) use this setting; the other places follow as they are switched over to it.
+([Repositories](repositories.md#changes)), the merge tool's result ([Merge tool](merge-tool.md)), the Data plugin's
+queries ([Writing queries in avim](data.md#writing-queries-in-avim)) and other boxes ([below](#other-multi-line-boxes))
+use this setting; the other places follow as they are switched over to it.
 
 ## Other multi-line boxes
 

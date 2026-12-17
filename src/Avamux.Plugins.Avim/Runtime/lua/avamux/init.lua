@@ -129,8 +129,8 @@ end
 M.range = range
 
 --- Asks the place to act (EditorRequest.Actions); true when it did.
-function M.action(id, name, arg)
-  local ok, res = pcall(M.request, "avamux_action", id, name, arg or "", range())
+function M.action(id, name, arg, r)
+  local ok, res = pcall(M.request, "avamux_action", id, name, arg or "", r or range())
   if not ok then vim.notify("avamux: " .. tostring(res), vim.log.levels.ERROR) return false end
   return res == true
 end
@@ -140,6 +140,13 @@ local styles = {
   ["1"] = "heading1", ["2"] = "heading2", ["3"] = "heading3", ["-"] = "bullet", n = "numbered", x = "task",
   q = "quote", C = "codeblock",
 }
+
+--- The lines a command was given (`:'<,'>AvamuxRun`, `:%AvamuxRun`), as a range; nil without one.
+local function cmd_range(o)
+  if not o or (o.range or 0) == 0 then return nil end
+  local last = vim.api.nvim_buf_get_lines(0, o.line2 - 1, o.line2, false)[1] or ""
+  return { o.line1, 0, o.line2, #last }
+end
 
 local function map_actions(buf, id, actions)
   local has = {}
@@ -158,7 +165,7 @@ local function map_actions(buf, id, actions)
     for key, style in pairs(styles) do
       map({ "n", "x" }, "<localleader>" .. key, function() M.action(id, "format", style) end, "avamux: " .. style)
     end
-    vim.api.nvim_buf_create_user_command(buf, "AvamuxFormat", function(o) M.action(id, "format", o.args) end, {
+    vim.api.nvim_buf_create_user_command(buf, "AvamuxFormat", function(o) M.action(id, "format", o.args, cmd_range(o)) end, {
       nargs = 1, range = true, desc = "Format the selection as markdown",
       complete = function() local l = {} for _, v in pairs(styles) do l[#l + 1] = v end table.sort(l) return l end,
     })
@@ -169,7 +176,7 @@ local function map_actions(buf, id, actions)
   end
   if has.run then
     map({ "n", "x", "i" }, "<C-CR>", function() M.action(id, "run") end, "avamux: run")
-    vim.api.nvim_buf_create_user_command(buf, "AvamuxRun", function() M.action(id, "run") end, { range = true, desc = "Run it in avamux" })
+    vim.api.nvim_buf_create_user_command(buf, "AvamuxRun", function(o) M.action(id, "run", nil, cmd_range(o)) end, { range = true, desc = "Run it in avamux" })
   end
 end
 
@@ -190,6 +197,31 @@ function M.select(buf, sl, sc, el, ec)
       pcall(vim.api.nvim_win_set_cursor, win, { math.min(el, count), ec })
     end
   end)
+end
+
+--- Words to complete in `buf` ({ { word, kind }, … }: a database's tables and columns), as its omni completion
+--- (Ctrl+X Ctrl+O, or a completion plugin's omni source).
+function M.words(buf, words)
+  if not vim.api.nvim_buf_is_valid(buf) then return end
+  vim.b[buf].avamux_words = words
+  vim.bo[buf].omnifunc = "v:lua.require'avamux'.complete"
+end
+
+--- The omnifunc of a buffer avamux gave words to: those starting with what is before the cursor (case ignored).
+function M.complete(findstart, base)
+  if findstart == 1 then
+    local line = vim.api.nvim_get_current_line()
+    local start = vim.fn.col(".") - 1
+    while start > 0 and line:sub(start, start):match("[%w_$]") do start = start - 1 end
+    return start
+  end
+  local out, low = {}, base:lower()
+  for _, w in ipairs(vim.b.avamux_words or {}) do
+    if w[1]:sub(1, #low):lower() == low then
+      out[#out + 1] = { word = w[1], menu = w[2] ~= "" and w[2] or nil, icase = 1, dup = 1 }
+    end
+  end
+  return out
 end
 
 --- Puts line `top` at the top of the window showing `buf`.

@@ -194,7 +194,12 @@ editor.Failed += why => …;                                     // Neovim crash
 ```
 
 `IEmbeddedEditor` has the text (`Text`, `TextChanged`, `SelectedText`, `ReplaceSelection`), `IsModified` and
-`MarkSaved`, `IsReadOnly` and `Focus`. Dispose it when done. See [Editors](editors.md).
+`MarkSaved`, `IsReadOnly` and `Focus`; `Reload(request)` gives it other text (another file, another type) without
+making a new one. Dispose it when done. An editor that is also `IEditorExtras` (avim's) offers more: actions asked for
+from inside it (`EditorRequest.Actions`, such as `run` for Ctrl+Enter, handled by `ActionHandler`), its selection as
+offsets (`SelectionAsync`, `Select`), scrolling (`ScrollTo`, `ViewMoved`) and words to complete (`Complete`, such as a
+database's names). `context.ChosenEditor(place)` says which editor a place uses without making one, for a place that
+keeps its own unless another is chosen, as the Data page does. See [Editors](editors.md).
 
 ### What the context offers
 

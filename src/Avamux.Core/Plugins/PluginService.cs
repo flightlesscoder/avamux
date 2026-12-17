@@ -831,6 +831,8 @@ internal sealed class PluginContext : IPluginContext
 
     public IEmbeddedEditor CreateEditor(EditorRequest request) => _app.Editors.Create(request);
 
+    public string ChosenEditor(string place) => _app.Editors.For(place)?.Id ?? Editing.EditorService.BuiltInId;
+
     public void AddToolPack(AiToolPack pack)
     {
         ArgumentNullException.ThrowIfNull(pack);

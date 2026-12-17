@@ -178,6 +178,7 @@ internal sealed class AvimEditor : IEmbeddedEditor, IEditorExtras
             _buf = MsgPack.ToLong(r?.ElementAtOrDefault(0), -1);
             // Text set while the buffer was being made goes to nvim now.
             if (wanted != _sync.Text) Text = wanted;
+            SendWords();
         }
         catch (Exception ex)
         {
@@ -337,6 +338,19 @@ internal sealed class AvimEditor : IEmbeddedEditor, IEditorExtras
 
     public Func<EditorAction, bool>? ActionHandler { get; set; }
     public event Action<int, int>? ViewMoved;
+
+    private object?[]? _words;
+
+    public void Complete(IReadOnlyList<EditorWord> words)
+    {
+        _words = words.Select(w => (object?)new object?[] { w.Word, w.Kind }).ToArray();
+        SendWords();
+    }
+
+    private void SendWords()
+    {
+        if (IsOpen && _words is not null) _session.Api?.Channel.Notify("nvim_exec_lua", "require('avamux').words(...)", new object?[] { _buf, _words });
+    }
 
     public void ScrollTo(int topLine)
     {

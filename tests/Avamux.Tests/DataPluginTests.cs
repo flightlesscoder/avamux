@@ -138,4 +138,20 @@ public sealed class DataPluginTests : IDisposable
         Assert.True(truncated);
         Assert.Equal("a", Assert.Single(list.Rows.Cast<DataRow>())["value"]);
     }
+
+    [Theory]
+    [InlineData("select 1;\nselect 2;", 3, "select 1")]
+    [InlineData("select 1;\nselect 2;", 12, "select 2")]
+    [InlineData("select 1;\nselect 2;\n\n", 20, "select 2")]             // in the blank after the last: that one
+    [InlineData("select 'a;b' as x;\nselect 2", 5, "select 'a;b' as x")]  // a ';' in quotes does not split
+    [InlineData("select 1 -- one; two\n;select 2", 2, "select 1 -- one; two")]
+    [InlineData("/* ; */ select 1; select 2", 22, "select 2")]
+    [InlineData("select \"a;\"\"b\" from t", 3, "select \"a;\"\"b\" from t")]
+    [InlineData("select 1", 0, "select 1")]
+    public void The_statement_under_the_cursor_is_found_between_the_semicolons_that_end_statements(string text, int offset, string expected)
+    {
+        var (start, length) = SqlStatements.At(text, offset);
+        Assert.Equal(expected, text.Substring(start, length));
+    }
 }
+
