@@ -38,6 +38,13 @@ public sealed class AppHost(MainWindow window, IClassicDesktopStyleApplicationLi
 
     public void OpenFiles(IReadOnlyList<string> paths, string? action) => Views.OpenFiles.Open(paths, action);
 
+    public async Task<EditOutcome> EditFileAsync(string path, int line, bool wait)
+    {
+        Task<EditOutcome>? closed = null;
+        await Dispatcher.UIThread.InvokeAsync(() => { closed = Views.EditorWindow.Show(path, line); });
+        return wait ? await closed! : EditOutcome.Open;
+    }
+
     public void OpenDiskMap(string scanId) => Ui(() =>
     {
         if (App.Services.Disks.Find(scanId) is { } scan) Views.DiskMapWindow.Open(scan, start: false);

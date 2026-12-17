@@ -103,8 +103,16 @@ public sealed class NeovimSession : IAsyncDisposable
     public event Action<SessionEnd>? Ended;
     /// <summary>Unhandled redraw event names and other notes worth a log line.</summary>
     public event Action<string>? Log;
-    /// <summary>nvim's requests to avim (rpcrequest(g:avim_channel, …)); the MVP has none.</summary>
+    /// <summary>
+    /// nvim's requests to avim (rpcrequest(g:avim_channel, …): the avamux Lua module's), answered on the reader
+    /// thread's behalf; return the result or throw for an error nvim shows.
+    /// </summary>
     public Func<string, object?[], Task<object?>>? RequestHandler { get; set; }
+    /// <summary>
+    /// nvim's notifications to avim (rpcnotify(g:avim_channel, …)) other than redraws, on the UI thread, in the order
+    /// nvim sent them.
+    /// </summary>
+    public event Action<string, object?[]>? Notified;
 
     /// <summary>Finds nvim, starts it and attaches with a grid of <paramref name="cols"/> × <paramref name="rows"/>.</summary>
     public async Task StartAsync(int cols, int rows)
@@ -130,6 +138,7 @@ public sealed class NeovimSession : IAsyncDisposable
         _rpc = rpc;
         rpc.Redraw = OnRedraw;
         rpc.Request = (m, a) => RequestHandler?.Invoke(m, a) ?? Task.FromException<object?>(new InvalidOperationException($"avim has no handler for '{m}'."));
+        rpc.Notification = (m, a) => _dispatch(() => Notified?.Invoke(m, a));
         rpc.Closed += OnClosed;
         Parser.UnknownEvent += OnUnknownEvent;
         Api = new NvimApi(rpc);

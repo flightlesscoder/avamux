@@ -152,11 +152,25 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["browser.terminalLinksInPane"] = ("Open terminal links beside the tab", "A plain click on a link in a terminal opens it in the tab's browser pane; Ctrl+click opens the system browser. Off, it is the other way round."),
         ["browser.externalSites"] = ("Sites for the system browser", "Links to these always open in the system browser: host names or *.example.com, separated by commas."),
         ["browser.developerTools"] = ("Developer tools", "The Web Inspector in browser panes (F12). Applies to panes opened afterwards."),
+        ["editor.default"] = ("Default editor", "The editor every place that edits text uses unless it says otherwise below: built-in (avamux's own) or a plugin's, such as avim (Neovim). An editor whose plugin is off gives way to the built-in one."),
+        ["editor.files"] = ("Files", "`avamux edit` and its editor window (EDITOR and GIT_EDITOR in terminals, with Set EDITOR in terminals on). default follows the Default editor setting."),
+        ["editor.wiki"] = ("Wiki pages", "The wiki's Edit and Split modes. default follows the Default editor setting."),
+        ["editor.commit"] = ("Commit messages", "The commit dialog (Repositories, the wiki's commits). default follows the Default editor setting."),
+        ["editor.merge"] = ("Merge result", "Editing the merge tool's result. default follows the Default editor setting."),
+        ["editor.data"] = ("Data queries", "The Data plugin's query editor. default follows the Default editor setting."),
+        ["editor.chat"] = ("AI Chat", "AI Chat's message box and message edits. default follows the Default editor setting."),
+        ["editor.interactive"] = ("C# Interactive", "C# Interactive's prompt and XAML tab. default follows the Default editor setting."),
+        ["editor.theme"] = ("Theme editor", "The theme editor's source. default follows the Default editor setting."),
+        ["editor.fields"] = ("Other boxes", "Other multi-line boxes: event notes and scripts, lists, prompts. default follows the Default editor setting."),
+        ["editor.plugins"] = ("Plugins' editors", "Editors plugins show (the Writing plugin's chapters, say). default follows the Default editor setting."),
+        ["terminal.editorEnvironment"] = ("Set EDITOR in terminals", "New terminals get EDITOR, VISUAL and GIT_EDITOR set to `avamux edit --wait`, so git commit, git rebase -i, crontab -e and agents' \"edit in your editor\" keys edit in an avamux window (avim or the built-in editor: Settings → Editors → Files). :cq, or closing without saving, cancels. Applies to new terminals."),
         ["browser.setBrowserVariable"] = ("Set BROWSER in terminals", "Programs that open a web page (a login, a dev server's --open) open it in the tab's browser pane. Applies to new terminals."),
         ["browser.statusBar"] = ("Link status bar", "While the pointer is on a link in a browser pane, where it goes shows in the pane's lower-left corner, as in other browsers."),
         ["caffeine.graceMinutes"] = ("Minutes awake after terminals finish", "\"While terminals are busy\" keeps the computer awake this long after the last one goes quiet."),
         ["caffeine.keepDisplayOn"] = ("Keep the screen on", "Stop the screen blanking or locking too, not just the computer sleeping."),
     };
+
+    private static readonly string[] EditorPlaceChoices = ["default", "built-in", "avim"];
 
     private static readonly Dictionary<string, string[]> Choices = new()
     {
@@ -172,14 +186,28 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ["terminal.crtGlow"] = ["fast", "colour", "off"],
         ["wiki.openMarkdownLinks"] = ["ask", "avamux", "app"],
         ["wiki.openHtmlLinks"] = ["ask", "avamux", "app"],
+        ["editor.default"] = ["built-in", "avim"],
+        ["editor.files"] = EditorPlaceChoices, ["editor.wiki"] = EditorPlaceChoices, ["editor.commit"] = EditorPlaceChoices, ["editor.merge"] = EditorPlaceChoices,
+        ["editor.data"] = EditorPlaceChoices, ["editor.chat"] = EditorPlaceChoices, ["editor.interactive"] = EditorPlaceChoices, ["editor.theme"] = EditorPlaceChoices,
+        ["editor.fields"] = EditorPlaceChoices, ["editor.plugins"] = EditorPlaceChoices,
     };
+
+    /// <summary>The editors there are now (plugins come and go), plus the one set, for an editor.* setting's list.</summary>
+    private static string[] EditorChoices(string key, string? current)
+    {
+        var ids = App.Services.Editors.Providers().Select(p => p.Id).Where(id => id != Avamux.Core.Editing.EditorService.BuiltInId);
+        var list = new List<string>(key == "editor.default" ? [] : ["default"]) { Avamux.Core.Editing.EditorService.BuiltInId };
+        list.AddRange(ids);
+        if (current is { Length: > 0 } c && !list.Contains(c, StringComparer.OrdinalIgnoreCase)) list.Add(c);
+        return [.. list];
+    }
 
     private static bool IsColor(string key) => key is "theme.accent" or "theme.glowColor" or "terminal.background" or "terminal.foreground" or "terminal.cursorPulseColor" || key.StartsWith("events.", StringComparison.Ordinal) && key.EndsWith("Color", StringComparison.Ordinal);
 
     private static readonly (string Key, string Title)[] Sections =
     [
         ("ui", "Window"), ("theme", "Themes"), ("caffeine", "Caffeine"), ("terminal", "Terminals"), ("browser", "Browser panes"), ("watching", "Watching"), ("events", "Events"), ("wiki", "Wiki"), ("recent", "Open and Recent"),
-        ("logs", "Logs"), ("dashboard", "Dashboard"), ("repositories", "Repositories"), ("ai", "AI Chat"), ("speech", "Speech"),
+        ("logs", "Logs"), ("dashboard", "Dashboard"), ("repositories", "Repositories"), ("ai", "AI Chat"), ("speech", "Speech"), ("editor", "Editors"),
     ];
 
     /// <summary>The sections the list on the left offers, in its order: a key, a name and an icon.</summary>
@@ -190,7 +218,7 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
         ("terminal", "Terminals", Icons.Console), ("browser", "Browser Panes", Icons.Web), ("watching", "Watching", Icons.Eye),
         ("events", "Events", Icons.CalendarClock), ("wiki", "Wiki", Icons.BookOpenVariant), ("openwith", "Open with avamux", Icons.OpenInNew), ("recent", "Open and Recent", Icons.History),
         ("logs", "Logs", Icons.TextBoxOutline), ("dashboard", "Dashboard", Icons.ViewDashboard), ("repositories", "Repositories", Icons.SourceBranch),
-        ("ai", "AI Chat", Icons.Forum), ("speech", "Speech", Icons.VolumeHigh), ("hotkeys", "Hotkeys", Icons.Key),
+        ("ai", "AI Chat", Icons.Forum), ("speech", "Speech", Icons.VolumeHigh), ("editor", "Editors", Icons.Pencil), ("hotkeys", "Hotkeys", Icons.Key),
     ];
 
     private readonly ListBox _sectionList = new() { Classes = { "nav", "mini" }, Background = Brushes.Transparent };
@@ -710,7 +738,19 @@ public sealed class SettingsPage : UserControl, IPage, ISubPage
                     combo.Items.Clear();
                     foreach (var o in options) combo.Items.Add(o);
                 }
-                combo.SelectedItem = options.FirstOrDefault(o => string.Equals(o, v?.ToString(), StringComparison.OrdinalIgnoreCase));
+                var value = v?.ToString();
+                if (key.StartsWith("editor.", StringComparison.Ordinal))
+                {
+                    // Editors come with plugins; an empty place follows the default.
+                    if (key != "editor.default" && string.IsNullOrWhiteSpace(value)) value = "default";
+                    if (EditorChoices(key, value) is var editors && !editors.SequenceEqual(options))
+                    {
+                        options = editors;
+                        combo.Items.Clear();
+                        foreach (var o in options) combo.Items.Add(o);
+                    }
+                }
+                combo.SelectedItem = options.FirstOrDefault(o => string.Equals(o, value, StringComparison.OrdinalIgnoreCase));
             };
         }
         else if (key is "theme.soundVolume" or "theme.glowIntensity")

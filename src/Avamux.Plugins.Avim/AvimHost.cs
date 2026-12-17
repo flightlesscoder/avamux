@@ -14,7 +14,9 @@ internal sealed class AvimHost
     private readonly IPluginContext _context;
     private readonly string _settingsFile;
     private NeovimView? _view;
+    private readonly List<NeovimView> _editorViews = [];
     private List<KeyGesture> _hostKeys = [];
+    private string? _runtime;
 
     public AvimHost(IPluginContext context)
     {
@@ -22,8 +24,15 @@ internal sealed class AvimHost
         _settingsFile = Path.Combine(context.DataDirectory, "settings.json");
         Settings = AvimSettings.Load(_settingsFile);
         ParseHostKeys();
-        context.SettingsChanged += () => { if (_view is not null) ApplyLook(); }; // the terminal font may have changed
+        Pool = new NvimPool(this);
+        context.SettingsChanged += ApplyLookAll; // the terminal font may have changed
     }
+
+    /// <summary>Where editors get their nvim (and the spares).</summary>
+    public NvimPool Pool { get; }
+    /// <summary>The editors open in avamux's places now (each with an nvim of its own).</summary>
+    public List<AvimEditor> Editors { get; } = [];
+    public AvimEditor? Editor(int id) => Editors.FirstOrDefault(e => e.Id == id);
 
     public IPluginContext Context => _context;
     public AvimSettings Settings { get; private set; }
@@ -42,9 +51,46 @@ internal sealed class AvimHost
         {
             if (_view is not null) return _view;
             _view = new NeovimView();
-            ApplyLook();
+            ApplyLook(_view);
             return _view;
         }
+    }
+
+    /// <summary>A view for an editor, with avim's look; kept in step with the settings until <see cref="ForgetView"/>.</summary>
+    public NeovimView NewView()
+    {
+        var v = new NeovimView();
+        ApplyLook(v);
+        _editorViews.Add(v);
+        return v;
+    }
+
+    public void ForgetView(NeovimView v) => _editorViews.Remove(v);
+
+    /// <summary>
+    /// A new nvim (not started) of <paramref name="profile"/>, for <paramref name="place"/> ("page" for the avim page, ""
+    /// for a spare): avim's shims and avamux's Lua module are loaded before its config, and it can ask avamux things.
+    /// </summary>
+    public NeovimSession NewSession(string profile, string place)
+    {
+        var session = new NeovimSession(Settings.StartOptions(_context.Processes.Start, shimLua: StartLua(place), profile: Settings.Profile(profile)), _context.Post);
+        session.Log += m => _context.Log(m);
+        session.RequestHandler = (m, a) => AvimRpc.HandleAsync(_context, m, a);
+        return session;
+    }
+
+    /// <summary>Lua for nvim's --cmd: the hologram shim (when on) and avamux's module.</summary>
+    private string StartLua(string place)
+    {
+        var parts = new List<string>();
+        try { parts.Add(Shims.Bootstrap(_runtime ??= Shims.ExtractRuntime(_context.DataDirectory), _context.Version, place)); }
+        catch (Exception ex) { _context.Log("avim: avamux's Lua module could not be written: " + ex.Message); }
+        if (Settings.HologramShim)
+        {
+            try { parts.Add(Shims.HologramPreload(Shims.Extract(_context.DataDirectory))); }
+            catch (Exception ex) { _context.Log("avim: the hologram.nvim shim could not be written: " + ex.Message); }
+        }
+        return string.Join("; ", parts);
     }
 
     public bool Running => Session?.State == SessionState.Running;
@@ -54,7 +100,8 @@ internal sealed class AvimHost
         Settings = settings;
         Settings.Save(_settingsFile);
         ParseHostKeys();
-        if (_view is not null) ApplyLook();
+        ApplyLookAll();
+        Pool.Clear(); // spares were started with the old settings
         SettingsSaved?.Invoke();
     }
 
@@ -88,9 +135,14 @@ internal sealed class AvimHost
         return Settings.Font.Trim().Length > 0 ? FontSpec.FromList(Settings.Font, size).WithFallbacks(terminal) : terminal with { Size = size };
     }
 
-    private void ApplyLook()
+    private void ApplyLookAll()
     {
-        var v = _view!;
+        if (_view is not null) ApplyLook(_view);
+        foreach (var v in _editorViews) ApplyLook(v);
+    }
+
+    private void ApplyLook(NeovimView v)
+    {
         v.UseGuiFont = Settings.UseGuifont;
         v.MouseEnabled = Settings.MouseOn;
         v.PasteKeys = Settings.PasteKeys;
@@ -104,15 +156,8 @@ internal sealed class AvimHost
     public void Start()
     {
         if (Session is { State: SessionState.Starting or SessionState.Running }) return;
-        string? shim = null;
-        if (Settings.HologramShim)
-        {
-            try { shim = Shims.HologramPreload(Shims.Extract(_context.DataDirectory)); }
-            catch (Exception ex) { _context.Log("avim: the hologram.nvim shim could not be written: " + ex.Message); }
-        }
-        var session = new NeovimSession(Settings.StartOptions(_context.Processes.Start, shimLua: shim), _context.Post);
+        var session = NewSession(Pool.ProfileName("page"), "page");
         session.Ended += _ => StateChanged?.Invoke();
-        session.Log += m => _context.Log(m);
         Session = session;
         View.Start(session);
         StateChanged?.Invoke();
@@ -143,7 +188,8 @@ internal sealed class AvimHost
         await StopAsync();
         Settings = AvimSettings.Load(_settingsFile);
         ParseHostKeys();
-        if (_view is not null) ApplyLook();
+        ApplyLookAll();
+        Pool.Clear();
         SettingsSaved?.Invoke();
         Start();
     }

@@ -163,6 +163,41 @@ copy of hologram); the pictures were made for the purpose.
 last error. `AVIM_TRACE_UI_SEND=<file>` in avamux's environment writes what nvim sends as a terminal, and avim's
 answers, to that file.
 
+## avim in avamux's places
+
+avim is also an **editor** that avamux's places can use: choose it under **Settings → Editors** (`editor.default`, or
+one place, such as `editor.files`). Each such editor is an nvim of its own, with your config, inside the place (the
+editor window of `avamux edit` today; the wiki, commit messages and the rest as they are switched over). How it fits
+together is in [Editors](editors.md); what is avim's own:
+
+- **Quitting is how you finish.** `:w` saves through avamux, `:wq` (`ZZ`, `:x`) saves and closes, `:q` closes,
+  `:q!` (`ZQ`) closes without saving, and `:cq` cancels (`avamux edit --wait` then fails, as git expects).
+- **Profiles** (Settings → avim → Editors and profiles): other ways to start nvim, each with its own program,
+  arguments, `--clean`, config (`NVIM_APPNAME`), environment and start folder. **Places** picks the profile each place
+  starts (the avim page is `page`); a place not listed starts the settings above, the profile called `default`. A lean
+  profile (`--clean`) suits small boxes.
+- **Keep a spare nvim ready** (`spare`, off by default): an nvim is started ahead for each profile in use, so the next
+  editor opens at once. A spare nobody used for 10 minutes is stopped.
+- If an editor's nvim crashes or is killed, the place carries on in the built-in editor with the text as it was, and
+  says so, with **Start It Again**.
+
+In the settings file these are `profiles` (a list of `{ "name", "path", "args", "clean", "configName", "env",
+"startFolder" }`), `places` (`{ "fields": "lean" }`) and `spare`.
+
+### The avamux Lua module
+
+Every nvim avim starts loads avamux's Lua module before your config:
+
+- `vim.g.avamux` is `{ version = "…", place = "files" }` (the place is `page` on the avim page). Test it in your
+  config to do something only inside avamux. A spare learns its place when it is taken, after your config has run.
+- `require("avamux").command("wiki", "list")` runs any avamux command, as on the command line, and returns its result
+  as Lua values. `:Avamux wiki list` does the same and shows it; Tab completes command words.
+- The rest of the module binds buffers to the text avamux edits: `on_lines` keeps avamux's copy in step, `:w` hands
+  the text to avamux, and quitting says how. A buffer for a real file is that file (its file type, language servers
+  and folder are right), but avamux writes it. Text with no file is an `acwrite` buffer called `avamux://<place>/…`.
+
+The module is loaded through `package.preload`, so it works with lazy.nvim, which resets `'runtimepath'`.
+
 ## Quitting
 
 If nvim has buffers with unsaved changes, quitting avamux asks first and names them, together with the question about
@@ -180,6 +215,10 @@ plugin off asks the same. nvim is ended with `:qa!` and, if it has not exited tw
 | `avim exec <lua>` | Runs Lua in nvim and prints what it returns (`"return vim.fn.getcwd()"`). |
 | `avim screen [--json]` | The screen as text, with the cursor, mode and size. |
 | `avim stats [--reset]` | Key-to-screen times in milliseconds (median, 95th percentile, longest): from the key to its redraw applied, to the frame drawn, and how long drawing a frame took. |
+| `avim editors` | The avim editors open in avamux's places (id, place, title, profile, process, whether the text is in nvim yet, unsaved), and the spares. |
+| `avim text <id> [--set <text>]` | The text an editor holds as avamux has it, or `--set` replaces it as a place would (`\n` for a line break). |
+
+`input`, `exec`, `screen` and `stats` take `--editor <id>` to act on an editor instead of the page's nvim.
 
 ## How fast it is
 
@@ -190,8 +229,8 @@ with real key presses, a key reached the screen in about 9 ms (95th percentile 1
 
 ## What it does not do yet
 
-- One nvim, on one page: no tabs of avims, no nvim in a terminal tab's place, and no attaching to a running nvim
-  (`--server`).
+- One nvim on the page: no tabs of avims, no nvim in a terminal tab's place, and no attaching to a running nvim
+  (`--server`). Editors in avamux's places each have their own.
 - nvim's externalised UI (`ext_cmdline`, `ext_popupmenu`, `ext_messages`, `ext_multigrid`): nvim draws its command
   line, completion menu, messages and windows itself, in the grid.
 - Ligatures: each character is drawn in its cell, so `->` stays two characters.

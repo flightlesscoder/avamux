@@ -88,7 +88,10 @@ internal static class Cli
         var paths = new AppPaths();
         JsonObject? response;
         // Media jobs, starts and agent runs can take far longer than the usual five minutes.
-        var wait = cmd.Name is "media run" or "ai workloads start" or "ai workloads swap" or "mcp call" or "ai run" or "ai chat send" ? TimeSpan.FromHours(6) : (TimeSpan?)null;
+        var wait = cmd.Name is "media run" or "ai workloads start" or "ai workloads swap" or "mcp call" or "ai run" or "ai chat send" ? TimeSpan.FromHours(6)
+            // `avamux edit --wait` (EDITOR, GIT_EDITOR) waits as long as the editing does.
+            : cmd.Name is "edit" && a["wait"] is JsonValue w && w.TryGetValue<bool>(out var waits) && waits ? Timeout.InfiniteTimeSpan
+            : (TimeSpan?)null;
         try { response = await IpcClient.SendAsync(paths.SocketPath, cmd.Name, a, wait); }
         catch (Exception ex)
         {

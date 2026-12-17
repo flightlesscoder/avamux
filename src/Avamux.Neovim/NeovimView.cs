@@ -383,6 +383,9 @@ public sealed class NeovimView : Control
 
     private void OnScalingChanged(object? sender, EventArgs e) => RebuildFonts();
 
+    /// <summary>Sends nvim the grid that fits the control now (after attaching to a session started elsewhere, such as a spare).</summary>
+    public void SyncSize() => QueueResize();
+
     /// <summary>Sends the size once it has stayed the same for 50 ms (a dragged window edge sends many).</summary>
     private void QueueResize()
     {

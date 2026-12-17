@@ -75,11 +75,12 @@ avamux terminal list --json | jq -r '.[] | select(.running) | .title'
 | `dock` | The dock or taskbar: show, apps, pin, unpin, move, edit, space, set, backups, backup, restore, launchers. (The Dock plugin.) | [Dock](dock.md) |
 | `mcp` | Tools for models: which are on, ask or off, avamux-wide, per provider or per chat; profiles; the tools' options. (The MCP tools plugin, installed with `avamux plugin install mcp`.) | [MCP tools](mcp.md) |
 | `data` | Databases: connections, tables, query. Only when allowed under Settings → Plugins → Data. (The Data plugin, installed with `avamux plugin install data`.) | [Data](data.md) |
-| `avim` | Neovim on the avim page: open, restart, status, input, exec, screen, stats. (The avim plugin, installed with `avamux plugin install avim`.) | [avim](avim.md#commands) |
+| `avim` | Neovim on the avim page and in avamux's editors: open, restart, status, input, exec, screen, stats, editors, text. (The avim plugin, installed with `avamux plugin install avim`.) | [avim](avim.md#commands) |
 | `ports` | What is listening on which port: list, who, kill, owners. (The Ports plugin.) | [Ports](ports.md) |
 | `startup` | What runs at login: list, enable, disable, add, remove, start, stop, snapshots, diff and the daily check, and `startup avamux on`. (The Startup plugin.) | [Startup](startup.md) |
 | `theme` | Themes and theme files. | [Themes](themes.md) |
 | `recent` | What was opened lately: list, open again, pin, unpin, remove, clear. | [Opening files](opening-files.md#from-the-command-line) |
+| `edit` | Edit a file in an editor window (avim or the built-in editor); `--wait` for `EDITOR` and `GIT_EDITOR`. | [Editors](editors.md#avamux-edit) |
 | `open`, `openwith` | Open files and folders the way their kind is set to; avamux in the system's Open with: status, kinds, add, set, remove. | [Open with avamux](open-with.md) |
 | `settings` | Every setting, and which file it comes from. | [Configuration](configuration.md) |
 

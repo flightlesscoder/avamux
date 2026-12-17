@@ -18,6 +18,7 @@ public sealed class AppSettings
     public SpeechSettings Speech { get; set; } = new();
     public OpenWithSettings OpenWith { get; set; } = new();
     public RecentSettings Recent { get; set; } = new();
+    public EditorSettings Editor { get; set; } = new();
 }
 
 public sealed class TerminalSettings
@@ -75,6 +76,8 @@ public sealed class TerminalSettings
     public string DefaultProfile { get; set; } = "";
     /// <summary>Also offer the shells installed here, the distrobox and toolbox containers, and the coding agents (Claude Code, Codex …).</summary>
     public bool DetectProfiles { get; set; } = true;
+    /// <summary>New terminals get EDITOR, VISUAL and GIT_EDITOR set to `avamux edit --wait`, so git, crontab -e and agents edit in avamux.</summary>
+    public bool EditorEnvironment { get; set; }
 }
 
 public sealed class WatchingSettings
@@ -361,4 +364,36 @@ public sealed class OpenWithSettings
         "folders" => Folders, "csharp" => Csharp, "sql" => Sql, "html" => Html, "styles" => Styles,
         "pictures" => Pictures, "calendar" => Calendar, "patches" => Patches, _ => null,
     };
+}
+
+/// <summary>
+/// Which editor each place that edits text uses (Settings → Editors): "built-in" (avamux's own), or a plugin's editor
+/// by its id ("avim"). A place left empty (or "default") follows <see cref="Default"/>. An editor that is not there (its plugin is off)
+/// gives way to the built-in one.
+/// </summary>
+public sealed class EditorSettings
+{
+    public string Default { get; set; } = "built-in";
+    public string Files { get; set; } = "";
+    public string Wiki { get; set; } = "";
+    public string Commit { get; set; } = "";
+    public string Merge { get; set; } = "";
+    public string Data { get; set; } = "";
+    public string Chat { get; set; } = "";
+    public string Interactive { get; set; } = "";
+    public string Theme { get; set; } = "";
+    public string Fields { get; set; } = "";
+    public string Plugins { get; set; } = "";
+
+    /// <summary>The setting for a place (its own, else the default); a place it does not know follows <see cref="Plugins"/>.</summary>
+    public string For(string place)
+    {
+        var own = place.ToLowerInvariant() switch
+        {
+            "files" => Files, "wiki" => Wiki, "commit" => Commit, "merge" => Merge, "data" => Data, "chat" => Chat,
+            "interactive" => Interactive, "theme" => Theme, "fields" => Fields, _ => Plugins,
+        };
+        var fallback = string.IsNullOrWhiteSpace(Default) ? "built-in" : Default.Trim();
+        return string.IsNullOrWhiteSpace(own) || own.Trim().Equals("default", StringComparison.OrdinalIgnoreCase) ? fallback : own.Trim();
+    }
 }

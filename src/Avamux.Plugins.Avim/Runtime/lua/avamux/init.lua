@@ -1,0 +1,237 @@
+-- avamux's Lua module, loaded in every nvim avim starts (it is first on 'runtimepath').
+--
+--   vim.g.avamux              set when nvim runs inside avamux: { version = "…", place = "files" | "wiki" | … | "page" }
+--   require("avamux").command("wiki", "list")   runs any avamux command (as on the command line) and returns its result
+--   :Avamux wiki list         the same from the command line, with completion
+--
+-- The rest binds buffers to text avamux owns (editors in avamux's places: commit messages, fields, files):
+-- avamux keeps its copy in step through on_lines, :w hands the text to avamux, and quitting tells avamux how.
+
+local M = {}
+
+local bound = {}    -- buf -> editor id
+local applying = {} -- buf -> true while avamux's own change is being made (not echoed back)
+
+local function channel()
+  local c = vim.g.avim_channel
+  if type(c) ~= "number" or c == 0 then
+    error("avamux: this nvim is not connected to avamux (it was not started by avim)", 0)
+  end
+  return c
+end
+
+--- Whether this nvim runs inside avamux and can talk to it.
+function M.connected()
+  local c = vim.g.avim_channel
+  return type(c) == "number" and c ~= 0
+end
+
+function M.request(method, ...) return vim.rpcrequest(channel(), method, ...) end
+function M.notify(method, ...) vim.rpcnotify(channel(), method, ...) end
+
+--- Runs an avamux command written as on the command line: command("wiki", "read", "Home") or command({ "wiki", "list" }).
+--- Returns what it prints, as Lua values (tables for JSON objects and lists). Errors carry avamux's message.
+function M.command(...)
+  local args = { ... }
+  if #args == 1 and type(args[1]) == "table" then args = args[1] end
+  return M.request("avamux_command", args)
+end
+
+-- ---- editors ---------------------------------------------------------------------------------------------------
+
+local function notify_lines(id, b, tick, first, last_old, last_new)
+  if applying[b] then return end
+  local lines = vim.api.nvim_buf_get_lines(b, first, last_new, false)
+  vim.rpcnotify(channel(), "avamux_lines", id, tick, first, last_old, lines)
+end
+
+--- Binds buffer `buf` to avamux's editor `id`.
+function M.bind(buf, id)
+  bound[buf] = id
+  vim.api.nvim_buf_attach(buf, false, {
+    on_lines = function(_, b, tick, first, last_old, last_new)
+      if bound[b] ~= id then return true end
+      notify_lines(id, b, tick, first, last_old, last_new)
+    end,
+    on_changedtick = function(_, b, tick)
+      if bound[b] ~= id then return true end
+      vim.rpcnotify(channel(), "avamux_tick", id, tick)
+    end,
+    on_reload = function(_, b)
+      if bound[b] ~= id then return true end
+      vim.rpcnotify(channel(), "avamux_full", id, vim.api.nvim_buf_get_changedtick(b), vim.api.nvim_buf_get_lines(b, 0, -1, false))
+    end,
+    on_detach = function(_, b) if bound[b] == id then bound[b] = nil end end,
+  })
+  local group = vim.api.nvim_create_augroup("avamux_editor_" .. buf, { clear = true })
+  vim.api.nvim_create_autocmd("BufWriteCmd", {
+    group = group,
+    buffer = buf,
+    callback = function(ev)
+      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      local name = vim.api.nvim_buf_get_name(buf)
+      -- :w other-file writes a copy there, as it would anywhere else.
+      if ev.file ~= "" and name ~= "" and vim.fn.fnamemodify(ev.file, ":p") ~= vim.fn.fnamemodify(name, ":p") and not ev.file:match("^avamux://") then
+        if vim.fn.writefile(lines, ev.file) ~= 0 then
+          vim.notify("avamux: could not write " .. ev.file, vim.log.levels.ERROR)
+        end
+        return
+      end
+      local ok, res = pcall(M.request, "avamux_write", id, lines)
+      if ok and res == true then
+        vim.bo[buf].modified = false
+      else
+        vim.notify("avamux: not saved: " .. tostring(ok and res or res), vim.log.levels.ERROR)
+      end
+    end,
+  })
+end
+
+--- Opens the text avamux edits in the current window. `o`:
+---   lines, path (a real file: the buffer is that file, so language servers and file-type plugins treat it as such;
+---   avamux still does the writing), name (no file: shown as avamux://<name>), filetype (a type or an extension),
+---   readonly, line, insert.
+--- Returns the buffer's changedtick once it is set up.
+function M.open(id, o)
+  -- nil inside a table sent over RPC arrives as vim.NIL, which is true in Lua.
+  for k, v in pairs(o) do if v == vim.NIL then o[k] = nil end end
+  local buf
+  if o.path and o.path ~= "" then
+    vim.cmd("noswapfile keepalt edit " .. vim.fn.fnameescape(o.path))
+    buf = vim.api.nvim_get_current_buf()
+    vim.bo[buf].swapfile = false
+  else
+    local cur = vim.api.nvim_get_current_buf()
+    local empty = vim.api.nvim_buf_get_name(cur) == "" and not vim.bo[cur].modified
+      and vim.api.nvim_buf_line_count(cur) == 1 and vim.api.nvim_buf_get_lines(cur, 0, 1, false)[1] == ""
+    buf = empty and cur or vim.api.nvim_create_buf(true, false)
+    vim.bo[buf].swapfile = false
+    vim.bo[buf].buftype = "acwrite"
+    vim.api.nvim_buf_set_name(buf, "avamux://" .. (o.name or ("edit-" .. id)))
+    vim.api.nvim_set_current_buf(buf)
+  end
+  local disk = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local same = #disk == #o.lines
+  if same then for i = 1, #disk do if disk[i] ~= o.lines[i] then same = false break end end end
+  if not same then
+    vim.bo[buf].modifiable = true
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, o.lines)
+  end
+  -- Unsaved text that avamux carries over counts as modified; text equal to the file does not.
+  vim.bo[buf].modified = (o.modified == true) or (not same and o.path ~= nil and o.path ~= "")
+  if o.filetype and o.filetype ~= "" then
+    local ft = vim.filetype.match({ filename = "avamux." .. o.filetype }) or o.filetype
+    if vim.bo[buf].filetype ~= ft then vim.bo[buf].filetype = ft end
+  elseif (not o.path or o.path == "") and vim.bo[buf].filetype == "" then
+    vim.bo[buf].filetype = "text"
+  end
+  if o.readonly then
+    vim.bo[buf].modifiable = false
+    vim.bo[buf].readonly = true
+  end
+  M.bind(buf, id)
+  if o.line and o.line > 0 then
+    pcall(vim.api.nvim_win_set_cursor, 0, { math.min(o.line, vim.api.nvim_buf_line_count(buf)), 0 })
+    vim.cmd("normal! zz")
+  end
+  if o.insert and not o.readonly then vim.cmd("startinsert") end
+  return { buf, vim.api.nvim_buf_get_changedtick(buf) }
+end
+
+local function with_applying(buf, fn)
+  local was = vim.bo[buf].modifiable
+  vim.bo[buf].modifiable = true
+  applying[buf] = true
+  local ok, err = pcall(fn)
+  applying[buf] = nil
+  vim.bo[buf].modifiable = was
+  if not ok then error(err, 0) end
+end
+
+local function keep_cursors(buf, fn)
+  local saved = {}
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do saved[win] = vim.api.nvim_win_get_cursor(win) end
+  fn()
+  local count = vim.api.nvim_buf_line_count(buf)
+  for win, pos in pairs(saved) do
+    if vim.api.nvim_win_is_valid(win) then
+      local row = math.min(pos[1], count)
+      local len = #(vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or "")
+      pcall(vim.api.nvim_win_set_cursor, win, { row, math.min(pos[2], math.max(len - 1, 0)) })
+    end
+  end
+end
+
+--- avamux's change: lines [first, last) become `lines`, if the buffer is still at `tick` (-1: replace everything
+--- with `all`). Tells avamux the outcome as a notification, so it arrives in order with the user's edits.
+function M.apply(id, buf, seq, tick, first, last, lines, all)
+  if not vim.api.nvim_buf_is_valid(buf) then return end
+  if tick >= 0 and vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+    vim.rpcnotify(channel(), "avamux_refused", id, seq)
+    return
+  end
+  local was_modified = vim.bo[buf].modified
+  with_applying(buf, function()
+    keep_cursors(buf, function()
+      if tick >= 0 then
+        vim.api.nvim_buf_set_lines(buf, first, last, false, lines)
+      else
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, all)
+      end
+    end)
+  end)
+  vim.bo[buf].modified = was_modified or vim.bo[buf].modified
+  vim.rpcnotify(channel(), "avamux_applied", id, seq, vim.api.nvim_buf_get_changedtick(buf))
+end
+
+--- The buffer counts as saved (avamux saved it its own way).
+function M.mark_saved(buf)
+  if vim.api.nvim_buf_is_valid(buf) then vim.bo[buf].modified = false end
+end
+
+--- The selected text in `buf` (visual mode), or "".
+function M.selection(buf)
+  if vim.api.nvim_get_current_buf() ~= buf then return "" end
+  local mode = vim.fn.mode()
+  if not (mode == "v" or mode == "V" or mode == "\22") then return "" end
+  local ok, region = pcall(vim.fn.getregion, vim.fn.getpos("v"), vim.fn.getpos("."), { type = mode })
+  return ok and table.concat(region, "\n") or ""
+end
+
+--- Replaces the selection (or inserts at the cursor) with `text`, as one undo step; leaves visual mode.
+function M.replace_selection(buf, text)
+  if vim.api.nvim_get_current_buf() ~= buf then return end
+  local lines = vim.split(text, "\n", { plain = true })
+  local mode = vim.fn.mode()
+  if mode == "v" or mode == "V" or mode == "\22" then
+    local s, e = vim.fn.getpos("v"), vim.fn.getpos(".")
+    if s[2] > e[2] or (s[2] == e[2] and s[3] > e[3]) then s, e = e, s end
+    local sr, sc, er, ec = s[2] - 1, s[3] - 1, e[2] - 1, e[3]
+    if mode == "V" then
+      sc = 0
+      ec = #(vim.api.nvim_buf_get_lines(buf, er, er + 1, false)[1] or "")
+    else
+      local last = vim.api.nvim_buf_get_lines(buf, er, er + 1, false)[1] or ""
+      ec = math.min(ec, #last)
+    end
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "nx", false)
+    vim.api.nvim_buf_set_text(buf, sr, sc, er, ec, lines)
+  else
+    local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+    vim.api.nvim_buf_set_text(buf, row - 1, col, row - 1, col, lines)
+  end
+end
+
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  group = vim.api.nvim_create_augroup("avamux_leave", { clear = true }),
+  callback = function()
+    if not M.connected() then return end
+    local code = tonumber(vim.v.exiting) or 0
+    for b, id in pairs(bound) do
+      local modified = vim.api.nvim_buf_is_valid(b) and vim.bo[b].modified or false
+      pcall(M.request, "avamux_leave", id, code, modified)
+    end
+  end,
+})
+
+return M

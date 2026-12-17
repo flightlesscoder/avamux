@@ -70,6 +70,7 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `terminal.profiles` | `[]` (your shell) | [Profiles](terminals.md#profiles) |
 | `terminal.defaultProfile` | empty (the first) | |
 | `terminal.detectProfiles` | true | |
+| `terminal.editorEnvironment` | false | `EDITOR`, `VISUAL` and `GIT_EDITOR` in new terminals: `avamux edit --wait`. [Editors](editors.md) |
 | **browser** | | [Browser panes](browser-panes.md#settings) |
 | `browser.agentControl` | true | |
 | `browser.homePage` | `about:blank` | |
@@ -94,6 +95,9 @@ Each feature's page has its settings with more on what they do. This is the whol
 | `wiki.openHtmlLinks` | `ask` | `ask`, `avamux` or `app`. |
 | `wiki.formattingBar` | true | |
 | `wiki.tableStyling` | true | |
+| **editor** | | [Editors](editors.md) |
+|  `editor.default` | `built-in` | The editor places use: `built-in`, or a plugin's (`avim`). |
+| `editor.files`, `editor.wiki`, `editor.commit`, `editor.merge`, `editor.data`, `editor.chat`, `editor.interactive`, `editor.theme`, `editor.fields`, `editor.plugins` | empty (`default`) | One place's editor; empty or `default` follows `editor.default`. |
 | **repositories** | | [Repositories](repositories.md#settings) |
 | `repositories.editor` | `nvim` | |
 | `repositories.logCount` | 50 | |

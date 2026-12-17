@@ -178,6 +178,24 @@ context.AddQuitCheck(async () =>
 });
 ```
 
+### Editors
+
+A plugin can add a kind of editor that avamux's places can use (Settings → Editors), as avim adds Neovim, and it can
+ask for an editor for its own text, which is the one the user chose for that place:
+
+```csharp
+context.AddEditorProvider(new MyEditorProvider());          // IEditorProvider: Id, Title, Create(EditorRequest)
+
+var editor = context.CreateEditor(new EditorRequest { Place = EditorPlaces.Plugins, Text = chapter, FileType = "md", Title = "Chapter 3" });
+page.Children.Add((Control)editor.Control);
+editor.SaveRequested += text => File.WriteAllText(path, text);   // Ctrl+S, or Neovim's :w
+editor.CloseRequested += how => …;                             // Neovim's :wq, :q!, :cq (EditorClose)
+editor.Failed += why => …;                                     // Neovim crashed: editor.Text still has the text
+```
+
+`IEmbeddedEditor` has the text (`Text`, `TextChanged`, `SelectedText`, `ReplaceSelection`), `IsModified` and
+`MarkSaved`, `IsReadOnly` and `Focus`. Dispose it when done. See [Editors](editors.md).
+
 ### What the context offers
 
 | Member | What it does |

@@ -1,0 +1,66 @@
+# Editors
+
+Places in avamux that edit text can each use their own editor: avamux's built-in one, or one a plugin adds, such as
+[avim](avim.md) (Neovim). **Settings → Editors** chooses:
+
+| Setting | Default | Place |
+|---|---|---|
+| `editor.default` | `built-in` | Every place that does not choose for itself. |
+| `editor.files` | `default` | Files: [`avamux edit`](#avamux-edit) and its editor window. |
+| `editor.wiki` | `default` | Wiki pages. |
+| `editor.commit` | `default` | Commit messages. |
+| `editor.merge` | `default` | The merge tool's result. |
+| `editor.data` | `default` | The Data plugin's queries. |
+| `editor.chat` | `default` | AI Chat's message box and message edits. |
+| `editor.interactive` | `default` | C# Interactive. |
+| `editor.theme` | `default` | The theme editor. |
+| `editor.fields` | `default` | Other multi-line boxes: notes, scripts, lists, prompts. |
+| `editor.plugins` | `default` | Plugins' own editors. |
+
+`default` (or empty) follows `editor.default`. An editor whose plugin is switched off or not installed gives way to the
+built-in one.
+
+So far `avamux edit` uses this setting; the other places follow as they are switched over to it.
+
+## When an editor stops
+
+If an editor stops working (Neovim not found, crashed, killed), the place carries on in the built-in editor with the
+text as it was, and a strip at the top says what happened. **Start It Again** starts that editor again with the text as
+it is now. **Carry On Here** hides the strip. The next time the place opens, it tries the chosen editor again.
+
+## Closing from inside
+
+The built-in editor never closes itself: Ctrl+S (⌘S) saves, and the place's own buttons close it. Neovim's quit
+commands do close the place, and say how:
+
+| In avim | Means |
+|---|---|
+| `:w` | Save. |
+| `:wq`, `:x`, `ZZ` (or `:w`, then `:q`) | Saved, and closed. |
+| `:q` | Closed; nothing changed (with unsaved changes nvim refuses, as usual). |
+| `:q!`, `ZQ` | Closed, throwing the changes away. |
+| `:cq` | Cancelled. `avamux edit --wait` fails, so git and the like abort. |
+
+## avamux edit
+
+```sh
+avamux edit notes.txt               # an editor window; returns at once
+avamux edit --line 42 src/App.cs    # starting on line 42
+avamux edit --wait msg.txt          # returns when the window closes
+```
+
+The window has the file's path, **Save**, and whether it is saved and which editor it uses. Closing it with changes not
+saved asks first, and so does quitting avamux while one is open. A file that is not there yet is created when it is
+saved. A wiki page opens in the wiki instead, unless `--wait` is given.
+
+`--wait` returns once the window closes: exit code 0, or 1 when editing was cancelled (`:cq`) or the window closed
+with changes not saved. That is what `EDITOR` and `GIT_EDITOR` need. With **Set EDITOR in terminals**
+(`terminal.editorEnvironment`) on, new terminals get `EDITOR`, `VISUAL` and `GIT_EDITOR` set to a small script that
+runs `avamux edit --wait` (it takes vi's `+42` for the line), so `git commit`, `git rebase -i`, `crontab -e`, bash's
+`Ctrl+X Ctrl+E` and agents' "edit in your editor" keys edit in an avamux window. A terminal profile's own `EDITOR`
+wins, and so does one your shell's startup files set.
+
+## For plugins
+
+See [Plugins → Editors](plugins.md#editors): `AddEditorProvider` adds an editor, `CreateEditor` gives a plugin the
+editor chosen for its place.

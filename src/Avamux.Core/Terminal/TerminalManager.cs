@@ -138,6 +138,10 @@ public sealed partial class TerminalManager : IDisposable
             // Lets programs in the tab (an AI agent) say which tab they are: `avamux browser` opens its pane beside this one.
             env["AVAMUX_TERMINAL_ID"] = id;
             if (_config.Settings.Browser.SetBrowserVariable && BrowserOpener() is { } opener) env["BROWSER"] = opener;
+            // The profile's own EDITOR (options.Env) wins; the shell's startup files can still set theirs.
+            if (_config.Settings.Terminal.EditorEnvironment && EditorHelper() is { } editor)
+                foreach (var name in new[] { "EDITOR", "VISUAL", "GIT_EDITOR" })
+                    if (options.Env?.ContainsKey(name) != true) env[name] = editor;
             var pty = Pty.Spawn(command, args, cwd, env, options.Cols, options.Rows);
             // Raw replay budget: generous relative to the configured scrollback so a reconnecting view can rebuild it.
             var budget = Math.Clamp((long)settings.Scrollback * 400, 1024 * 1024, 32L * 1024 * 1024);
@@ -169,14 +173,46 @@ public sealed partial class TerminalManager : IDisposable
     /// A small script for $BROWSER: programs that open a web page call it with the address, and it opens in the
     /// browser pane beside their tab. Null when the avamux executable cannot be found.
     /// </summary>
+    /// <summary>avamux's own command line, quoted for sh (the program, and its DLL when run through dotnet).</summary>
+    private static string? AvamuxCommand()
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe)) return null;
+        return Path.GetFileNameWithoutExtension(exe) == "dotnet" && System.Reflection.Assembly.GetEntryAssembly()?.Location is { Length: > 0 } dll
+            ? $"\"{exe}\" \"{dll}\"" : $"\"{exe}\"";
+    }
+
+    /// <summary>
+    /// A script for EDITOR and GIT_EDITOR (terminal.editorEnvironment): `avamux edit --wait`, taking vi's +line, so
+    /// git, crontab -e and agents edit in an avamux window and carry on once it closes.
+    /// </summary>
+    internal string? EditorHelper()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows() || AvamuxCommand() is not { } command) return null;
+            var dir = Path.Combine(_paths.DataDir, "editor");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "avamux-edit");
+            var text = "#!/bin/sh\n# Written by avamux: edits a file in an avamux window and returns when it closes (terminal.editorEnvironment).\n" +
+                       "line=\ncase \"$1\" in +[0-9]*) line=\"${1#+}\"; shift;; esac\n" +
+                       $"if [ -n \"$line\" ]; then exec {command} edit --wait --line \"$line\" \"$1\"; fi\n" +
+                       $"exec {command} edit --wait \"$1\"\n";
+            if (!File.Exists(file) || File.ReadAllText(file) != text)
+            {
+                File.WriteAllText(file, text);
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            return file;
+        }
+        catch (Exception ex) { Log.Warn("terminal", "Could not write the $EDITOR helper: " + ex.Message); return null; }
+    }
+
     private string? BrowserOpener()
     {
         try
         {
-            var exe = Environment.ProcessPath;
-            if (string.IsNullOrEmpty(exe)) return null;
-            var command = Path.GetFileNameWithoutExtension(exe) == "dotnet" && System.Reflection.Assembly.GetEntryAssembly()?.Location is { Length: > 0 } dll
-                ? $"\"{exe}\" \"{dll}\"" : $"\"{exe}\"";
+            if (AvamuxCommand() is not { } command) return null;
             var dir = Path.Combine(_paths.DataDir, "browser");
             Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, "avamux-open-url");

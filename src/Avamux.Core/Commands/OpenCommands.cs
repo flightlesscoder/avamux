@@ -28,6 +28,31 @@ public sealed partial class CommandRegistry
             return plan;
         });
 
+        Add("edit", "Edit a text file in an editor window: avim or the built-in editor, as Settings → Editors says for files. A wiki page opens in the wiki unless --wait is given. " +
+                    "With --wait it returns once the window closes, for EDITOR and GIT_EDITOR (terminal.editorEnvironment sets them): it fails (exit 1) when editing was cancelled (Neovim's :cq) or the window closed with changes not saved.",
+            [P("file", "The file (created when it is saved, if it is not there yet).", true), F("wait", "Return only once the window closes."), O("line", "The line to start on.")], async a =>
+        {
+            var path = Path.GetFullPath(a.Require("file"));
+            if (Directory.Exists(path)) throw new ArgumentException($"{path} is a folder: `avamux open` opens folders.");
+            if (!Directory.Exists(Path.GetDirectoryName(path))) throw new FileNotFoundException($"There is no folder {Path.GetDirectoryName(path)}.");
+            var wait = a.Flag("wait");
+            var root = Path.GetFullPath(s.Wiki.Root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!wait && path.StartsWith(root, StringComparison.Ordinal) && File.Exists(path) && Wiki.WikiService.KindOf(path) == Wiki.WikiKind.Markdown)
+            {
+                var page = path[root.Length..].Replace(Path.DirectorySeparatorChar, '/');
+                s.Host.OpenWikiPage(page);
+                s.Host.Activate();
+                return $"Opened {page} in the wiki.";
+            }
+            var outcome = await s.Host.EditFileAsync(path, a.Int("line") ?? 0, wait);
+            return outcome switch
+            {
+                EditOutcome.Open => $"Editing {path}.",
+                EditOutcome.Done => null,
+                EditOutcome.Cancelled => throw new InvalidOperationException("Editing was cancelled (:cq)."),
+                _ => throw new InvalidOperationException("The editor was closed without saving the changes."),
+            };
+        });
         Add("openwith status", "Whether avamux is in the system's Open with lists, for which kinds of file, and what adding or removing means on this system.", [], _ =>
         {
             var st = s.OpenWith.Status();

@@ -56,6 +56,7 @@ public sealed class AppServices : IAsyncDisposable
         Dashboard = new DashboardService(this);
         Search = new SearchService(this);
         Plugins = new PluginService(this);
+        Editors = new Editing.EditorService(Config, () => Plugins.EditorProviders());
         Ai = new AiService(this);
         Speech = new SpeechService(this);
         Workloads = new Workloads.WorkloadService(this);
@@ -115,6 +116,8 @@ public sealed class AppServices : IAsyncDisposable
     public WebServer Web { get; }
     /// <summary>Plugins: built-in ones, those in the plugins folder, and page plugins.</summary>
     public PluginService Plugins { get; }
+    /// <summary>The editors places that edit text can use (Settings → Editors): avamux's own and plugins' (avim).</summary>
+    public Editing.EditorService Editors { get; }
     /// <summary>AI chat providers and the conversations with them.</summary>
     public AiService Ai { get; }
     /// <summary>Speaking replies aloud with Kokoro (off until switched on).</summary>

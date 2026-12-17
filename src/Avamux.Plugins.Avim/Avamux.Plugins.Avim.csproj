@@ -17,6 +17,8 @@
     <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Lua avim can load into nvim (Shims/README.md), written out at run time: the plugin's own folder is not known to it. -->
     <EmbeddedResource Include="Shims\**\*.lua;Shims\**\LICENSE" LogicalName="Shims/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- avamux's Lua module (require("avamux"), :Avamux, the editor binding), written out like the shims. -->
+    <EmbeddedResource Include="Runtime\**\*.lua" LogicalName="Runtime/%(RecursiveDir)%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Avamux.Tests" />
     <InternalsVisibleTo Include="Avamux.UiTests" />
   </ItemGroup>

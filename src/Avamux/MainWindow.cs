@@ -601,7 +601,7 @@ public sealed class MainWindow : AppWindow
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         if (!_quitAsked && e.CloseReason == WindowCloseReason.WindowClosing && !e.IsProgrammatic
-            && (App.Services.Workloads.MayHaveStarted || Plugins.Entries.Any(p => p.QuitChecks.Count > 0)))
+            && (App.Services.Workloads.MayHaveStarted || Plugins.Entries.Any(p => p.QuitChecks.Count > 0) || Views.EditorWindow.Unsaved().Count > 0))
         {
             e.Cancel = true;
             _ = AskBeforeQuitAsync();
@@ -612,7 +612,13 @@ public sealed class MainWindow : AppWindow
     private async Task AskBeforeQuitAsync()
     {
         _quitAsked = true;
-        var losing = await Plugins.QuitChecksAsync();
+        var losing = (await Plugins.QuitChecksAsync()).Select(l => l.Check).ToList();
+        if (Views.EditorWindow.Unsaved() is { Count: > 0 } unsaved)
+            losing.Insert(0, new Avamux.Plugins.PluginQuitCheck("Unsaved changes in editor windows", unsaved)
+            {
+                ShowLabel = unsaved.Count == 1 ? "Show the Editor" : "Show the Editors",
+                Show = () => { Views.EditorWindow.RaiseUnsaved(); return Task.CompletedTask; },
+            });
         IReadOnlyList<Avamux.Core.Workloads.WorkloadEntry> running = [];
         if (App.Services.Workloads.MayHaveStarted)
         {
@@ -621,7 +627,7 @@ public sealed class MainWindow : AppWindow
         }
         if (running.Count == 0 && losing.Count == 0) { Close(); return; }
         var list = new StackPanel { Spacing = 3 };
-        foreach (var (plugin, check) in losing)
+        foreach (var check in losing)
         {
             list.Children.Add(Ui.Apply(Ui.Text(check.Title, size: 13), t => t.FontWeight = FontWeight.SemiBold));
             foreach (var line in check.Lines.Take(12)) list.Children.Add(Ui.Text("• " + line, size: 12.5));
@@ -636,7 +642,7 @@ public sealed class MainWindow : AppWindow
                 list.Children.Add(Ui.Text("Leases avamux holds on other machines for them end when avamux quits.", "dim", 12));
         }
         var choices = new List<(string Label, bool Accent)> { ("Cancel", false) };
-        var shows = losing.Where(l => l.Check.Show is not null && l.Check.ShowLabel is not null).Select(l => l.Check).ToList();
+        var shows = losing.Where(c => c.Show is not null && c.ShowLabel is not null).ToList();
         foreach (var show in shows) choices.Add((show.ShowLabel!, false));
         var quitAt = choices.Count;
         if (running.Count > 0)
