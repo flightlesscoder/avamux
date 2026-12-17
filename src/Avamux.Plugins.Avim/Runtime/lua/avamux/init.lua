@@ -4,6 +4,10 @@
 --   require("avamux").command("wiki", "list")   runs any avamux command (as on the command line) and returns its result
 --   :Avamux wiki list         the same from the command line, with completion
 --
+--   require("avamux").run("recent", "add", path)   the same without waiting for it
+--
+-- Files read from disk go on avamux's recent list (vim.g.avamux.recent = false stops it).
+--
 -- The rest binds buffers to text avamux owns (editors in avamux's places: commit messages, fields, files):
 -- avamux keeps its copy in step through on_lines, :w hands the text to avamux, and quitting tells avamux how.
 
@@ -35,6 +39,13 @@ function M.command(...)
   local args = { ... }
   if #args == 1 and type(args[1]) == "table" then args = args[1] end
   return M.request("avamux_command", args)
+end
+
+--- Runs an avamux command without waiting for it (nothing comes back; a failure goes to avamux's log).
+function M.run(...)
+  local args = { ... }
+  if #args == 1 and type(args[1]) == "table" then args = args[1] end
+  M.notify("avamux_run", args)
 end
 
 -- ---- editors ---------------------------------------------------------------------------------------------------
@@ -97,7 +108,11 @@ function M.open(id, o)
   for k, v in pairs(o) do if v == vim.NIL then o[k] = nil end end
   local buf
   if o.path and o.path ~= "" then
-    vim.cmd("noswapfile keepalt edit " .. vim.fn.fnameescape(o.path))
+    -- The place notes its own file in Recent; BufReadPost leaves it alone.
+    M.opening = true
+    local ok, err = pcall(vim.cmd, "noswapfile keepalt edit " .. vim.fn.fnameescape(o.path))
+    M.opening = false
+    if not ok then error(err, 0) end
     buf = vim.api.nvim_get_current_buf()
     vim.bo[buf].swapfile = false
   else

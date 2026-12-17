@@ -104,6 +104,7 @@ folder:
 | Terminal name | `terminalName` | What avim answers when asked which terminal it is (XTVERSION). Default `avim`. |
 | snacks.nvim: treat avim as kitty | `snacksAsKitty` | Sets `SNACKS_KITTY=1` for nvim, unless **Environment** sets it. On by default. |
 | hologram.nvim: use avim's copy | `hologramShim` | Loads avim's copy of hologram.nvim in place of yours: see [Pictures](#pictures). Off by default. |
+| Files opened go on Recent | `noteRecent` | Files nvim reads go on avamux's [recent list](#opening-files-in-avim). On by default. |
 
 Changes to the font, the mouse and the keys apply at once. The rest apply when nvim starts again: **Restart nvim**
 does that (unsaved changes are lost), as does `avamux avim restart`, which also reads the file again after you edit it
@@ -162,6 +163,15 @@ copy of hologram); the pictures were made for the purpose.
 `avamux avim stats` has an `images` part: how many pictures avim holds, how many are placed, their size, and the
 last error. `AVIM_TRACE_UI_SEND=<file>` in avamux's environment writes what nvim sends as a terminal, and avim's
 answers, to that file.
+
+## Opening files in avim
+
+- **Open with avamux**: avim is one of the ways to open folders and every kind of text file (Settings → Open with
+  avamux, `avamux open --as avim <path>`, and **Ask each time** lists it). A file opens on the avim page; a folder
+  becomes nvim's folder and is opened, so your file explorer shows it.
+- **Recent**: files nvim reads (`:e`, your file explorer, a picker) go on avamux's [recent list](opening-files.md),
+  and open in avim again from there. Every recent file's **Open as** menu offers avim too. **Files opened go on
+  Recent** turns it off.
 
 ## avim in avamux's places
 

@@ -22,3 +22,17 @@ end, {
     return ok and type(res) == "table" and res or {}
   end,
 })
+
+-- Files read from disk go on avamux's recent list, to open in avim again (Settings → avim: "Files opened go on Recent").
+vim.api.nvim_create_autocmd("BufReadPost", {
+  group = vim.api.nvim_create_augroup("avamux_recent", { clear = true }),
+  callback = function(ev)
+    local g = vim.g.avamux
+    if type(g) ~= "table" or g.recent == false or vim.bo[ev.buf].buftype ~= "" then return end
+    local m = package.loaded["avamux"]
+    if m and m.opening then return end
+    local file = vim.api.nvim_buf_get_name(ev.buf)
+    if file == "" or vim.fn.filereadable(file) == 0 then return end
+    pcall(require("avamux").run, "recent", "add", vim.fn.fnamemodify(file, ":p"), "--as", "avim")
+  end,
+})

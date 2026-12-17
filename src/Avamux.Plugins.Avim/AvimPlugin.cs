@@ -23,6 +23,15 @@ public sealed class AvimPlugin : IAvamuxPlugin
 
     internal AvimHost? Host => _host;
 
+    /// <summary>The kinds of file avim opens through Open with avamux, and what it does with them.</summary>
+    internal static readonly (string Kind, string Help)[] FileKinds =
+    [
+        ("folders", "The avim page, changed to the folder, with the folder open (your file explorer shows it)."),
+        ("markdown", "Edit it on the avim page."), ("text", "Edit it on the avim page."), ("csharp", "Edit it on the avim page."),
+        ("sql", "Edit it on the avim page."), ("html", "Edit it on the avim page."), ("styles", "Edit it on the avim page."),
+        ("calendar", "Edit it as text on the avim page."), ("patches", "Edit it on the avim page."),
+    ];
+
     public void Activate(IPluginContext context)
     {
         var host = _host = new AvimHost(context);
@@ -39,6 +48,9 @@ public sealed class AvimPlugin : IAvamuxPlugin
         });
         context.AddQuitCheck(host.QuitCheckAsync);
         context.AddEditorProvider(new AvimEditorProvider(host));
+        // Open with avamux: text-like files are edited in avim, folders become its folder.
+        foreach (var (kind, help) in FileKinds)
+            context.AddFileHandler(new PluginFileHandler { Id = "avim", Kind = kind, Title = "avim", Help = help, Open = path => host.OpenAsync(path) });
         foreach (var c in Commands(host).Concat(EditorCommands(host))) context.AddCommand(c);
         context.AddAction(new PluginAction
         {

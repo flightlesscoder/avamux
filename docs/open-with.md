@@ -27,7 +27,8 @@ Copying to the Dashboard asks first when it would replace a different file of th
 is handed (audio, video, archives) open in the wiki's preview window, with a button for their default app.
 
 Plugins can add ways of their own; they show in the dropdowns while the plugin is on (see
-[Plugins](plugins.md#what-the-context-offers)).
+[Plugins](plugins.md#what-the-context-offers)). [avim](avim.md#opening-files-in-avim) adds **avim** to folders and every
+kind that is text: markdown, text and code, C#, SQL, HTML, CSS and JavaScript, calendar files and patches.
 
 ### Calendar files
 

@@ -76,6 +76,7 @@ internal sealed class AvimHost
         var session = new NeovimSession(Settings.StartOptions(_context.Processes.Start, shimLua: StartLua(place), profile: Settings.Profile(profile)), _context.Post);
         session.Log += m => _context.Log(m);
         session.RequestHandler = (m, a) => AvimRpc.HandleAsync(_context, m, a);
+        session.Notified += (m, a) => AvimRpc.OnNotified(_context, m, a);
         return session;
     }
 
@@ -83,7 +84,11 @@ internal sealed class AvimHost
     private string StartLua(string place)
     {
         var parts = new List<string>();
-        try { parts.Add(Shims.Bootstrap(_runtime ??= Shims.ExtractRuntime(_context.DataDirectory), _context.Version, place)); }
+        try
+        {
+            parts.Add(Shims.Bootstrap(_runtime ??= Shims.ExtractRuntime(_context.DataDirectory), _context.Version, place));
+            if (!Settings.NoteRecent) parts.Add("local t = vim.g.avamux t.recent = false vim.g.avamux = t");
+        }
         catch (Exception ex) { _context.Log("avim: avamux's Lua module could not be written: " + ex.Message); }
         if (Settings.HologramShim)
         {

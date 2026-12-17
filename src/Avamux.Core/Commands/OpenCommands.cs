@@ -131,6 +131,14 @@ public sealed partial class CommandRegistry
             s.Host.Activate();
             return Item(item, 0);
         });
+        Add("recent add", "Put a file or folder at the top of the recent list, as opened by another program (avim notes the files it opens this way).",
+            [P("path", "The file or folder.", true), O("as", "How opening it again opens it: one of its kind's ways (`avim` for avim), or empty for the kind's setting.")], a =>
+        {
+            var path = Path.GetFullPath(a.Str("path")!);
+            if (!File.Exists(path) && !Directory.Exists(path)) throw new FileNotFoundException($"{path} was not found.");
+            s.Recent.Note(path, FileKinds.Of(path)?.Id, a.Str("as") is { Length: > 0 } way ? way : null);
+            return s.Recent.Find(path) is { } item ? Item(item, 1) : "The recent list is off (Settings → Open and Recent).";
+        });
         Add("recent remove", "Take an item off the recent list (the file stays where it is).",
             [P("which", "Its number in `avamux recent list`, its path, or its name.", true), groupOption], a =>
         {

@@ -160,6 +160,7 @@ public sealed class AvamuxLuaModuleTests
         public BufferSync Sync = new("");
         public readonly ConcurrentQueue<(string Method, object?[] Args)> Requests = new();
         public readonly List<string> Notes = [];
+        public readonly ConcurrentQueue<string[]> Runs = new();
         public long Buf;
 
         public static async Task<Rig> StartAsync(string text, string? path = null, string filetype = "")
@@ -188,6 +189,7 @@ public sealed class AvamuxLuaModuleTests
         private void OnNote(string method, object?[] a)
         {
             lock (Notes) Notes.Add(method);
+            if (method == "avamux_run") Runs.Enqueue((a[0] as object?[] ?? []).Select(x => (string)x!).ToArray());
             List<string> L(object? v) => (v as object?[] ?? []).Select(x => (string)x!).ToList();
             lock (Sync)
             {
@@ -279,6 +281,25 @@ public sealed class AvamuxLuaModuleTests
         await rig.Nvim.WaitAsync(() => rig.Requests.Any(x => x.Method == "avamux_write" && MsgPack.ToLong(x.Args[0]) == 2));
         Assert.Equal("on disk\n", await File.ReadAllTextAsync(file)); // avamux writes it, not nvim
         Assert.NotNull(r);
+    }
+
+    [NvimFact]
+    public async Task FilesNvimReadsGoOnRecentButAPlacesOwnFileDoesNot()
+    {
+        await using var rig = await Rig.StartAsync("");
+        var own = Path.Combine(rig.Dir.FullName, "own.txt");
+        var other = Path.Combine(rig.Dir.FullName, "other.txt");
+        await File.WriteAllTextAsync(own, "own\n");
+        await File.WriteAllTextAsync(other, "other\n");
+        await rig.Nvim.Session.Api!.ExecLuaAsync("return require('avamux').open(...)", 2L, new Dictionary<string, object?> { ["lines"] = new[] { "own" }, ["path"] = own });
+        await rig.Nvim.Session.Api!.CommandAsync("edit " + other);
+        await rig.Nvim.WaitAsync(() => !rig.Runs.IsEmpty);
+        Assert.Equal(["recent", "add", other, "--as", "avim"], Assert.Single(rig.Runs));
+        // Switched off in the settings: nothing.
+        await rig.Nvim.Session.Api!.ExecLuaAsync("local t = vim.g.avamux t.recent = false vim.g.avamux = t");
+        await rig.Nvim.Session.Api!.CommandAsync("edit " + own);
+        await Task.Delay(300);
+        Assert.Single(rig.Runs);
     }
 
     [NvimFact]

@@ -70,6 +70,9 @@ internal sealed class SettingsView : StackPanel
         Children.Add(Switch("hologram.nvim: use avim's copy", "For plugins that draw with hologram.nvim, such as pets.nvim: avim's copy works without a terminal " +
             "(nvim 0.12 or later). It is used in place of an installed hologram.nvim.", s.HologramShim, v => Edit(x => x.HologramShim = v)));
 
+        Children.Add(Switch("Files opened go on Recent", "Files nvim reads (:e, your file explorer, a picker) go on avamux's recent list, " +
+            "and open in avim again from there.", s.NoteRecent, v => Edit(x => x.NoteRecent = v)));
+
         Children.Add(_look.Text("Editors and profiles", 15, bold: true));
         Children.Add(_look.Text("avim can edit text in avamux's places (Settings → Editors chooses which places use it): each such editor is an nvim of its own. " +
                                 "Profiles are other ways to start nvim for them, such as a lean one for small boxes.", 12.5, "dim"));

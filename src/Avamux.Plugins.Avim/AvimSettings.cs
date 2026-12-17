@@ -44,6 +44,8 @@ internal sealed class AvimSettings
     public bool SnacksAsKitty { get; set; } = true;
     /// <summary>Use avim's copy of hologram.nvim (pets.nvim draws with it) in place of an installed one: it works without a terminal (Shims/README.md).</summary>
     public bool HologramShim { get; set; }
+    /// <summary>Files nvim reads go on avamux's recent list, to open in avim again (JSON "noteRecent").</summary>
+    public bool NoteRecent { get; set; } = true;
 
     /// <summary>
     /// Other ways to start nvim, for avamux's places (<see cref="Places"/>): another nvim, config or arguments, such

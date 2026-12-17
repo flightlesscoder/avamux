@@ -30,6 +30,19 @@ internal static class AvimRpc
         }
     }
 
+    /// <summary>The module's notifications that are not about one editor: avamux_run runs a command, not waited for.</summary>
+    public static void OnNotified(IPluginContext context, string method, object?[] args)
+    {
+        if (method != "avamux_run") return;
+        var argv = (args.FirstOrDefault() as object?[] ?? []).Select(a => MsgPack.Describe(a)).ToArray();
+        if (argv.Length == 0) return;
+        _ = Task.Run(async () =>
+        {
+            try { await context.RunAsync(argv).ConfigureAwait(false); }
+            catch (Exception ex) { context.Log($"avim: avamux {string.Join(' ', argv)}: {ex.Message}"); }
+        });
+    }
+
     /// <summary>Command words that can come next after what is typed: <paramref name="line"/> is everything after :Avamux.</summary>
     private static async Task<object?[]> CompleteAsync(IPluginContext context, string line, string lead)
     {

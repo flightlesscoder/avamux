@@ -191,6 +191,12 @@ public class RecentFilesTests
         await Run("recent", "open", "1", "--group", "wiki");
         Assert.Equal(["Home.md"], host.Pages);
 
+        // Opened by another program (avim notes what nvim reads): to the top, opening again as that program.
+        var added = await Run("recent", "add", notes, "--as", "avim");
+        Assert.Equal("avim", added["as"]!.GetValue<string>());
+        await Run("recent", "open", "1");
+        Assert.Equal("avim", host.Files[^1].Action);
+
         await Run("recent", "pin", patch);
         Assert.Equal(patch, (await Run("recent", "list", "--group", "files")).AsArray()[0]!["path"]!.GetValue<string>());
         await Run("recent", "remove", "notes.md");
